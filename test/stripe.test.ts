@@ -256,7 +256,7 @@ describe("setting up Stripe", () => {
       mode: "subscription", customer: stripe.customers[0].id, currency: "aud",
       "line_items[0][price]": "price_yearly", "line_items[0][quantity]": "1",
       "allowed_payment_method_types[0]": "card", "allowed_payment_method_types[1]": "link",
-      "adaptive_pricing[enabled]": "false", billing_address_collection: "required",
+      "adaptive_pricing[enabled]": "false", billing_address_collection: "auto",
       payment_method_collection: "always", "subscription_data[trial_period_days]": "7",
       "subscription_data[billing_mode][type]": "flexible", success_url: "https://example.com/",
       "customer_update[address]": "auto", "customer_update[name]": "auto",

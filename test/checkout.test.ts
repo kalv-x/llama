@@ -100,7 +100,7 @@ bothWays("starting checkout", () => {
       mode: "subscription", customer: stripe.customers[0].id, client_reference_id: user.id, currency: "aud",
       "metadata[plan]": "yearly",
       "line_items[0][price]": "price_yearly", "line_items[0][quantity]": "1",
-      billing_address_collection: "required", payment_method_collection: "always",
+      billing_address_collection: "auto", payment_method_collection: "always",
       "allowed_payment_method_types[0]": "card", "allowed_payment_method_types[1]": "link",
       "adaptive_pricing[enabled]": "false", "subscription_data[trial_period_days]": "7",
       "subscription_data[billing_mode][type]": "flexible", "subscription_data[metadata][user_id]": user.id,

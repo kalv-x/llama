@@ -67,7 +67,8 @@ export async function startCheckout(
       // Read below, to tell which plan a session is for.
       metadata: { plan: o.plan },
       line_items: [{ price: price.id, quantity: 1 }],
-      billing_address_collection: "required", payment_method_collection: "always",
+      // Asks only for a country with the card. That's enough for tax where Premium is sold.
+      billing_address_collection: "auto", payment_method_collection: "always",
       // Otherwise Stripe keeps what they enter with this session only. Bills and watching tax thresholds need it.
       customer_update: { address: "auto", name: "auto" },
       allowed_payment_method_types: ["card", "link"], adaptive_pricing: { enabled: false },
