@@ -19,7 +19,7 @@ export const isFeature = (value: string | undefined): value is Feature => !!valu
 
 /** The Premium page's address, with whatever someone has chosen so far, so that nothing is lost on the way back. */
 export function premiumPath(choices: {
-  country?: CountryCode; plan?: PlanName; feature?: Feature; trip?: string; problem?: "checkout" | "checking" | "portal";
+  country?: CountryCode; plan?: PlanName; feature?: Feature; trip?: string; problem?: "checkout" | "changed" | "checking" | "portal";
 }): string {
   const query = new URLSearchParams(Object.entries(choices).filter(([, value]) => value)).toString();
   return query ? `/premium?${query}` : "/premium";

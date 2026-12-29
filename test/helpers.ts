@@ -70,3 +70,12 @@ export function catchLogs() {
   onTestFinished(() => (error.mockRestore(), warn.mockRestore()));
   return { error, warn, text: () => [...error.mock.calls, ...warn.mock.calls].map((call) => call.join(" ")).join("\n") };
 }
+
+/** The database, except that SQL containing `text` fails when it is run, as D1 does. */
+export function brokenDb(text: string): Partial<Env> {
+  const fails = async () => { throw new Error("D1 is down"); };
+  const broken = { bind: () => broken, first: fails, run: fails, all: fails };
+  return {
+    DB: { prepare: (sql: string) => (sql.includes(text) ? broken : env.DB.prepare(sql)) } as unknown as D1Database,
+  };
+}

@@ -10,17 +10,25 @@ const RETRIES = 1;
 
 /**
  * - subscribed: they already have a subscription.
+ * - changed: the page they came from showed a price or free trial that no longer applies.
  * - checking: an earlier payment page couldn't be closed, so it may have just been paid.
  * - failed: anything else.
  */
-type Started = { url: string } | { problem: "subscribed" | "checking" | "failed" };
+type Started = { url: string } | { problem: "subscribed" | "changed" | "checking" | "failed" };
+
+/**
+ * What the Premium page offers in a country, as one word: the days of trial, then both prices. The page's form sends
+ * it back, to be compared with what applies by then. Nothing is ever charged or given because of what was sent.
+ */
+export const offerTerms = (country: CountryCode, trial: boolean): string =>
+  [trial ? TRIAL_DAYS : 0, COUNTRIES[country].monthly, COUNTRIES[country].yearly].join("-");
 
 /**
  * Makes a payment page for the plan at the price that was shown. The order of the steps is what stops someone paying
  * twice: once every click has been answered, one page at most can be paid, and none if they have already paid.
  */
 export async function startCheckout(
-  env: Env, user: User, o: { plan: PlanName; country: CountryCode; origin: string; tripId?: string },
+  env: Env, user: User, o: { plan: PlanName; country: CountryCode; terms: string; origin: string; tripId?: string },
 ): Promise<Started> {
   const { currency, [o.plan]: shown } = COUNTRIES[o.country];
   let customer: string | undefined;
@@ -31,6 +39,8 @@ export async function startCheckout(
 
     const before = await sync();
     if (subscribed(before)) return { problem: "subscribed" };
+    const trial = before?.billing.trialUsedAt == null;
+    if (o.terms !== offerTerms(o.country, trial)) return { problem: "changed" };
 
     const price = await findPrice(stripe, o.plan, currency);
     if (price?.amount !== shown) {
@@ -58,7 +68,7 @@ export async function startCheckout(
       allowed_payment_method_types: ["card", "link"], adaptive_pricing: { enabled: false },
       subscription_data: {
         billing_mode: { type: "flexible" }, metadata: { user_id: user.id },
-        ...(before?.billing.trialUsedAt == null && { trial_period_days: TRIAL_DAYS }),
+        ...(trial && { trial_period_days: TRIAL_DAYS }),
       },
       // Stripe fills in the braces, so they must stay as they are.
       success_url: `${o.origin}/premium/welcome?session_id={CHECKOUT_SESSION_ID}${o.tripId ? `&trip=${o.tripId}` : ""}`,

@@ -2,11 +2,13 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../src/auth";
 import { ensureCustomer, getBilling, syncCustomer } from "../src/billing";
+import { offerTerms } from "../src/checkout";
 import { COUNTRIES, type CountryCode, type Env, type PlanName } from "../src/config";
+import { isCountry } from "../src/countries";
 import { blankPlan } from "../src/planner";
 import { addTrip } from "../src/trips";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { catchLogs, get, ORIGIN, post, resetDb, signIn, stopClock } from "./helpers";
+import { brokenDb, catchLogs, get, ORIGIN, post, resetDb, signIn, stopClock } from "./helpers";
 
 const SESSIONS = "/v1/checkout/sessions";
 /** Where someone is sent back to when `choose(form)` can't open a payment page, with what they had chosen. */
@@ -27,9 +29,11 @@ beforeEach(async () => {
   logs = catchLogs();
 });
 
-/** Presses the button on the Premium page, and gives where it leads. */
+/** Presses the button on the Premium page, as shown to someone who can have a trial, and gives where it leads. */
 async function choose(form: Record<string, string> = {}, o: Parameters<typeof post>[2] = {}) {
-  const response = await post("/premium/checkout", { plan: "yearly", country: "AU", ...form }, { cookie, ...o });
+  const country = isCountry(form.country) ? form.country : "AU";
+  const response = await post("/premium/checkout",
+    { plan: "yearly", country: "AU", terms: offerTerms(country, true), ...form }, { cookie, ...o });
   expect(response.status).toBe(303);
   return response.headers.get("location")!;
 }
@@ -62,16 +66,6 @@ function expectLogged(...parts: string[]) {
   for (const personal of ["@", user.id, "told to fail", "sk_test"]) expect(logs.text()).not.toContain(personal);
 }
 
-/** The database, except that SQL containing `text` fails. */
-const brokenDb = (text: string): Partial<Env> => ({
-  DB: {
-    prepare: (sql: string) => {
-      if (sql.includes(text)) throw new Error("D1 is down");
-      return env.DB.prepare(sql);
-    },
-  } as unknown as D1Database,
-});
-
 describe("starting checkout", () => {
   it("asks Stripe for exactly what the page showed", async () => {
     // Their location is Singapore, but they chose Australia.
@@ -102,7 +96,7 @@ describe("starting checkout", () => {
   it("gives no second trial", async () => {
     const customer = await ensureCustomer(env, user, "AU");
     stripe.addSubscription({ customer, status: "canceled", trial_start: 1_790_000_000 });
-    expect(await choose()).toMatch(/^https:/);
+    expect(await choose({ terms: offerTerms("AU", false) })).toMatch(/^https:/);
     expect((await row()).trialUsedAt).toBe(1_790_000_000_000);
     expect(created()[0].params.has("subscription_data[trial_period_days]")).toBe(false);
   });
@@ -184,6 +178,57 @@ describe("someone who already has a subscription", () => {
     pay(stripe.sessions[0]);
     expect(await choose()).toBe("/premium");
     expect(created()).toHaveLength(1);
+  });
+});
+
+describe("when the page showed something that no longer applies", () => {
+  const CHANGED = back("changed");
+  /** Sent back to look again, and nothing was made that could be paid. */
+  const expectNothingSold = () => {
+    expect(created()).toEqual([]);
+    expect(requests("GET", "/v1/prices")).toEqual([]);
+  };
+
+  it("sells nothing if the trial has been used since, even if only Stripe knows", async () => {
+    const customer = await ensureCustomer(env, user, "AU");
+    stripe.addSubscription({ customer, status: "canceled", trial_start: 1_790_000_000 });
+    expect(await choose()).toBe(CHANGED);
+    expectNothingSold();
+  });
+
+  it("sells nothing if it said there was no trial but there is", async () => {
+    expect(await choose({ terms: offerTerms("AU", false) })).toBe(CHANGED);
+    expectNothingSold();
+  });
+
+  it.each(["monthly", "yearly"] as const)("sells nothing if the %s price was different", async (plan) => {
+    const terms = offerTerms("AU", true).replace(String(COUNTRIES.AU[plan]), String(COUNTRIES.AU[plan] - 100));
+    expect(terms).not.toBe(offerTerms("AU", true));
+    expect(await choose({ terms })).toBe(CHANGED);
+    expectNothingSold();
+  });
+
+  it.each(["", "nonsense", "null", "7-1200", " ", `${offerTerms("AU", true)}-0`, offerTerms("NZ", true)])(
+    "sells nothing for %j", async (terms) => {
+      expect(await choose({ terms })).toBe(CHANGED);
+      expectNothingSold();
+    });
+
+  it("sells nothing if the page didn't say", async () => {
+    const response = await post("/premium/checkout", { plan: "yearly", country: "AU" }, { cookie });
+    expect(response.headers.get("location")).toBe(CHANGED);
+    expectNothingSold();
+  });
+
+  it("keeps their choices for the way back", async () => {
+    const trip = await newTrip();
+    expect(await choose({ country: "SG", plan: "monthly", trip, terms: "" }))
+      .toBe(`/premium?country=SG&plan=monthly&trip=${trip}&problem=changed`);
+  });
+
+  it("says they already have Premium first, if they do", async () => {
+    stripe.addSubscription({ customer: await ensureCustomer(env, user, "AU"), status: "trialing" });
+    expect(await choose({ terms: "" })).toBe("/premium");
   });
 });
 

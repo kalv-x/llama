@@ -2,19 +2,21 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
 import { type Billing, ensureCustomer, getBilling, syncCustomer } from "../src/billing";
+import { offerTerms } from "../src/checkout";
 import type { CountryCode } from "../src/config";
 import { blankPlan } from "../src/planner";
 import { premiumState } from "../src/premium-pages";
 import { addTrip } from "../src/trips";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { catchLogs, get, post, resetDb, signIn, stopClock } from "./helpers";
+import { brokenDb, catchLogs, get, post, resetDb, signIn, stopClock } from "./helpers";
 
 const NOW = Date.UTC(2026, 11, 29);
 const IN_A_WEEK = Date.UTC(2027, 0, 5) / 1000, NEXT_YEAR = Date.UTC(2028, 0, 5) / 1000;
 const OFFER = 'action="/premium/checkout"', MANAGE = 'action="/premium/manage"';
 const CANCEL = '<button class="button quiet" name="cancel" value="1">Cancel Premium</button>';
 const NOT_SOLD = "Premium is available in Australia, New Zealand and Singapore for now";
-const FAILED = "We couldn't take your payment. Update your card or approve the payment to keep Premium";
+const FAILED = "We couldn't take your payment. Update your card or approve the payment to keep Premium.";
+const LOST = "We couldn't take your payment. Update your card or approve the payment to get Premium back.";
 
 let stripe: FakeStripe;
 let user: User;
@@ -131,7 +133,7 @@ describe("the offer", () => {
     expect(page.main).toMatch(/<legend>[^<]+<\/legend>/);
     expect(page.main.match(/<input type="radio"/g)).toHaveLength(2);
     expect(page.main).toContain("Start 7-day free trial</button>");
-    expect(page.hidden(OFFER)).toEqual({ country: "AU" });
+    expect(page.hidden(OFFER)).toEqual({ country: "AU", terms: offerTerms("AU", true) });
     expect(stripe.calls).toEqual([]);
   });
 
@@ -141,6 +143,39 @@ describe("the offer", () => {
     expect(response.headers.get("location")).toMatch(/^https:\/\/checkout\.stripe\.com\//);
     expect(stripe.sessions[0]).toMatchObject({ currency: "sgd", metadata: { plan: "monthly" } });
   });
+
+  it("is sold as shown to someone who has subscribed before", async () => {
+    await subscriber({ status: "canceled", trial_start: 1_790_000_000 });
+    const page = await visit("/premium");
+    const response = await post("/premium/checkout", { ...page.hidden(OFFER), plan: "yearly" }, { cookie });
+    expect(response.headers.get("location")).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+  });
+
+  it("opened before the trial was used isn't sold, and the page then says what applies", async () => {
+    const old = await visit("/premium?plan=monthly", from("NZ"));
+    expect(old.main).toContain("Start 7-day free trial</button>");
+    stripe.addSubscription({ customer: await ensureCustomer(env, user, "NZ"), status: "canceled", trial_start: 1_790_000_000 });
+    const response = await post("/premium/checkout", { ...old.hidden(OFFER), plan: "monthly" }, { cookie });
+    expect(stripe.sessions).toEqual([]);
+    const page = await visit(response.headers.get("location")!, from("SG"));
+    expect(page.text).toContain("The price or free trial has changed since you opened this page. Check it below, then try again.");
+    expect(page.text).toContain("NZ$15 today, then every month");
+    expect(page.selected).toEqual(["monthly"]);
+    // Trying again works.
+    const again = await post("/premium/checkout", { ...page.hidden(OFFER), plan: "monthly" }, { cookie });
+    expect(again.headers.get("location")).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+  });
+
+  it.each(["/premium", "/premium?updated=1", "/premium?problem=checking"])(
+    "isn't shown at %s if it can't be told whether they have Premium", async (path) => {
+      await subscriber();
+      const response = await get(path, { cookie, env: brokenDb("FROM billing") });
+      expect(response.status).toBe(500);
+      const html = await response.text();
+      expect(html).toContain("Something went wrong");
+      expect(html).not.toMatch(/premium\/checkout|free trial|Subscribe|A\$/);
+      expect(logs.text()).toContain("D1 is down");
+    });
 
   it("charges someone who has subscribed before today, with no trial", async () => {
     await subscriber({ status: "canceled", trial_start: 1_790_000_000, cancel_at: 1_795_000_000 });
@@ -170,7 +205,7 @@ describe("the offer", () => {
     const page = await visit(`/premium?feature=route&trip=${trip}`);
     expectOffer(page);
     expect(page.text).toContain("Optimise route is part of Premium. Put each day's stops in the order that means the least travelling.");
-    expect(page.hidden(OFFER)).toEqual({ country: "AU", trip });
+    expect(page.hidden(OFFER)).toEqual({ country: "AU", trip, terms: offerTerms("AU", true) });
     expect(page.main).toContain(`href="/trips/${trip}">Back to Kyoto</a>`);
   });
 
@@ -240,7 +275,7 @@ describe("signed out", () => {
     expect(after.text).toContain("NZ$15 a month");
     expect(after.text).toContain("Optimise route is part of Premium.");
     expect(after.selected).toEqual(["monthly"]);
-    expect(after.hidden(OFFER)).toEqual({ country: "NZ", trip });
+    expect(after.hidden(OFFER)).toEqual({ country: "NZ", trip, terms: offerTerms("NZ", true) });
   });
 
   it("can't be sent to another site, or break the page, by what's in the address", async () => {
@@ -316,7 +351,8 @@ describe("what a subscriber sees", () => {
       await subscriber({ status, cancel_at });
       const page = await visit("/premium");
       expectSubscriber(page);
-      expect(page.text).toContain(FAILED);
+      // Only someone whose payment is being retried still has Premium to keep.
+      expect(page.text).toContain(status === "past_due" ? FAILED : LOST);
       expect(page.main).toContain(CANCEL);
       // Both buttons are in the form that opens Stripe.
       expect(page.main.slice(page.main.indexOf(MANAGE)).split("</form>")[0]).toContain(CANCEL);
@@ -346,11 +382,12 @@ describe("what a subscriber sees", () => {
     const trip = await newTrip();
     const query = `country=SG&plan=monthly&feature=route&trip=${trip}`;
     // The last one asks Stripe, which puts back the price changed by hand above.
-    for (const problem of ["", "checkout", "portal", "nonsense", "checking"]) {
+    for (const problem of ["", "checkout", "changed", "portal", "nonsense", "checking"]) {
       const page = await visit(`/premium?${query}&problem=${problem}`, from("FR"));
       expectSubscriber(page);
-      expect(page.text).not.toMatch(/S\$|A\$12|payment page|earlier payment|available in/);
+      expect(page.text).not.toMatch(/S\$|A\$12|payment page|earlier payment|has changed|available in/);
       expect(page.main).toContain(`href="/trips/${trip}">Back to Kyoto</a>`);
+      expect(page.hidden('<form class="actions" method="post"')).toEqual({ trip });
       expect(page.text).toContain(problem === "checking" ? "A$59 a year" : "A$49 a year");
     }
   });
@@ -390,6 +427,7 @@ describe("what a subscriber sees", () => {
 describe("messages", () => {
   const MESSAGES = {
     checkout: "We couldn't open the payment page. Try again in a minute.",
+    changed: "The price or free trial has changed since you opened this page. Check it below, then try again.",
     checking: "We're still checking an earlier payment. Wait a minute, then try again.",
     portal: "We couldn't open the billing page. Try again in a minute.",
   };
@@ -451,19 +489,20 @@ describe("coming back without paying", () => {
     expect(page.text).toContain("A$59 a year");
     expect(page.text).not.toContain("S$");
     expect(page.selected).toEqual([plan]);
-    expect(page.hidden(OFFER)).toEqual({ country: "AU", trip });
+    expect(page.hidden(OFFER)).toEqual({ country: "AU", trip, terms: offerTerms("AU", true) });
   }
 
   it.each(["yearly", "monthly"])("from Checkout keeps the country, plan (%s) and trip", async (plan) => {
     const trip = await newTrip();
-    await post("/premium/checkout", { plan, country: "AU", trip }, { cookie, ...from("SG") });
+    await post("/premium/checkout", { plan, country: "AU", trip, terms: offerTerms("AU", true) }, { cookie, ...from("SG") });
     await expectSameChoices(stripe.sessions[0].cancel_url.replace("https://llama.test", ""), trip, plan);
   });
 
   it("because of a problem keeps them too", async () => {
     const trip = await newTrip();
     stripe.fail("/v1/prices", 500);
-    const response = await post("/premium/checkout", { plan: "yearly", country: "AU", trip }, { cookie, ...from("SG") });
+    const response = await post("/premium/checkout", { plan: "yearly", country: "AU", trip, terms: offerTerms("AU", true) }, { cookie, ...from("SG") });
+    expect(response.headers.get("location")).toContain("problem=checkout");
     await expectSameChoices(response.headers.get("location")!, trip, "yearly");
   });
 });

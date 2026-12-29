@@ -1,6 +1,7 @@
 import type { Child } from "hono/jsx";
 import { Band } from "./art";
-import { type Billing, isLive } from "./billing";
+import { type Billing, givesPremium, isLive } from "./billing";
+import { offerTerms } from "./checkout";
 import { COUNTRIES, type CountryCode, DAY, type PlanName, TRIAL_DAYS } from "./config";
 import { aMonth, money, perMonth, saving } from "./countries";
 import { localDate } from "./dates";
@@ -50,10 +51,11 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices }: 
       <h1>Llama Premium</h1>
       {problem === "portal" && <Problem>We couldn't open the billing page. Try again in a minute.</Problem>}
       {choices.feature && <FeaturePitch feature={choices.feature} />}
-      {state.kind !== "offer" ? <Subscription billing={billing!} kind={state.kind} /> : (
+      {state.kind !== "offer" ? <Subscription billing={billing!} kind={state.kind} tripId={trip?.id} /> : (
         <>
           {/* Only with the offer: someone who has Premium now has nothing to try again. */}
           {problem === "checkout" && <Problem>We couldn't open the payment page. Try again in a minute.</Problem>}
+          {problem === "changed" && <Problem>The price or free trial has changed since you opened this page. Check it below, then try again.</Problem>}
           {problem === "checking" && <Problem>We're still checking an earlier payment. Wait a minute, then try again.</Problem>}
           <p>Optimised routes, Google Maps export, offline trips and unlimited AI plans.</p>
           {country
@@ -115,7 +117,7 @@ const Offer = ({ signedIn, trial, country, choices }: {
       </form>
       {signedIn ? (
         <form class="stack edit" method="post" action="/premium/checkout">
-          <Hidden fields={{ country, trip: choices.trip }} />
+          <Hidden fields={{ country, trip: choices.trip, terms: offerTerms(country, trial) }} />
           <fieldset>
             <legend>Choose a plan</legend>
             {plans.map((plan) => (
@@ -138,7 +140,9 @@ const Offer = ({ signedIn, trial, country, choices }: {
 };
 
 /** What a subscriber has and what happens next, all as Stripe reported it, or as much of it as is known. */
-const Subscription = ({ billing, kind }: { billing: Billing; kind: Exclude<PremiumState["kind"], "offer"> }) => {
+const Subscription = ({ billing, kind, tripId }: {
+  billing: Billing; kind: Exclude<PremiumState["kind"], "offer">; tripId?: string;
+}) => {
   const { status, plan, amount, currency, currentPeriodEnd, cancelAt, nextPlan, nextAmount, nextChangeAt } = billing;
   const day = (ms: number) => localDate(ms, COUNTRIES[billing.country].timeZone);
   const price = priceOf(plan, amount, currency);
@@ -175,12 +179,17 @@ const Subscription = ({ billing, kind }: { billing: Billing; kind: Exclude<Premi
         )}
       </>
     ),
-    failed: () => <Problem>We couldn't take your payment. Update your card or approve the payment to keep Premium.</Problem>,
+    failed: () => (
+      <Problem>
+        We couldn't take your payment. Update your card or approve the payment to {givesPremium(status) ? "keep Premium" : "get Premium back"}.
+      </Problem>
+    ),
   };
   return (
     <>
       {about[kind]()}
       <form class="actions" method="post" action="/premium/manage">
+        <Hidden fields={{ trip: tripId }} />
         <button class="button">Manage billing</button>
         {/* Stripe hides its own cancel button while a failed payment can still be paid. */}
         {kind === "failed" && <button class="button quiet" name="cancel" value="1">Cancel Premium</button>}

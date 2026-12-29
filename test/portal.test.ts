@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
 import { stripeFor } from "../src/stripe";
 import { ensureCustomer, getBilling, syncCustomer } from "../src/billing";
+import { blankPlan } from "../src/planner";
+import { addTrip } from "../src/trips";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import { catchLogs, get, ORIGIN, post, resetDb, signIn } from "./helpers";
 
@@ -207,6 +209,15 @@ describe("when the portal can't be opened", () => {
     stripe.fail(path, 500);
     expect(await manage()).toBe(PROBLEM);
     expectLogged(customer, "StripeAPIError 500");
+  });
+
+  it("keeps a trip of theirs, and no other", async () => {
+    await subscriber();
+    stripe.fail(PORTAL, 500);
+    const newTrip = (owner: User) => addTrip(env, owner.id, "Kyoto", "2027-04-02", "2027-04-03", blankPlan(2));
+    const mine = await newTrip(user), theirs = await newTrip((await signIn("ana@example.com")).user);
+    expect(await manage({ trip: mine })).toBe(`/premium?trip=${mine}&problem=portal`);
+    for (const trip of [theirs, "nonsense&x=1", ""]) expect(await manage({ trip })).toBe(PROBLEM);
   });
 
   it("says so if the setup script hasn't been run", async () => {

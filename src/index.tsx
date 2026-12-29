@@ -166,11 +166,11 @@ app.post("/premium/checkout", whenSelling, signedIn, async (c) => {
   if (!isPlan(plan) || !isCountry(country)) return c.redirect("/premium", 303);
   const trip = await cameFrom(c, await field(c, "trip"));
   const started = await startCheckout(c.env, c.get("user")!, {
-    plan, country, origin: new URL(c.req.url).origin, tripId: trip?.id,
+    plan, country, terms: await field(c, "terms"), origin: new URL(c.req.url).origin, tripId: trip?.id,
   });
   if ("url" in started) return c.redirect(started.url, 303);
   if (started.problem === "subscribed") return c.redirect("/premium", 303);
-  const problem = started.problem === "checking" ? "checking" : "checkout";
+  const problem = started.problem === "failed" ? "checkout" : started.problem;
   return c.redirect(premiumPath({ country, plan, trip: trip?.id, problem }), 303);
 });
 
@@ -180,7 +180,8 @@ app.post("/premium/manage", whenSelling, signedIn, async (c) => {
     const url = await openPortal(c.env, c.get("user")!, { origin: new URL(c.req.url).origin, cancel });
     return c.redirect(url ?? "/premium", 303);
   } catch {
-    return c.redirect(premiumPath({ problem: "portal" }), 303);
+    const trip = await cameFrom(c, await field(c, "trip"));
+    return c.redirect(premiumPath({ trip: trip?.id, problem: "portal" }), 303);
   }
 });
 
