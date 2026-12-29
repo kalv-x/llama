@@ -385,15 +385,14 @@ describe("with an older bill that was never paid, behind one that was", () => {
     [{}, older("5 January 2028", "first")], [{ cancel_at_period_end: true }, older("5 January 2028", "instead")],
     // Already set to end sooner than the time they've paid for.
     [{ cancel_at: IN_A_WEEK }, older("5 January", "instead")],
-  ])("cancelling ends it at once, and the bill isn't collected any more (%o)", async (o, expected) => {
+  ])("cancelling ends it at once, and the bill can't be paid any more (%o)", async (o, expected) => {
     const subscription = await subscriber(o), bill = owesOlder(stripe, subscription);
     const page = await visit("/account/cancel");
     expect(page.text).toContain(`Cancel Premium? ${expected} Your trips`);
     expect(page.text).not.toMatch(/You'll keep|next payment/);
     const back = await cancel(page.hidden("<form").shown);
-    expect(changes()).toEqual([`DELETE subscriptions/${subscription.id}`]);
-    // What Stripe still tries to collect has auto_advance.
-    expect(bill).toMatchObject({ status: "open", auto_advance: false });
+    expect(changes()).toEqual([`DELETE subscriptions/${subscription.id}`, `POST invoices/${bill.id}/void`]);
+    expect(bill.status).toBe("void");
     const after = await visit(back);
     expect(after.text).toContain(CANCELLED_NOW);
     expect(after.text).toContain("Premium ended on 29 December");
@@ -420,8 +419,9 @@ describe("with an older bill that was never paid, behind one that was", () => {
       // Its bill isn't on their Account page, so they aren't told to pay it there.
       + " Yearly plan, set to end on 5 January. It ends today, because a payment hasn't gone through. We won't try your card again. Your trips");
     const back = await cancel(page.hidden("<form").shown);
-    expect(changes()).toEqual([`POST subscriptions/${first.id} cancel_at_period_end=true`, `DELETE subscriptions/${second.id}`]);
-    expect(bill.auto_advance).toBe(false);
+    expect(changes()).toEqual([
+      `POST subscriptions/${first.id} cancel_at_period_end=true`, `DELETE subscriptions/${second.id}`, `POST invoices/${bill.id}/void`,
+    ]);
     const after = await visit(back);
     expect(after.text).toContain(CANCELLED);
     expect(after.text).toContain(ends("5 January 2028"));
@@ -497,7 +497,7 @@ describe("a page that no longer matches what they have", () => {
     const back = await cancel(shown);
     if (expected === "canceled") {
       expect(back).toContain("/account?change=cancelled");
-      expect(changes()).toHaveLength(1);
+      expect(changes().filter((c) => !c.endsWith("/void"))).toHaveLength(1);
       return;
     }
     expect(back).toBe("/account/cancel?changed=1");

@@ -131,7 +131,8 @@ export async function runEmailJob(env: Env, now: number): Promise<void> {
   for (const customer of customers) {
     try {
       // The row may be old, so what is sent goes by what Stripe says now. The next run is the retry.
-      const synced = await syncCustomer(env, customer, 0);
+      // Old bills are left to other syncs, because voiding them would take more requests than there's room for.
+      const synced = await syncCustomer(env, customer, 0, { voidOldBills: false });
       if (!synced) continue;
       // One email each at most, to keep to the number of requests.
       if (synced.billing.startedEmailFor !== synced.billing.stripeSubscriptionId) await sendStarted(env, synced, now);

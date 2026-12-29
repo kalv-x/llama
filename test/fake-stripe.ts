@@ -542,7 +542,16 @@ export function fakeStripe(): FakeStripe {
       // The next page starts after the last one of the page before, and the newest are first.
       return listOf(p.starting_after ? found.slice(0, found.findIndex((i) => i.id === p.starting_after)) : found, path, p.limit);
     }
-    if ((match = route.match(/^GET invoices\/([^/]+)$/))) return byId(fake.invoices, match[1], "invoice");
+    if ((match = route.match(/^GET invoices\/([^/]+)$/))) {
+      const invoice = byId(fake.invoices, match[1], "invoice"), whose = invoice.parent?.subscription_details.subscription;
+      return whose && expand.includes("parent.subscription_details.subscription")
+        ? { ...invoice, parent: { ...invoice.parent, subscription_details: { subscription: byId(fake.subscriptions, whose, "subscription") } } } : invoice;
+    }
+    if ((match = route.match(/^POST invoices\/([^/]+)\/void$/))) {
+      const invoice = byId(fake.invoices, match[1], "invoice");
+      if (invoice.status !== "open" && invoice.status !== "uncollectible") refuse(`You can't void an invoice that is ${invoice.status}.`);
+      return Object.assign(invoice, { status: "void" });
+    }
     if ((match = route.match(/^POST invoices\/([^/]+)\/pay$/))) {
       const invoice = byId(fake.invoices, match[1], "invoice"), { payment_method: card, ...others } = p;
       if (Object.keys(others).length || !card) throw new Error("The fake Stripe only pays a bill with a card that is named");

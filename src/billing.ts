@@ -1,7 +1,7 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
 import type { CountryCode, Env, PlanName } from "./config";
-import { stripeFor } from "./stripe";
+import { askTogether, errorForLog, stripeFor } from "./stripe";
 
 /** A person's row in the billing table. Times are in milliseconds and amounts in cents. */
 export type Billing = {
@@ -112,9 +112,12 @@ export type Synced = {
 
 /**
  * Saves what Stripe says now about a customer's subscription, and returns what is saved.
- * Null means the customer isn't in our database. Throws if Stripe can't answer.
+ * Null means the customer isn't in our database. Throws if Stripe can't answer. Unless told not to, it also voids the open
+ * bills of subscriptions that have ended.
  */
-export async function syncCustomer(env: Env, customerId: string, maxRetries?: number): Promise<Synced | null> {
+export async function syncCustomer(
+  env: Env, customerId: string, maxRetries?: number, { voidOldBills = true } = {},
+): Promise<Synced | null> {
   // Noted before asking Stripe, so that of two overlapping syncs, the one that began last is the one kept.
   const began = Date.now();
   const stored = await byCustomer(env, customerId);
@@ -125,7 +128,13 @@ export async function syncCustomer(env: Env, customerId: string, maxRetries?: nu
     customer: customerId, status: "all", limit: 100, expand: ["data.schedule", "data.latest_invoice"],
   });
   const chosen = choose(subscriptions, stored);
-  const now = chosen ? await describe(stripe, chosen) : null;
+  const ended = new Set(subscriptions.filter((s) => s.status === "canceled").map((s) => s.id));
+  // Every time, so that one that couldn't be voided is tried again.
+  const [describing] = await askTogether(
+    chosen ? describe(stripe, chosen) : Promise.resolve(null),
+    voidOldBills && ended.size > 0 ? voidBillsOf(stripe, customerId, ended) : Promise.resolve(),
+  );
+  const now = await describing;
   const trials = subscriptions.flatMap((s) => s.trial_start ?? []);
 
   const saved = await env.DB.prepare(
@@ -151,6 +160,36 @@ export async function syncCustomer(env: Env, customerId: string, maxRetries?: nu
   };
 }
 
+/**
+ * Voids the open bills of these subscriptions, which must have ended. Stripe stops collecting them by itself, but the link
+ * in its emails would still take the money, for nothing. Never throws, because nothing else may fail over it.
+ */
+async function voidBillsOf(stripe: Stripe, customer: string, ended: ReadonlySet<string>): Promise<void> {
+  try {
+    const { data } = await stripe.invoices.list({ customer, status: "open", limit: 100 });
+    await Promise.all(data.filter((bill) => ended.has(subscriptionOf(bill) ?? "")).map((bill) => voidBill(stripe, customer, bill.id)));
+  } catch (error) {
+    console.error(`The old bills of customer ${customer} couldn't be read, so any that are open can still be paid:`, errorForLog(error));
+  }
+}
+
+async function voidBill(stripe: Stripe, customer: string, id: string): Promise<void> {
+  try {
+    await stripe.invoices.voidInvoice(id);
+  } catch (error) {
+    // Something else may have voided it first, or only Stripe's answer was lost.
+    const status = await stripe.invoices.retrieve(id).then((bill) => bill.status, () => "unknown");
+    if (status === "paid") sayPaidTooLate(customer, id);
+    else if (status !== "void") {
+      console.error(`Invoice ${id} of customer ${customer} couldn't be voided and is ${status}, so it can still be paid:`, errorForLog(error));
+    }
+  }
+}
+
+/** Tells the owner that someone has paid for a subscription that was already over. */
+export const sayPaidTooLate = (customer: string, bill: string) =>
+  console.error(`Customer ${customer} paid invoice ${bill} after its subscription had ended, so they got nothing for it. Give them a refund in Stripe`);
+
 function forChanging(subscription: Stripe.Subscription): LiveSubscription {
   const { id, status, schedule, latest_invoice: bill, items: { data: [item] } } = subscription;
   const priceId = idOf(item.price);
@@ -175,6 +214,12 @@ export const isDue = ({ status, amount_due: amount }: Stripe.Invoice): boolean =
 /** Null if there is none, or if Stripe wasn't asked for all of it. */
 export const billOf = (invoice: string | Stripe.Invoice | null): Bill | null =>
   (invoice && typeof invoice !== "string" ? { id: invoice.id, status: invoice.status, amountDue: invoice.amount_due } : null);
+
+/** The subscription that an invoice is for, if any. */
+export const subscriptionOf = ({ parent }: Stripe.Invoice): string | null => {
+  const whose = parent?.subscription_details?.subscription;
+  return whose ? idOf(whose) : null;
+};
 
 /** Stripe's times are in seconds. */
 export const ms = (seconds: number) => seconds * 1000;

@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { type Billing, getBilling, givesPremium, idOf, isDue, isLive, type LiveSubscription, ms, type Synced, syncCustomer } from "./billing";
+import { type Billing, getBilling, givesPremium, idOf, isDue, isLive, type LiveSubscription, ms, subscriptionOf, type Synced, syncCustomer } from "./billing";
 import { DAY, type Env, type PlanName } from "./config";
 import { PLAN_NAMES } from "./countries";
 import { type PremiumState, premiumState } from "./premium";
@@ -64,11 +64,6 @@ const invoicesOf = (stripe: Stripe, customer: string): Promise<Stripe.Invoice[]>
  * while a subscription is unpaid, so those are never charged.
  */
 const isOwed = (invoice: Stripe.Invoice): boolean => isDue(invoice) && (invoice.status === "open" || invoice.auto_advance === true);
-
-const subscriptionOf = ({ parent }: Stripe.Invoice): string | null => {
-  const whose = parent?.subscription_details?.subscription;
-  return whose ? idOf(whose) : null;
-};
 
 /** A bill to be paid. `soon` is for one that Stripe is about to charge, which nobody can pay until then. */
 type OwedBill = { id: string; amount: number; soon: boolean };
@@ -233,6 +228,7 @@ export async function cancelMembership(env: Env, user: User, shown: string): Pro
     }
   }
 
+  // This also voids the open bills of any that ended just now.
   const after = await syncAfter(env, customer);
   const left = after && (await readCancelling(env, after.subscriptions, after.billing))?.endings;
   if (!after || !left) return failures ? "unknown" : "done";

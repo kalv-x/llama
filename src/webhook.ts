@@ -1,7 +1,8 @@
 import Stripe from "stripe";
+import { type Billing, idOf, isLive, sayPaidTooLate } from "./billing";
 import { COUNTRIES, type Env } from "./config";
 import { syncAndWelcome } from "./emails";
-import { membersOn, salesProblem, stripeFor } from "./stripe";
+import { membersOn, RETRIES, salesProblem, stripeFor } from "./stripe";
 
 /** What the webhook in Stripe must send. */
 export const WEBHOOK_EVENTS: string[] = [
@@ -64,12 +65,29 @@ export async function handleWebhook(
     // It has one quick retry only. If that fails too, Stripe sends the event again.
     const billing = await syncAndWelcome(env, customerId, later);
     if (!billing) console.error(`Webhook ${event.type} ${event.id} is for customer ${customerId}, who isn't here`);
+    else if (event.type === "invoice.paid") await notePaidTooLate(env, event.data.object, billing);
   } catch (error) {
     console.error(`Webhook ${event.type} ${event.id} failed for customer ${customerId}:`,
       error instanceof Error ? error.message : error);
     return reply(500, "Something went wrong");
   }
   return reply(200, "OK");
+}
+
+/**
+ * Tells the owner if a bill was paid after its subscription had ended. The event only says which bill to ask Stripe about.
+ * If Stripe can't be asked this throws, so that the event is sent again.
+ */
+async function notePaidTooLate(env: Env, { id, parent }: Stripe.Invoice, billing: Billing): Promise<void> {
+  const whose = parent?.subscription_details?.subscription;
+  // Nearly always it's for the subscription they have now.
+  if (!whose || (idOf(whose) === billing.stripeSubscriptionId && isLive(billing.status))) return;
+  const bill = await stripeFor(env, RETRIES).invoices.retrieve(id, { expand: ["parent.subscription_details.subscription"] });
+  const subscription = bill.parent?.subscription_details?.subscription, paidAt = bill.status_transitions.paid_at;
+  if (!subscription || typeof subscription === "string" || subscription.ended_at === null) return;
+  if (bill.status === "paid" && bill.amount_paid > 0 && paidAt !== null && paidAt >= subscription.ended_at) {
+    sayPaidTooLate(billing.stripeCustomerId, bill.id);
+  }
 }
 
 /** Tells the owner about a sale to someone outside the countries Premium is sold in. */

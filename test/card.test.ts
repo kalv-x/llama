@@ -375,7 +375,8 @@ describe("with a payment that failed", () => {
     const others = [openBill(old), openBill(subscription, { subscription: undefined }), openBill({ customer: "cus_other", id: old.id })];
     expect(await finish((await enter()).path)).toBe(CARD_PAID);
     expect(payments().map((c) => c.path)).toEqual([`/v1/invoices/${bill.id}/pay`]);
-    expect(others.map((b) => b.status)).toEqual(["open", "open", "open"]);
+    // The first is for one that has ended, so nobody may pay it any more.
+    expect(others.map((b) => b.status)).toEqual(["void", "open", "open"]);
   });
 
   it("pays all that the page showed, the newest first, and stops if one is refused", async () => {
@@ -753,8 +754,8 @@ describe("a membership that has ended", () => {
     const { subscription, bill } = await failedMember(), { path } = await enter();
     end(subscription);
     expect(await finish(path)).toBe("/account");
-    expect(writes()).toEqual([]);
-    expect(bill.status).toBe("open");
+    // The bill can't be paid any more either.
+    expect(writes().map((c) => c.path)).toEqual([`/v1/invoices/${bill.id}/void`]);
     expect((await visit("/account")).text).toContain("Premium ended on 29 December");
   });
 
@@ -771,7 +772,7 @@ describe("a membership that has ended", () => {
     asked.arrive();
     expect(await finishing).toBe("/account");
     expect(payments()).toEqual([]);
-    expect(bill.status).toBe("open");
+    expect(bill.status).toBe("void");
     // Known at once, without waiting for the webhook.
     expect((await row()).status).toBe("canceled");
   });
