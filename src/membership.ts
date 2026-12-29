@@ -187,12 +187,13 @@ export async function keepMembership(env: Env, user: User): Promise<Changed> {
 }
 
 /** Whether they are on this plan, or will be once a switch that is waiting happens. */
-export const hasChosen = ({ status, plan, nextPlan }: Billing, to: PlanName): boolean => isLive(status) && (nextPlan ?? plan) === to;
+const hasChosen = ({ status, plan, nextPlan }: Billing, to: PlanName): boolean => isLive(status) && (nextPlan ?? plan) === to;
 
 /** How a change went, as the address of the Account page says it. */
 const CHANGE_RESULTS = [
   "cancelled", "kept", "unchanged", "not-cancelled", "not-kept", "switch-removed", "partly-cancelled", "cancel-unknown", "keep-unknown",
-  "switched-monthly", "switched-yearly", "switch-unknown-monthly", "switch-unknown-yearly", "not-switched", "declined", "approve",
+  "switched-monthly", "switched-yearly", "switch-unknown-monthly", "switch-unknown-yearly", "not-switched-monthly", "not-switched-yearly",
+  "declined", "approve", "set-to-end",
   "kept-plan", "not-kept-plan", "keep-plan-unknown",
 ] as const;
 export type ChangeResult = (typeof CHANGE_RESULTS)[number];
@@ -211,12 +212,17 @@ export function sayChange(result: ChangeResult, { billing, live }: Latest): { sa
   const { kind } = premiumState(billing);
   const rowCancelled = kind === "ending" || billing?.status === "canceled";
   const rowKept = kind !== "offer" && billing?.cancelAt === null;
-  // The plan that a switch was to.
-  const to = result.startsWith("switch") ? (["monthly", "yearly"] as const).find((plan) => result.endsWith(`-${plan}`)) : undefined;
-  const rowSwitched = to !== undefined && rowKept && hasChosen(billing!, to);
+
+  // The plan that a switch was to. Only a switch to yearly is paid for.
+  const refused = result === "declined" || result === "approve";
+  const to = refused ? "yearly" : (["monthly", "yearly"] as const).find((plan) => result.endsWith(`-${plan}`));
+  // If the row shows the change, it was made after all, and nothing here may say otherwise.
+  if (to && rowKept && hasChosen(billing!, to)) return { say: refused ? null : `switched-${to}`, showRow: true };
+  const aboutKeepingPlan = result === "kept-plan" || result === "not-kept-plan" || result === "keep-plan-unknown";
+  if (aboutKeepingPlan && kind !== "switching") return { say: rowKept ? "kept-plan" : null, showRow: true };
 
   if (!live) {
-    const unsure = result.includes("unknown") || (to && !rowSwitched) || (result === "cancelled" && !rowCancelled)
+    const unsure = result.includes("unknown") || result.startsWith("switched") || ((result === "cancelled" || result === "set-to-end") && !rowCancelled)
       || (result === "kept" && !rowKept) || ((result === "switch-removed" || result === "kept-plan") && kind === "switching");
     return { say: result, showRow: !unsure };
   }
@@ -224,20 +230,9 @@ export function sayChange(result: ChangeResult, { billing, live }: Latest): { sa
   const say = (): Said | null => {
     if (result === "unchanged") return result;
     if (result === "kept") return rowKept ? "kept" : null;
-    if (to) {
-      if (rowSwitched) return `switched-${to}`;
-      if (kind === "offer" || result.startsWith("switched")) return null;
-      // Only a switch to yearly can be paid for, and that may still be on its way.
-      return to === "yearly" ? result : "not-switched";
-    }
-    if (result === "not-switched") return result;
-    // No longer worth saying once they have switched after all.
-    if (result === "declined" || result === "approve") return kind !== "offer" && billing?.plan === "monthly" ? result : null;
-    if (result === "kept-plan" || result === "not-kept-plan" || result === "keep-plan-unknown") {
-      if (kind === "offer" || kind === "ending") return null;
-      if (kind !== "switching") return "kept-plan";
-      return result === "kept-plan" ? null : "not-kept-plan";
-    }
+    if (to) return kind === "offer" || result.startsWith("switched") ? null : result;
+    if (aboutKeepingPlan) return result === "kept-plan" ? null : result;
+    if (result === "set-to-end") return kind === "ending" ? result : null;
     if (result === "not-kept" || result === "keep-unknown") return rowKept ? "kept" : kind === "offer" ? null : "not-kept";
     // The rest are about cancelling. The row is about one subscription, and there may be another.
     const left = billing && endingsOf(live, billing);

@@ -33,7 +33,9 @@ const CHANGES: Record<Said, { worked: boolean; text: Child }> = {
   "switched-yearly": { worked: true, text: "Your change to the yearly plan is saved." },
   "switch-unknown-monthly": { worked: false, text: UNKNOWN },
   "switch-unknown-yearly": { worked: false, text: UNKNOWN },
-  "not-switched": { worked: false, text: FAILED },
+  "not-switched-monthly": { worked: false, text: FAILED },
+  "not-switched-yearly": { worked: false, text: FAILED },
+  "set-to-end": { worked: false, text: "Premium is set to end, so you can't switch plan. Choose Keep Premium first, then switch." },
   declined: {
     worked: false, text: "Your card was declined, so nothing has changed. To try another card, change it in Manage billing, then switch again.",
   },
@@ -172,7 +174,7 @@ export const SwitchPage = ({ site, billing, quote, changed }: {
 
 /** What a switch does, when, and what is charged. */
 function whatSwitches(
-  { to, when, amount, currency, dueNow, credit, startsAt }: SwitchQuote, day: (ms: number) => string,
+  { to, when, amount, currency, dueNow, credit, creditLeft, startsAt }: SwitchQuote, day: (ms: number) => string,
 ): { lead: string; more: string[]; button: string } {
   const price = money(amount, currency), starts = day(startsAt);
   if (when === "trial") {
@@ -187,7 +189,7 @@ function whatSwitches(
       more: [`Nothing is charged today. Your first monthly charge is ${price} on ${starts}.`], button: `Switch on ${starts}`,
     };
   }
-  const left = credit - amount, other = Math.max(-left, 0) - dueNow;
+  const other = Math.max(amount - credit, 0) - dueNow, left = money(creditLeft, currency);
   const less = [
     ...(credit > 0 ? [`${money(credit, currency)} for the rest of this month`] : []),
     ...(other > 0 ? [`${money(other, currency)} of other credit`] : []),
@@ -196,8 +198,10 @@ function whatSwitches(
   return {
     lead: `${today}: ${price} for a year from today${less && `, less ${less}`}.`,
     more: [
-      ...(left > 0 ? [`The ${money(left, currency)} left over comes off your next payment.`] : []),
-      `Your yearly plan starts today. Your next charge is ${price} on ${day(yearAfter(startsAt))}.`,
+      // "If you switch today" keeps the date true for someone who presses the button after midnight.
+      `Your yearly plan starts straight away. ${creditLeft >= amount ? `You'll have ${left} of credit left, which covers the next year too.`
+        : `If you switch today, your next charge is ${money(amount - creditLeft, currency)} on ${day(yearAfter(startsAt))}${
+          creditLeft > 0 ? `: ${price} less ${left} of credit left over` : ""}.`}`,
     ],
     button: dueNow > 0 ? `Pay ${money(dueNow, currency)} and switch` : "Switch to yearly",
   };

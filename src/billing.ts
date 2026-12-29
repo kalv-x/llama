@@ -78,7 +78,9 @@ export type Bill = { id: string; amountDue: number };
 export type LiveSubscription = {
   id: string; status: string; scheduleId: string | null;
   /** The one item it has, which holds its price. */
-  itemId: string;
+  itemId: string; priceId: string;
+  /** The price it changes to later, if a switch is waiting. */
+  nextPriceId: string | null;
   /** When the period they're in began. */
   periodStart: number;
   /** Whether it's already set to end. */
@@ -137,8 +139,11 @@ export async function syncCustomer(env: Env, customerId: string, maxRetries?: nu
 
 function forChanging(subscription: Stripe.Subscription): LiveSubscription {
   const { id, status, schedule, latest_invoice: bill, items: { data: [item] } } = subscription;
+  const priceId = idOf(item.price);
   return {
-    id, status, scheduleId: schedule && idOf(schedule), itemId: item.id, periodStart: ms(item.current_period_start),
+    id, status, scheduleId: schedule && idOf(schedule), itemId: item.id, priceId,
+    nextPriceId: schedule && typeof schedule !== "string" ? laterChange(schedule, priceId)?.priceId ?? null : null,
+    periodStart: ms(item.current_period_start),
     ending: isSetToEnd(subscription),
     // The list was asked to expand it, so only an ID means something is wrong. A trial's own bill is for nothing.
     billDue: typeof bill === "string" ? null : bill !== null && isDue(bill),
@@ -156,7 +161,6 @@ export const billOf = (invoice: string | Stripe.Invoice | null): Bill | null =>
 
 /** Stripe's times are in seconds. */
 export const ms = (seconds: number) => seconds * 1000;
-export const inSeconds = (milliseconds: number) => milliseconds / 1000;
 
 export const idOf = (value: string | { id: string }) => (typeof value === "string" ? value : value.id);
 
@@ -212,8 +216,13 @@ function nextChange(subscription: Stripe.Subscription, priceId: string): { price
     console.error(`Schedule ${schedule} of subscription ${subscription.id} wasn't expanded, so any switch is unknown`);
     return null;
   }
+  return schedule && laterChange(schedule, priceId);
+}
+
+/** The first later phase of a schedule that changes from this price. Null if no switch is waiting. */
+export function laterChange(schedule: Stripe.SubscriptionSchedule, priceId: string): { priceId: string; start: number } | null {
   // One that isn't running has no current phase.
-  if (!schedule?.current_phase) return null;
+  if (!schedule.current_phase) return null;
   const { end_date: end } = schedule.current_phase;
   return schedule.phases
     .filter((phase) => phase.start_date >= end && phase.items.length > 0)

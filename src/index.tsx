@@ -270,7 +270,7 @@ app.get("/account/switch", whenSelling, signedIn, async (c) => {
   const to = c.req.query("to");
   if (!isPlan(to)) return c.redirect("/account", 303);
   const found = await quoteSwitch(c.env, c.get("user")!, to);
-  if (found === "failed") return afterChange(c, "not-switched");
+  if (found === "failed") return afterChange(c, `not-switched-${to}`);
   if (found === "nothing") return c.redirect("/account", 303);
   if (typeof found === "string") return page(c, <NoSwitchPage site={site(c)} why={found} />);
   return page(c, <SwitchPage site={site(c)} {...found} changed={c.req.query("changed") === "1"} />);
@@ -288,7 +288,8 @@ app.post("/account/switch", whenSelling, signedIn, async (c) => {
   if (result === "changed") return c.redirect(`/account/switch?to=${to}&changed=1`, 303);
   if (result === "due" || result === "several") return c.redirect(`/account/switch?to=${to}`, 303);
   return afterChange(c, ({
-    done: `switched-${to}`, nothing: "unchanged", failed: "not-switched", unknown: `switch-unknown-${to}`, declined: "declined", approve: "approve",
+    done: `switched-${to}`, nothing: "unchanged", failed: `not-switched-${to}`, unknown: `switch-unknown-${to}`,
+    declined: "declined", approve: "approve", ending: "set-to-end",
   } as const)[result]);
 });
 

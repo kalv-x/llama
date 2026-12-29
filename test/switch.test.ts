@@ -18,6 +18,7 @@ const DECLINED = "Your card was declined, so nothing has changed.";
 const APPROVE = "Your bank needs to approve this payment, which we can't do here yet. Nothing has changed.";
 const FAILED = "We couldn't make that change. Nothing has changed.";
 const UNKNOWN = "We couldn't check whether that change went through. Check again in a minute.";
+const SET_TO_END = "Premium is set to end, so you can't switch plan. Choose Keep Premium first, then switch.";
 const UNCHANGED = "There was nothing to change.";
 const SHOWN_AGAIN = "The details have been updated since you opened this page, so nothing was changed. Check them below, then try again.";
 const NO_STATE = "We can't show your membership right now. Check again in a minute.";
@@ -92,15 +93,14 @@ describe("monthly to yearly", () => {
     const page = await visit("/account/switch?to=yearly");
     expect(page.html).toContain("<title>Switch to yearly | Llama</title>");
     expect(page.text).toContain("You'll pay NZ$60 today: NZ$75 for a year from today, less NZ$15 for the rest of this month.");
-    expect(page.text).toContain("Your yearly plan starts today. Your next charge is NZ$75 on 29 December 2027.");
+    expect(page.text).toContain("Your yearly plan starts straight away. If you switch today, your next charge is NZ$75 on 29 December 2027.");
     expect(page.main).toContain('<button class="button">Pay NZ$60 and switch</button>');
     expect(page.hidden("<form")).toEqual({ to: "yearly", at: String(NOW), dueNow: "6000", amount: "7500" });
     expect(sent()).toEqual([]);
 
     const back = await press("/account/switch", page.hidden("<form"));
     expect(changes()).toEqual([`POST subscriptions/${id} items[0][id]=${items.data[0].id}&items[0][price]=price_yearly`
-      + `&proration_behavior=always_invoice&billing_cycle_anchor[type]=now&proration_date=${NOW / 1000}`
-      + "&payment_behavior=error_if_incomplete&expand[0]=latest_invoice"]);
+      + "&proration_behavior=always_invoice&billing_cycle_anchor[type]=now&payment_behavior=error_if_incomplete&expand[0]=latest_invoice"]);
     expect(sent()[0].idempotencyKey).toBe(`llama-switch-${id}-yearly-${NOW}`);
     expect(charges()).toEqual([6000]);
     const after = await visit(back);
@@ -110,15 +110,41 @@ describe("monthly to yearly", () => {
     expect(logs.text()).toBe("");
   });
 
-  it("works it out for the moment the page showed, however long they take to press", async () => {
-    await monthly({ created: NOW / 1000 - 15.5 * 86_400, periodEnd: NOW / 1000 + 15.5 * 86_400 });
-    const page = await visit("/account/switch?to=yearly");
-    expect(page.text).toContain("You'll pay NZ$67.50 today: NZ$75 for a year from today, less NZ$7.50 for the rest of this month.");
-    vi.setSystemTime(NOW + HOUR);
-    await press("/account/switch", page.hidden("<form"));
-    const dates = stripe.calls.flatMap((c) => c.params.get("proration_date") ?? c.params.get("subscription_details[proration_date]") ?? []);
-    expect(new Set(dates)).toEqual(new Set([String(NOW / 1000)]));
-    expect(charges()).toEqual([6750]);
+  describe("part-way through the month, as the credit falls", () => {
+    /** Half of it is left, so the credit is NZ$7.50 and falls by a cent every half hour. */
+    async function halfway() {
+      await monthly({ created: NOW / 1000 - 15.5 * 86_400, periodEnd: NOW / 1000 + 15.5 * 86_400 });
+      const page = await visit("/account/switch?to=yearly");
+      expect(page.text).toContain("You'll pay NZ$67.50 today: NZ$75 for a year from today, less NZ$7.50 for the rest of this month.");
+      return page.hidden("<form");
+    }
+
+    it("goes ahead while the amount is the same", async () => {
+      const form = await halfway();
+      vi.setSystemTime(NOW + 10 * 60_000);
+      expect(await press("/account/switch", form)).toBe("/account?change=switched-yearly");
+      expect(charges()).toEqual([6750]);
+    });
+
+    it("asks again if it's more, even by a cent", async () => {
+      const form = await halfway();
+      vi.setSystemTime(NOW + 20 * 60_000);
+      const back = await press("/account/switch", form);
+      expect(sent()).toEqual([]);
+      const page = await visit(back);
+      expect(page.text).toContain(SHOWN_AGAIN);
+      expect(page.text).toContain("You'll pay NZ$67.51 today");
+      expect(await press("/account/switch", page.hidden("<form"))).toBe("/account?change=switched-yearly");
+      expect(charges()).toEqual([6751]);
+    });
+
+    it("goes ahead if it's less, and charges only that", async () => {
+      const form = await halfway();
+      stripe.customers.at(-1)!.balance = -1000;
+      expect(await press("/account/switch", form)).toBe("/account?change=switched-yearly");
+      expect(charges()).toEqual([5750]);
+      expect(logs.text()).toBe("");
+    });
   });
 
   it("previews with the same details as the change", async () => {
@@ -178,6 +204,8 @@ describe("monthly to yearly", () => {
       customer().balance = -9000;
       const page = await visit("/account/switch?to=yearly");
       expect(page.text).toContain("Nothing is charged today: NZ$75 for a year from today, less NZ$15 for the rest of this month and NZ$60 of other credit.");
+      // NZ$90 less the NZ$60 used today.
+      expect(page.text).toContain("If you switch today, your next charge is NZ$45 on 29 December 2027: NZ$75 less NZ$30 of credit left over.");
       expect(page.text).not.toMatch(/-|NZ\$0/);
       expect(page.main).toContain('<button class="button">Switch to yearly</button>');
       expect((await visit(await press("/account/switch", page.hidden("<form")))).text).toContain(saved("yearly"));
@@ -185,12 +213,20 @@ describe("monthly to yearly", () => {
       expect(logs.text()).toBe("");
     });
 
+    it("says so if there's enough left for the next year too", async () => {
+      await monthly();
+      customer().balance = -20_000;
+      const page = await visit("/account/switch?to=yearly");
+      expect(page.text).toContain("You'll have NZ$140 of credit left, which covers the next year too.");
+      expect(page.text).not.toMatch(/next charge|-|NZ\$0/);
+    });
+
     it("never shows a negative charge", async () => {
       const subscription = await monthly();
       subscription.items.data[0].price = oldPrice("monthly", 8000);
       const page = await visit("/account/switch?to=yearly");
       expect(page.text).toContain("Nothing is charged today: NZ$75 for a year from today, less NZ$80 for the rest of this month.");
-      expect(page.text).toContain("The NZ$5 left over comes off your next payment.");
+      expect(page.text).toContain("If you switch today, your next charge is NZ$70 on 29 December 2027: NZ$75 less NZ$5 of credit left over.");
       expect(page.text).not.toContain("-");
       expect(page.hidden("<form").dueNow).toBe("0");
     });
@@ -264,7 +300,7 @@ describe("yearly to monthly", () => {
   it("releases the schedule if the monthly phase can't be added", async () => {
     const subscription = await yearly();
     const form = await formFor("monthly");
-    stripe.fail(/^\/v1\/subscription_schedules\/[^/]+$/, 400);
+    stripe.fail(/^POST \/v1\/subscription_schedules\/[^/]+$/, 400);
     const page = await visit(await press("/account/switch", form));
     expect(page.text).toContain(FAILED);
     expect(stripe.schedules.map((s) => s.status)).toEqual(["released"]);
@@ -275,8 +311,8 @@ describe("yearly to monthly", () => {
   it("still works if an earlier try left its schedule behind", async () => {
     const subscription = await yearly();
     const form = await formFor("monthly");
-    stripe.fail(/^\/v1\/subscription_schedules\/.+$/, 400, 2);
-    expect(await press("/account/switch", form)).toBe("/account?change=not-switched");
+    stripe.fail(/^POST \/v1\/subscription_schedules\/.+$/, 400, 2);
+    expect(await press("/account/switch", form)).toBe("/account?change=not-switched-monthly");
     expect(subscription.schedule).not.toBeNull();
     vi.setSystemTime(NOW + 60_000);
     expect((await visit(await confirm("monthly"))).text).toContain(saved("monthly"));
@@ -305,6 +341,45 @@ describe("yearly to monthly", () => {
     expect(await row()).toMatchObject({ nextPlan: "monthly", nextAmount: 1500, nextChangeAt: NEXT_YEAR * 1000 });
   });
 
+  it.each([400, 500])("leaves a switch that another tab has just made, if this one then fails (%s)", async (status) => {
+    const subscription = await yearly();
+    // Left from an earlier try, so both tabs use it.
+    const { id } = await stripeFor(env, 0).subscriptionSchedules.create({ from_subscription: subscription.id });
+    const early = await formFor("monthly");
+    vi.setSystemTime(NOW + 10_000);
+    const late = await formFor("monthly");
+    const read = stripe.holdNextAnswer(`GET /v1/subscription_schedules/${id}`);
+    const second = press("/account/switch", late);
+    await read.answered;
+    expect(await press("/account/switch", early)).toBe("/account?change=switched-monthly");
+    stripe.fail(`POST /v1/subscription_schedules/${id}`, status);
+    read.arrive();
+    expect(await second).toBe("/account?change=switched-monthly");
+    expect(subscription.schedule).toBe(id);
+    expect((await visit("/account?updated=1")).text).toContain("Yearly until 5 January 2028, then NZ$15 a month.");
+  });
+
+  it("doesn't undo a cancellation pressed at the same moment", async () => {
+    const subscription = await yearly();
+    const form = await formFor("monthly");
+    // After this one has checked that they aren't cancelling, and before it asks for the schedule.
+    const checked = stripe.holdNextAnswer("GET /v1/prices");
+    const pressed = press("/account/switch", form);
+    await checked.answered;
+    subscription.cancel_at = NEXT_YEAR;
+    checked.arrive();
+    const back = await pressed;
+    expect(back).toBe("/account?change=set-to-end");
+    const [schedule] = stripe.schedules;
+    expect(changes()).toEqual([
+      `POST subscription_schedules from_subscription=${subscription.id}`, `POST subscription_schedules/${schedule.id}/release`,
+    ]);
+    expect(subscription).toMatchObject({ cancel_at: NEXT_YEAR, schedule: null });
+    const page = await visit(back);
+    expect(page.text).toContain(SET_TO_END);
+    expect(page.text).toContain("Premium ends 5 January 2028.");
+  });
+
   it("isn't switched if the schedule would end on another day than the one shown", async () => {
     const subscription = await yearly();
     const form = await formFor("monthly");
@@ -313,7 +388,7 @@ describe("yearly to monthly", () => {
     await making.answered;
     subscription.items.data[0].current_period_end = NEXT_YEAR + 86_400;
     making.arrive();
-    expect(await pressed).toBe("/account?change=not-switched");
+    expect(await pressed).toBe("/account?change=not-switched-monthly");
     expect(subscription.schedule).toBeNull();
   });
 });
@@ -338,21 +413,34 @@ describe("keeping yearly", () => {
     expect(sent()).toEqual([]);
   });
 
-  it("says so if it fails, or if it can't tell", async () => {
+  it.each([429, 500])("can't tell without a clear answer (%s)", async (status) => {
+    await yearly();
+    await confirm("monthly");
+    stripe.fail(/release$/, status);
+    expect(await press("/account/keep-yearly")).toBe("/account?change=keep-plan-unknown");
+  });
+
+  it("says so if Stripe refuses", async () => {
     await yearly();
     await confirm("monthly");
     stripe.fail(/release$/, 400);
     const page = await visit(await press("/account/keep-yearly"));
     expect(page.text).toContain(FAILED);
     expect(page.main).toContain(KEEP_YEARLY);
+  });
+
+  it("doesn't show the row if Stripe can't be asked either", async () => {
+    await yearly();
+    await confirm("monthly");
     const first = stripe.holdNextAnswer(`GET ${LIST}`);
     const pressed = press("/account/keep-yearly");
     await first.answered;
     stripe.fail(LIST, 500);
+    stripe.fail(/release$/, 500);
     first.arrive();
-    const unsure = await visit(await pressed);
-    expect(unsure.text).toContain(UNKNOWN);
-    expect(unsure.text).toContain(NO_STATE);
+    const page = await visit(await pressed);
+    expect(page.text).toContain(UNKNOWN);
+    expect(page.text).toContain(NO_STATE);
   });
 });
 
@@ -362,8 +450,9 @@ describe("if what they were shown is no longer so", () => {
     ["a time still to come", (form) => void (form.at = String(NOW + 60_000))],
     ["a time that isn't a whole second", (form) => void (form.at = String(NOW - 500))],
     ["no time", (form) => void delete form.at],
-    ["another charge", (form) => void (form.dueNow = "100")],
-    ["another price", (form) => void (form.amount = "100")],
+    ["a smaller charge", (form) => void (form.dueNow = "5999")],
+    ["a lower price", (form) => void (form.amount = "7499")],
+    ["a higher price", (form) => void (form.amount = "7501")],
     ["no charge given", (form) => void (form.dueNow = "")],
     ["nonsense", (form) => void (form.dueNow = "6e3")],
   ])("charges nothing and shows the page again: %s", async (_, change) => {
@@ -405,8 +494,9 @@ describe("if what they were shown is no longer so", () => {
     expect(sent()).toEqual([]);
   });
 
-  it("shows today's amount if the price has changed", async () => {
+  it("shows today's amount if they have less credit than before", async () => {
     await monthly();
+    stripe.customers.at(-1)!.balance = -2000;
     const form = await formFor("yearly");
     stripe.customers.at(-1)!.balance = -1000;
     const page = await visit(await press("/account/switch", form));
@@ -484,9 +574,10 @@ describe("two clicks at once", () => {
     await quoted.answered;
     await press("/account/switch", early);
     quoted.arrive();
-    // Refused by Stripe, but the plan did change.
     expect(await first).toBe("/account?change=switched-yearly");
-    expect(charges()).toHaveLength(1);
+    // Stripe accepts the second one too, with a bill for nothing.
+    expect(stripe.invoices.map((i) => i.amount_paid)).toEqual([6000, 0]);
+    expect(logs.text()).toBe("");
   });
 
   it("does nothing more once it's done", async () => {
@@ -495,6 +586,26 @@ describe("two clicks at once", () => {
     await press("/account/switch", form);
     expect((await visit(await press("/account/switch", form))).text).toContain(UNCHANGED);
     expect(charges()).toEqual([6000]);
+  });
+});
+
+describe("an old tab, whose switch has been undone since", () => {
+  it.each<[string, Record<string, unknown>, PlanName, () => Promise<string>]>([
+    ["during a trial", { status: "trialing", periodEnd: IN_A_WEEK, plan: "monthly" }, "yearly", () => confirm("monthly")],
+    ["at the end of the year", {}, "monthly", () => press("/account/keep-yearly")],
+  ])("doesn't say it's done when Stripe only repeats its earlier answer (%s)", async (_, o, to, undo) => {
+    await yearly(o);
+    const form = await formFor(to);
+    expect(await press("/account/switch", form)).toBe(`/account?change=switched-${to}`);
+    vi.setSystemTime(NOW + 60_000);
+    await undo();
+    const back = await press("/account/switch", form);
+    expect(back).toBe(`/account?change=switch-unknown-${to}`);
+    const page = await visit(back);
+    expect(page.text).toContain(UNKNOWN);
+    expect(page.main).toContain(link(to));
+    // A page opened now works.
+    expect((await visit(await confirm(to))).text).toContain(saved(to));
   });
 });
 
@@ -586,8 +697,8 @@ describe("which price", () => {
       const { customer } = await yearly({ plan });
       stripe.prices.find((p) => p.id === `price_${to}`)!.currency_options.nzd.unit_amount = 9900;
       const response = await get(`/account/switch?to=${to}`, { cookie });
-      expect(response.headers.get("location")).toBe("/account?change=not-switched");
-      expect((await visit("/account?change=not-switched")).text).toContain(FAILED);
+      expect(response.headers.get("location")).toBe(`/account?change=not-switched-${to}`);
+      expect((await visit(`/account?change=not-switched-${to}`)).text).toContain(FAILED);
       expect(await switchPlan(env, user, { to, at: NOW, dueNow: 0, amount: 9900 })).toBe("failed");
       expect(sent()).toEqual([]);
       expectLogged("Switch refused", customer, `price_${to}`, "9900");
@@ -606,8 +717,8 @@ describe("when Stripe fails", () => {
     await monthly();
     const form = await formFor("yearly");
     stripe.fail(path, 500);
-    expect((await get("/account/switch?to=yearly", { cookie })).headers.get("location")).toBe("/account?change=not-switched");
-    expect(await press("/account/switch", form)).toBe("/account?change=not-switched");
+    expect((await get("/account/switch?to=yearly", { cookie })).headers.get("location")).toBe("/account?change=not-switched-yearly");
+    expect(await press("/account/switch", form)).toBe("/account?change=not-switched-yearly");
     expect(sent()).toEqual([]);
     expectLogged("StripeAPIError 500");
   });
@@ -622,22 +733,34 @@ describe("when Stripe fails", () => {
     expect(charges()).toEqual([6000]);
   });
 
-  it("never says that nothing was charged if it can't tell", async () => {
-    const { id } = await monthly();
-    const form = await formFor("yearly");
-    stripe.fail(`POST ${LIST}/${id}`, 500);
-    const back = await press("/account/switch", form);
-    expect(back).toBe("/account?change=switch-unknown-yearly");
-    const page = await visit(back);
-    expect(page.main).toContain(`<p class="problem" role="alert">${UNKNOWN}</p>`);
-    expect(page.text).not.toContain("Nothing has changed");
-  });
+  const kinds: [string, Record<string, unknown>, PlanName, RegExp][] = [
+    ["paid", { plan: "monthly", periodEnd: IN_A_MONTH }, "yearly", /^POST \/v1\/subscriptions\/[^/]+$/],
+    ["trial", { status: "trialing", periodEnd: IN_A_WEEK }, "monthly", /^POST \/v1\/subscriptions\/[^/]+$/],
+    ["scheduled", {}, "monthly", /^POST \/v1\/subscription_schedules$/],
+    ["scheduled, second step", {}, "monthly", /^POST \/v1\/subscription_schedules\/[^/]+$/],
+  ];
+  describe.each(kinds)("while switching (%s)", (_, o, to, path) => {
+    it.each([409, 429, 500])("never says that nothing has changed if it can't tell (%s)", async (status) => {
+      await yearly(o);
+      const form = await formFor(to);
+      stripe.fail(path, status);
+      const back = await press("/account/switch", form);
+      expect(back).toBe(`/account?change=switch-unknown-${to}`);
+      const page = await visit(back);
+      expect(page.main).toContain(`<p class="problem" role="alert">${UNKNOWN}</p>`);
+      expect(page.text).not.toContain("Nothing has changed");
+    });
 
-  it("says nothing has changed if Stripe clearly refused", async () => {
-    const { id } = await monthly();
-    const form = await formFor("yearly");
-    stripe.fail(`POST ${LIST}/${id}`, 400);
-    expect(await press("/account/switch", form)).toBe("/account?change=not-switched");
+    it("says nothing has changed if Stripe clearly refused, even if it can't be asked after", async () => {
+      await yearly(o);
+      const form = await formFor(to);
+      stripe.fail(path, 400);
+      expect(await press("/account/switch", form)).toBe(`/account?change=not-switched-${to}`);
+      vi.setSystemTime(NOW + 60_000);
+      const later = await formFor(to);
+      expect(await confirmThenLoseStripe(later)).toBe(`/account?change=not-switched-${to}`);
+      expect((await visit(`/account?change=not-switched-${to}`)).text).toContain(FAILED);
+    });
   });
 
   it("can't tell if the answer and the sync after it are both lost", async () => {
@@ -671,23 +794,29 @@ describe("when Stripe fails", () => {
 
 describe("the bill that Stripe made", () => {
   /** Presses the button, with something changing the amount between the last check and the payment. */
-  async function chargedAnotherAmount(loseAnswer: boolean) {
+  async function chargedAfter(change: () => void, loseAnswer: boolean) {
     const { id } = await monthly();
     const form = await formFor("yearly");
     if (loseAnswer) stripe.loseAnswer(`POST ${LIST}/${id}`);
     const quoted = stripe.holdNextAnswer(`POST ${PREVIEW}`);
     const pressed = press("/account/switch", form);
     await quoted.answered;
-    stripe.customers.at(-1)!.balance = -1000;
+    change();
     quoted.arrive();
-    return { id, back: await pressed };
+    expect(await pressed).toBe("/account?change=switched-yearly");
+    return id;
   }
 
-  it.each([false, true])("is logged for the owner if it isn't what was shown, and isn't undone (answer lost: %s)", async (lost) => {
-    const { id, back } = await chargedAnotherAmount(lost);
-    expect(back).toBe("/account?change=switched-yearly");
+  it.each([false, true])("is logged for the owner if it's more than was shown, and isn't undone (answer lost: %s)", async (lost) => {
+    const id = await chargedAfter(() => void vi.setSystemTime(NOW + 2 * HOUR), lost);
+    expect(charges()).toEqual([6004]);
+    expectLogged(id, stripe.invoices[0].id, stripe.customers.at(-1)!.id, "6004", "6000");
+  });
+
+  it("isn't logged if it's less", async () => {
+    await chargedAfter(() => void (stripe.customers.at(-1)!.balance = -1000), false);
     expect(charges()).toEqual([5000]);
-    expectLogged(id, stripe.invoices[0].id, stripe.customers.at(-1)!.id, "5000", "6000");
+    expect(logs.text()).toBe("");
   });
 });
 
@@ -697,19 +826,35 @@ describe("what the page says after a switch", () => {
     for (const change of ["switched-yearly", "kept-plan"]) await visit(`/account?change=${change}`);
     expect((await visit("/account?change=switched-yearly")).main).not.toContain('role="status"');
     await confirm("yearly");
-    for (const change of ["declined", "approve", "switched-monthly"]) {
+    // Never "nothing has changed" beside a row that shows the change.
+    expect((await visit("/account?change=not-switched-yearly")).text).toContain(saved("yearly"));
+    for (const change of ["declined", "approve", "switched-monthly", "set-to-end"]) {
       expect((await visit(`/account?change=${change}`)).main).not.toMatch(/role="(status|alert)"/);
     }
     // A later sync settles what couldn't be told.
     expect((await visit("/account?change=switch-unknown-yearly")).text).toContain(saved("yearly"));
   });
 
-  it("that a free switch didn't happen, once Stripe can be asked", async () => {
+  it("still that it can't tell, while Stripe shows no change", async () => {
     await yearly();
-    expect((await visit("/account?change=switch-unknown-monthly")).text).toContain(FAILED);
+    expect((await visit("/account?change=switch-unknown-monthly")).text).toContain(UNKNOWN);
     switching(stripe, stripe.subscriptions[0], "monthly", NEXT_YEAR);
     expect((await visit("/account?change=kept-plan")).main).not.toContain('role="status"');
-    expect((await visit("/account?change=keep-plan-unknown")).text).toContain(FAILED);
+    expect((await visit("/account?change=keep-plan-unknown")).text).toContain(UNKNOWN);
+  });
+
+  it("goes by the row if Stripe can't be asked", async () => {
+    await monthly();
+    await confirm("yearly");
+    stripe.fail(LIST, 500);
+    for (const change of ["not-switched-yearly", "switch-unknown-yearly"]) {
+      const page = await visit(`/account?change=${change}`);
+      expect(page.text).toContain(saved("yearly"));
+      expect(page.text).toContain("You're on the yearly plan");
+    }
+    for (const change of ["declined", "approve"]) {
+      expect((await visit(`/account?change=${change}`)).text).not.toContain("changed");
+    }
   });
 
   it("nothing to someone without a membership", async () => {
@@ -822,7 +967,7 @@ describe("the fake Stripe", () => {
     Object.assign(subscription, { status: "active" });
     for (const ask of [update, preview]) {
       await expect(ask({ billing_cycle_anchor: "now", proration_behavior: "always_invoice" })).rejects.toMatchObject(refused);
-      await expect(ask({ billing_cycle_anchor: now, proration_date: NOW / 1000 - 1 })).rejects.toMatchObject(refused);
+      await expect(ask({ billing_cycle_anchor: now, proration_date: NOW / 1000 })).rejects.toMatchObject(refused);
     }
     stripe.cardProblem = { code: "card_declined" };
     await expect(update({ billing_cycle_anchor: now })).rejects.toMatchObject({ statusCode: 402, code: "card_declined" });
@@ -832,17 +977,31 @@ describe("the fake Stripe", () => {
     await expect(update({ proration_behavior: "none" })).rejects.toMatchObject(refused);
   });
 
-  it("charges what it previewed", async () => {
+  it("charges what applies at that moment, whatever it previewed", async () => {
     const real = stripeFor(env, 0);
     const subscription = await monthly();
     const details = {
       items: [{ id: subscription.items.data[0].id, price: "price_yearly" }], proration_behavior: "always_invoice" as const,
-      billing_cycle_anchor: { type: "now" as const }, proration_date: NOW / 1000,
+      billing_cycle_anchor: { type: "now" as const },
     };
+    const switchNow = () => real.subscriptions.update(subscription.id, { ...details, payment_behavior: "error_if_incomplete" });
     const preview = await real.invoices.createPreview({ subscription: subscription.id, subscription_details: details });
     expect(preview.amount_due).toBe(6000);
     expect(preview.lines.data.map((line) => line.amount)).toEqual([-1500, 7500]);
-    await real.subscriptions.update(subscription.id, { ...details, payment_behavior: "error_if_incomplete" });
-    expect(charges()).toEqual([6000]);
+    vi.setSystemTime(NOW + 2 * HOUR);
+    await switchNow();
+    await switchNow();
+    expect(stripe.invoices.map((i) => i.amount_paid)).toEqual([6004, 0]);
+  });
+
+  it("gives one that is set to end a schedule that ends it", async () => {
+    const real = stripeFor(env, 0);
+    const subscription = await yearly({ cancel_at: NEXT_YEAR });
+    const { id, end_behavior: end, phases: [phase] } = await real.subscriptionSchedules.create({ from_subscription: subscription.id });
+    expect(end).toBe("cancel");
+    await real.subscriptionSchedules.update(id, { end_behavior: "release", phases: [{
+      items: [{ price: "price_yearly" }], currency: "nzd", start_date: phase.start_date, end_date: phase.end_date,
+    }] });
+    expect(subscription.cancel_at).toBeNull();
   });
 });
