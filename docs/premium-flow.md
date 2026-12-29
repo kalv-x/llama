@@ -19,7 +19,7 @@ flowchart TD
     S -- Yes --> C["Press Start 7-day free trial<br/>or Subscribe"]
     P2 --> C
     C --> K["Safety checks<br/>(diagram 2)"]
-    K --> F["Stripe's form in a pop-up<br/>(diagram 3)"]
+    K --> F["Payment form in a pop-up<br/>(diagram 3)"]
     F --> W["Welcome page,<br/>or back to their trip"]
     W --> M["Member: Premium features on"]
     M --> A["/account"]
@@ -66,11 +66,15 @@ flowchart TD
 
 ## 3. The payment pop-up
 
-In code: `public/pay.js`. It asks only for a card and a country. The email is already known.
+In code: `public/pay.js`. Stripe provides the card fields, and Llama provides the button and all the wording.
+
+- **Card comes first.** Link, Apple Pay and Google Pay are separate buttons below it, shown only where they work. Nobody's card is saved to Link unless they choose Link.
+- **It opens in about 2 seconds** when buying and 1.3 when changing card (it was nearly 3, and 2.3). Llama starts as soon as someone reaches the button.
+- **If the form has expired,** it says "This form has expired. Close it and start again." This happens if another tab opened a newer one, or it was left for a day.
 
 ```mermaid
 flowchart TD
-    O["Pop-up opens:<br/>plan, due today, first charge"] --> T{"Stripe's form loaded<br/>within 15 seconds?"}
+    O["Pop-up opens with the price<br/>and an outline of the form"] --> T{"Card fields loaded<br/>within 15 seconds?"}
     T -- No --> H["Close it for good, then use<br/>Stripe's own payment page"]
     T -- Yes --> D["They enter a card"]
     D --> CL{"Closed first?"}
@@ -88,7 +92,7 @@ flowchart TD
     CK -- "Not theirs" --> NF["Page not found"]
     CK -- "Not finished" --> BP["Back to /premium"]
     CK -- "Can't tell yet" --> LT["If you finished paying, Premium<br/>will appear shortly"]
-    CK -- Yes --> ON["Premium is on"]
+    CK -- Yes --> ON["You're on Premium"]
     H --> RET
 
     classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
@@ -257,7 +261,7 @@ flowchart TD
     class X,OLD,D,PT stop
 ```
 
-In code: `src/card.ts`. Stripe's form always says "Total due NZ$0.00" when it saves a card, and that can't be hidden, so Llama puts the real amount right below it. Stripe's page for one bill is the only time a member leaves Llama. It has no link back, so they return by themselves.
+In code: `src/card.ts`. The button names the amount: "Save card and pay A$12". Stripe's page for one bill is the only time a member leaves Llama. It has no link back, so they return by themselves.
 
 ## 9. Edge cases at a glance
 
@@ -267,6 +271,9 @@ In code: `src/card.ts`. Stripe's form always says "Total due NZ$0.00" when it sa
 |---|---|---|
 | Double click, or two tabs buying | One payment page survives, and the rest are closed | Built |
 | Paid in an old tab, then clicks again | Finds the subscription, or says it's still checking | Built |
+| Paid in another tab at the very moment this one opens | Every finished payment must match a subscription. If one doesn't, the new form is closed: "We're still checking an earlier payment" | Built |
+| A form is closed while the bank is approving it | Stripe cancels that payment, so nothing is charged | Built |
+| A payment is about to be taken after a trial or renewal | Account says "Next payment: Due now" with the amount | Built |
 | Two different plans clicked at once | Nobody lands on a plan they didn't choose | Built |
 | Travelling, so location and country differ | The chosen country sets the currency, not the location | Built |
 | Price changes while the page is open | Shows the new terms before any payment | Built |
@@ -300,7 +307,7 @@ Neither button exists on a site online.
 
 ## 11. What's left
 
-1. **Stop 3:** the owner tries everything built so far.
+1. **Stop 3, second time:** the owner tries the new payment form, pages and wording.
 2. **Emails** (14), **AI plan limits** (15), **legal pages** (16), **setup guide** (17). Then Stop 4.
 3. **Full sandbox walk-through and final review** (18). Then Stop 5: merge, and put it on GitHub.
 
@@ -312,6 +319,7 @@ Neither button exists on a site online.
 | `src/stripe.ts` | Connection to Stripe, and whether selling is safe |
 | `src/billing.ts` | The saved record, sync, and who has Premium |
 | `src/checkout.ts`, `public/pay.js` | Buying, and the pop-up |
+| `src/icons.tsx`, `docs/design/premium-screens.html` | Icons and card logos, and the approved designs |
 | `src/webhook.ts` | Updates from Stripe |
 | `src/membership.ts` | Cancel, keep, card and receipts |
 | `src/switching.ts` | Switching plan |

@@ -658,7 +658,7 @@ From the owner's notes at Stop 3.
 - Consumes: `startCheckout`, `startCardChange`, `PayPopup`
 - Produces: sessions with `ui_mode: "elements"` in the page and `hosted_page` without it. `PayPopup` takes `button: string` (the words on Llama's button) and no longer takes `below`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - Both kinds of session use `ui_mode: "elements"` with `return_url`, and `allowed_payment_method_types: ["card", "link"]`. The fallback is still `hosted_page`.
   - `pay.js` calls `stripe.initCheckoutElementsSdk({ clientSecret, elementsOptions: { appearance } })` as soon as the pop-up opens, with a promise for the secret. If Llama's answer is a redirect or a failure, or they close first, nothing of Stripe's is left on the page or can pay.
   - It makes a Payment Element with `wallets: { link: "never", applePay: "never", googlePay: "never" }`. Below Llama's button is an Express Checkout Element with only Link, Apple Pay and Google Pay. The "or" line and that element show only if one of them is available. If it can't load, paying by card still works.
@@ -667,11 +667,11 @@ From the owner's notes at Stop 3.
   - Every rule from Task 10 still holds: 15 seconds before Stripe's own page is used, late answers ignored, focus, Escape (also from inside Stripe's frames), keyboard, and the bank's step on top.
   - `startCheckout` asks for the subscriptions, the price and the open pages at the same time, and asks again for the pages and subscriptions at the same time after making the session. If other pages turn up then, they're closed and the subscriptions are asked for once more. Every existing test about paying twice still passes unchanged.
   - `startCardChange` asks for the subscriptions and the open bills at the same time. Older card pages are closed after the answer has gone (`waitUntil`), and a failure there is logged.
-- [ ] **Step 2: Run** `npm test -- pay checkout card`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Remove what was only there for Stripe's pre-built form, including the line below it about the amount.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Try it in the sandbox:** buy with a card, buy with bank approval, change card, pay a failed bill, and measure the time from the press to the fields being ready. Before: 2.3 seconds for a card change, nearly 3 for buying.
-- [ ] **Step 6: Commit** as `feat: Llama's own payment form, with Link as a choice`.
+- [x] **Step 2: Run** `npm test -- pay checkout card`. Expected: FAIL.
+- [x] **Step 3: Implement.** Remove what was only there for Stripe's pre-built form, including the line below it about the amount.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Try it in the sandbox:** buy with a card, buy with bank approval, change card, pay a failed bill, and measure the time from the press to the fields being ready. Before: 2.3 seconds for a card change, nearly 3 for buying.
+- [x] **Step 6: Commit** as `feat: Llama's own payment form, with Link as a choice`.
 
 ---
 
@@ -685,17 +685,17 @@ From the owner's notes at Stop 3.
 **Interfaces:**
 - Produces: `MembershipDetails.card` becomes `{ brand: string; name: string; last4: string | null; expires: string | null } | null`, and each receipt gains `what: string` ("Yearly plan", "Monthly plan" or "Premium")
 
-- [ ] **Step 1: Write the failing tests** for every row of the spec's "Wording" table, word for word, and:
+- [x] **Step 1: Write the failing tests** for every row of the spec's "Wording" table, word for word, and:
   - The Account page has the three panels, in every state in the spec's "Account" table, with the tag for each.
   - Known card brands show their logo with the name as its text for screen readers. An unknown brand shows a plain card. Link shows "Link" and no digits.
   - The welcome page has the four tiles. "Coming soon" ones have no link. Free limits come from the same constants the site enforces.
   - The switch page's rows add up to what is charged today, with account credit as its own row when there is any.
   - No page says the same amount twice, except the switch page's total and its button.
-- [ ] **Step 2: Run** `npm test`. Expected: FAIL.
-- [ ] **Step 3: Implement** the screens in `docs/design/premium-screens.html`, with the site's own colours and fonts and no new packages. No inline styles or scripts. They must work at 320px wide, by keyboard, and without JavaScript. The llama and icons are decoration, hidden from screen readers.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Look at every state** in a browser at 320px and 1080px beside the drawn screens.
-- [ ] **Step 6: Commit** as `feat: fuller Account and welcome pages, in fewer words`.
+- [x] **Step 2: Run** `npm test`. Expected: FAIL.
+- [x] **Step 3: Implement** the screens in `docs/design/premium-screens.html`, with the site's own colours and fonts and no new packages. No inline styles or scripts. They must work at 320px wide, by keyboard, and without JavaScript. The llama and icons are decoration, hidden from screen readers.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Look at every state** in a browser at 320px and 1080px beside the drawn screens.
+- [x] **Step 6: Commit** as `feat: fuller Account and welcome pages, in fewer words`.
 
 **Stop 3 again:** the owner looks at both.
 
