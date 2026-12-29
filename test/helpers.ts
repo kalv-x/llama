@@ -1,0 +1,57 @@
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import type { User } from "../src/auth";
+import { type Env, SESSION_LIFETIME } from "../src/config";
+import worker from "../src/index";
+
+export const ORIGIN = "https://llama.test";
+
+/** Empties every table, including any added by later migrations. */
+export async function resetDb(): Promise<void> {
+  const { results } = await env.DB.prepare(
+    `SELECT name FROM sqlite_master WHERE type = 'table'
+     AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' AND name != 'd1_migrations'`,
+  ).all<{ name: string }>();
+  // A batch is one transaction, so foreign keys are only checked once everything is gone.
+  await env.DB.batch([
+    env.DB.prepare("PRAGMA defer_foreign_keys = true"),
+    ...results.map(({ name }) => env.DB.prepare(`DELETE FROM "${name}"`)),
+  ]);
+}
+
+/** Adds the person and a session straight to the database, skipping the emailed code. */
+export async function signIn(email = "mia@example.com"): Promise<{ user: User; cookie: string }> {
+  // The no-op update makes RETURNING give the existing id when someone signs in twice.
+  const user = (await env.DB.prepare(
+    `INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)
+     ON CONFLICT (email) DO UPDATE SET email = email RETURNING id, email`,
+  ).bind(crypto.randomUUID(), email, Date.now()).first<User>())!;
+  const token = crypto.randomUUID();
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const tokenHash = Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+  await env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+    .bind(tokenHash, user.id, Date.now() + SESSION_LIFETIME).run();
+  return { user, cookie: `llama_session=${token}` };
+}
+
+type Options = { cookie?: string; headers?: Record<string, string>; env?: Partial<Env> };
+
+type Init = { method?: string; body?: BodyInit; headers?: Record<string, string> };
+
+/** Sends a request straight to the worker, so redirects come back unfollowed. */
+async function send(path: string, init: Init, o: Options): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (o.cookie) headers.set("cookie", o.cookie);
+  for (const [name, value] of Object.entries(o.headers ?? {})) headers.set(name, value);
+  const request = new Request<unknown, IncomingRequestCfProperties>(new URL(path, ORIGIN), { ...init, headers });
+  const ctx = createExecutionContext();
+  // The "!" is for when the worker is typed as ExportedHandler, where fetch is optional.
+  const response = await worker.fetch!(request, { ...env, ...o.env }, ctx);
+  await waitOnExecutionContext(ctx);
+  return response;
+}
+
+export const get = (path: string, o: Options = {}) => send(path, {}, o);
+
+export const post = (path: string, form: Record<string, string>, o: Options = {}) =>
+  send(path, { method: "POST", body: new URLSearchParams(form), headers: { origin: ORIGIN } }, o);
