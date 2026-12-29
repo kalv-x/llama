@@ -10,8 +10,8 @@ import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
 import {
-  cancelMembership, type ChangeResult, isChangeResult, keepMembership, keepPlan, latestBilling, membershipDetails, previewCancel,
-  quoteSwitch, refreshBilling, sayChange, switchPlan,
+  cancelMembership, type ChangeResult, endForTesting, isChangeResult, keepMembership, keepPlan, latestBilling,
+  membershipDetails, previewCancel, quoteSwitch, refreshBilling, sayChange, switchPlan,
 } from "./membership";
 import {
   CodePage, ComingSoonPage, EditDayPage, LandingPage, LoginPage, MessagePage, NewTripPage, PlaceholderPage, PricingPage,
@@ -184,6 +184,15 @@ app.post("/dev/new-customer", async (c) => {
   if (!isDev(c.env)) return c.notFound();
   await endSession(c.env, getCookie(c, COOKIE));
   keepSession(c, await startSession(c.env, `test-${crypto.randomUUID().slice(0, 8)}@example.com`));
+  return c.redirect("/premium", 303);
+});
+
+// Only on your own computer: ends the current subscription, to try coming back as the same person.
+app.post("/dev/end-subscription", async (c) => {
+  if (!isDev(c.env)) return c.notFound();
+  const user = c.get("user");
+  // Sales are never on here with a live key, so this can't end a real subscription.
+  if (user && salesOn(c.env)) await endForTesting(c.env, user);
   return c.redirect("/premium", 303);
 });
 

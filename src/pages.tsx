@@ -60,6 +60,7 @@ export function Layout({ site, title, children, wide, popup }: {
         {site.newCustomer && (
           <form class="test-site" method="post" action="/dev/new-customer">
             Testing on your computer. <button class="link">Switch to a new customer</button>
+            {site.user && <button class="link" formaction="/dev/end-subscription">End this subscription</button>}
           </form>
         )}
         <header class="top">
