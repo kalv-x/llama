@@ -166,7 +166,7 @@ describe("what a subscriber sees", () => {
     expectSubscriber(page);
     expect(page.text).toContain("You're on the yearly plan, A$59 a year. It renews on 5 January 2028.");
     expect(page.text).toContain("about A$5 a month");
-    expect(page.text).toContain("Manage billing is where you switch plan or change your card.");
+    expect(page.text).toContain("Manage billing is where you change your card.");
     expect(page.main).toContain(CANCEL);
   });
 

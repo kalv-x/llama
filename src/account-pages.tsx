@@ -2,14 +2,15 @@ import type { Child } from "hono/jsx";
 import type { User } from "./auth";
 import { type Billing, givesPremium, isLive } from "./billing";
 import { COUNTRIES, type PlanName } from "./config";
-import { aMonth, money, priceOf } from "./countries";
-import { localDate, localFullDate } from "./dates";
-import { type Ending, endingsShown, type MembershipDetails, type Said } from "./membership";
+import { aMonth, money, priceOf, yearlySaving } from "./countries";
+import { localDate, localFullDate, yearAfter } from "./dates";
+import { type Ending, endingsShown, type MembershipDetails, type Said, type SwitchQuote } from "./membership";
 import { Layout, Problem, type Site } from "./pages";
 import { type PremiumState, premiumState } from "./premium";
 
 const UNKNOWN = "We couldn't check whether that change went through. Check again in a minute.";
 const FAILED = "We couldn't make that change. Nothing has changed.";
+const BILL_DUE = "You can switch plan once your latest payment has gone through.";
 
 /** What to say after someone has tried to change their membership. */
 const CHANGES: Record<Said, { worked: boolean; text: Child }> = {
@@ -27,6 +28,18 @@ const CHANGES: Record<Said, { worked: boolean; text: Child }> = {
   },
   "cancel-unknown": { worked: false, text: UNKNOWN },
   "keep-unknown": { worked: false, text: UNKNOWN },
+  "switched-monthly": { worked: true, text: "Your change to the monthly plan is saved." },
+  "switched-yearly": { worked: true, text: "Your change to the yearly plan is saved." },
+  "switch-unknown-monthly": { worked: false, text: UNKNOWN },
+  "switch-unknown-yearly": { worked: false, text: UNKNOWN },
+  "not-switched": { worked: false, text: FAILED },
+  declined: {
+    worked: false, text: "Your card was declined, so nothing has changed. To try another card, change it in Manage billing, then switch again.",
+  },
+  approve: { worked: false, text: "Your bank needs to approve this payment, which we can't do here yet. Nothing has changed." },
+  "kept-plan": { worked: true, text: "Your change of plan has been called off." },
+  "not-kept-plan": { worked: false, text: FAILED },
+  "keep-plan-unknown": { worked: false, text: UNKNOWN },
   "still-on": { worked: false, text: "We couldn't cancel Premium. This is what you have now." },
 };
 
@@ -54,7 +67,9 @@ export const AccountPage = ({ site, user, billing, details, problem, change, sho
       <section class="membership">
         <h2>Membership</h2>
         {!showRow ? <p>We can't show your membership right now. Check again in a minute.</p>
-          : state.kind === "offer" ? <NoSubscription billing={billing} /> : <Subscription billing={billing!} kind={state.kind} />}
+          : state.kind === "offer" ? <NoSubscription billing={billing} /> : (
+            <Subscription billing={billing!} kind={state.kind} billDue={details?.billDue ?? false} />
+          )}
       </section>
       {billing && details !== undefined && <CardAndReceipts billing={billing} details={details} />}
     </Layout>
@@ -129,6 +144,77 @@ function whatEnds(ending: Ending, billing: Billing): string {
     until ?? "the end of the time you've paid for"}, and you won't be charged again.`;
 }
 
+/** Says what switching will do and what it costs. Nothing changes until they press the button. */
+export const SwitchPage = ({ site, billing, quote, changed }: {
+  site: Site; billing: Billing; quote: SwitchQuote;
+  /** Whether they pressed the button on a page that was out of date. */
+  changed: boolean;
+}) => {
+  const { to, at, dueNow, amount } = quote;
+  const { lead, more, button } = whatSwitches(quote, (ms) => localDate(ms, COUNTRIES[billing.country].timeZone));
+  return (
+    <Layout site={site} title={`Switch to ${to} | Llama`}>
+      <h1>Switch to {to}?</h1>
+      {changed && (
+        <Problem>The details have been updated since you opened this page, so nothing was changed. Check them below, then try again.</Problem>
+      )}
+      <p class="lead">{lead}</p>
+      {more.map((text) => <p>{text}</p>)}
+      <form class="actions" method="post" action="/account/switch">
+        {Object.entries({ to, at, dueNow, amount }).map(([name, value]) => <input type="hidden" name={name} value={String(value)} />)}
+        <button class="button">{button}</button>
+        <a class="button quiet" href="/account">Keep {billing.plan}</a>
+      </form>
+    </Layout>
+  );
+};
+
+/** What a switch does, when, and what is charged. */
+function whatSwitches(
+  { to, when, amount, currency, dueNow, credit, startsAt }: SwitchQuote, day: (ms: number) => string,
+): { lead: string; more: string[]; button: string } {
+  const price = money(amount, currency), starts = day(startsAt);
+  if (when === "trial") {
+    return {
+      lead: `Nothing is charged today. Your first charge is ${price} on ${starts}, when your trial ends.`,
+      more: [`You'll change to the ${to} plan now, and keep the rest of your trial.`], button: `Switch to ${to}`,
+    };
+  }
+  if (when === "period_end") {
+    return {
+      lead: `You'll stay on the yearly plan until ${starts}, then pay ${priceOf(to, amount, currency)}.`,
+      more: [`Nothing is charged today. Your first monthly charge is ${price} on ${starts}.`], button: `Switch on ${starts}`,
+    };
+  }
+  const left = credit - amount, other = Math.max(-left, 0) - dueNow;
+  const less = [
+    ...(credit > 0 ? [`${money(credit, currency)} for the rest of this month`] : []),
+    ...(other > 0 ? [`${money(other, currency)} of other credit`] : []),
+  ].join(" and ");
+  const today = dueNow > 0 ? `You'll pay ${money(dueNow, currency)} today` : "Nothing is charged today";
+  return {
+    lead: `${today}: ${price} for a year from today${less && `, less ${less}`}.`,
+    more: [
+      ...(left > 0 ? [`The ${money(left, currency)} left over comes off your next payment.`] : []),
+      `Your yearly plan starts today. Your next charge is ${price} on ${day(yearAfter(startsAt))}.`,
+    ],
+    button: dueNow > 0 ? `Pay ${money(dueNow, currency)} and switch` : "Switch to yearly",
+  };
+}
+
+/** Why someone can't switch plan for now. */
+export const NoSwitchPage = ({ site, why }: { site: Site; why: "due" | "several" }) => (
+  <Layout site={site} title="Switch plan | Llama">
+    <h1>Switch plan</h1>
+    <p>{why === "due" ? BILL_DUE
+      : "You have more than one subscription, so you can't switch plan. Cancel Premium first, then choose the plan you want."}</p>
+    <div class="actions">
+      <a class="button" href="/account">Back to Account</a>
+      {why === "several" && <a class="button quiet" href="/account/cancel">Cancel Premium</a>}
+    </div>
+  </Layout>
+);
+
 /** For someone who never had Premium, or no longer does. */
 const NoSubscription = ({ billing }: { billing: Billing | null }) => {
   // A date still to come is when it was set to end before something else ended it, so when it did isn't known.
@@ -147,11 +233,16 @@ const startsNext = (plan: PlanName | null, amount: number | null, currency: stri
   priceOf(plan, amount, currency) ?? (plan && `the ${plan} plan starts`);
 
 /** What a subscriber has and what happens next, all as Stripe reported it, or as much of it as is known. */
-const Subscription = ({ billing, kind }: { billing: Billing; kind: Exclude<PremiumState["kind"], "offer"> }) => {
+const Subscription = ({ billing, kind, billDue }: {
+  billing: Billing; kind: Exclude<PremiumState["kind"], "offer">; billDue: boolean;
+}) => {
   const { status, plan, amount, currency, currentPeriodEnd, cancelAt, nextPlan, nextAmount, nextChangeAt } = billing;
   const day = (ms: number) => localDate(ms, COUNTRIES[billing.country].timeZone);
   const price = priceOf(plan, amount, currency);
   const then = startsNext(plan, amount, currency);
+  const settled = kind === "trial" || kind === "active";
+  const other = settled && plan ? (plan === "monthly" ? "yearly" : "monthly") : null;
+  const saving = other === "yearly" && !billDue ? yearlySaving(amount, currency) : null;
   const trial = `${currentPeriodEnd === null ? "You're on a free trial" : `Your trial ends ${day(currentPeriodEnd)}`}${then ? `, then ${then}` : ""}.`;
 
   const about: Record<typeof kind, () => Child> = {
@@ -196,9 +287,15 @@ const Subscription = ({ billing, kind }: { billing: Billing; kind: Exclude<Premi
       <div class="actions">
         {kind === "ending" && <form method="post" action="/account/keep"><button class="button">Keep Premium</button></form>}
         <form method="post" action="/premium/manage"><button class={kind === "ending" ? "button quiet" : "button"}>Manage billing</button></form>
+        {other && !billDue && <a class="button quiet" href={`/account/switch?to=${other}`}>Switch to {other}</a>}
+        {kind === "switching" && (
+          <form method="post" action="/account/keep-yearly"><button class="button quiet">Keep {plan ?? "my plan"}</button></form>
+        )}
         {kind !== "ending" && <a class="button quiet" href="/account/cancel">Cancel Premium</a>}
       </div>
-      {(kind === "trial" || kind === "active") && <p>Manage billing is where you switch plan or change your card.</p>}
+      {other && billDue && <p>{BILL_DUE}</p>}
+      {saving !== null && <p>Switching to yearly saves you {money(saving, currency!)} a year.</p>}
+      {settled && <p>Manage billing is where you change your card.</p>}
     </>
   );
 };

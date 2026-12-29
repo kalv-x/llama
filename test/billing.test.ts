@@ -166,7 +166,9 @@ describe("syncing", () => {
     const { id } = stripe.addSubscription({ customer, currency: "nzd", created: T, periodEnd: T + 365 * DAY });
     const synced = await syncCustomer(env, customer);
     expect(synced).toEqual({ billing: await row(), startedAt: T * 1000, live: true,
-      subscriptions: [{ id, status: "active", scheduleId: null, ending: false, billDue: false }] });
+      subscriptions: [{
+        id, status: "active", scheduleId: null, itemId: `si_${id}`, periodStart: T * 1000, ending: false, billDue: false, latestBill: null,
+      }] });
     expect(synced!.billing).toMatchObject({
       ...NO_SUBSCRIPTION, stripeSubscriptionId: id, status: "active", plan: "yearly", amount: 7500, currency: "nzd",
       currentPeriodEnd: (T + 365 * DAY) * 1000, country: "NZ", trialUsedAt: null,

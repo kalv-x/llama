@@ -43,4 +43,12 @@ export function localDate(ms: number, timeZone: string, now = Date.now()): strin
 export const localFullDate = (ms: number, timeZone: string): string =>
   new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", year: "numeric", timeZone }).format(ms);
 
+/** The same moment a year later, which Stripe counts in UTC. A year after 29 February is 28 February. */
+export function yearAfter(ms: number): number {
+  const date = new Date(ms), month = date.getUTCMonth();
+  date.setUTCFullYear(date.getUTCFullYear() + 1);
+  if (date.getUTCMonth() !== month) date.setUTCDate(0);
+  return date.getTime();
+}
+
 export const daysLabel = (n: number) => (n === 1 ? "1 day" : `${n} days`);

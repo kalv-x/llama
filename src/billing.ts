@@ -71,13 +71,21 @@ export async function ensureCustomer(
   return saved!.id;
 }
 
-/** What it takes to cancel a live subscription, as Stripe has just listed it. */
+/** An invoice, and what was to be paid for it. */
+export type Bill = { id: string; amountDue: number };
+
+/** What it takes to change a live subscription, as Stripe has just listed it. */
 export type LiveSubscription = {
   id: string; status: string; scheduleId: string | null;
+  /** The one item it has, which holds its price. */
+  itemId: string;
+  /** When the period they're in began. */
+  periodStart: number;
   /** Whether it's already set to end. */
   ending: boolean;
   /** Whether its latest bill is still to be paid. Null if that couldn't be read. */
   billDue: boolean | null;
+  latestBill: Bill | null;
 };
 
 /**
@@ -123,25 +131,34 @@ export async function syncCustomer(env: Env, customerId: string, maxRetries?: nu
   const current = subscriptions.find((s) => s.id === billing.stripeSubscriptionId);
   const live = subscriptions.filter((s) => isLive(s.status));
   return {
-    billing, startedAt: current ? ms(current.created) : null, live: live.length > 0, subscriptions: live.map(forCancelling),
+    billing, startedAt: current ? ms(current.created) : null, live: live.length > 0, subscriptions: live.map(forChanging),
   };
 }
 
-function forCancelling(subscription: Stripe.Subscription): LiveSubscription {
-  const { id, status, schedule, latest_invoice: bill } = subscription;
+function forChanging(subscription: Stripe.Subscription): LiveSubscription {
+  const { id, status, schedule, latest_invoice: bill, items: { data: [item] } } = subscription;
   return {
-    id, status, scheduleId: schedule && idOf(schedule),
+    id, status, scheduleId: schedule && idOf(schedule), itemId: item.id, periodStart: ms(item.current_period_start),
     ending: isSetToEnd(subscription),
     // The list was asked to expand it, so only an ID means something is wrong. A trial's own bill is for nothing.
-    billDue: typeof bill === "string" ? null
-      : bill !== null && (bill.status === "draft" || bill.status === "open") && bill.amount_due > 0,
+    billDue: typeof bill === "string" ? null : bill !== null && isDue(bill),
+    latestBill: billOf(bill),
   };
 }
+
+/** Whether an invoice is still to be paid. One that has just been made is a draft for about an hour. */
+export const isDue = ({ status, amount_due: amount }: Stripe.Invoice): boolean =>
+  (status === "draft" || status === "open") && amount > 0;
+
+/** Null if there is none, or if Stripe wasn't asked for all of it. */
+export const billOf = (invoice: string | Stripe.Invoice | null): Bill | null =>
+  (invoice && typeof invoice !== "string" ? { id: invoice.id, amountDue: invoice.amount_due } : null);
 
 /** Stripe's times are in seconds. */
 export const ms = (seconds: number) => seconds * 1000;
+export const inSeconds = (milliseconds: number) => milliseconds / 1000;
 
-const idOf = (value: string | { id: string }) => (typeof value === "string" ? value : value.id);
+export const idOf = (value: string | { id: string }) => (typeof value === "string" ? value : value.id);
 
 /** Stripe has two ways to say it. */
 const isSetToEnd = (s: Stripe.Subscription): boolean => s.cancel_at_period_end || s.cancel_at !== null;

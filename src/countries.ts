@@ -4,9 +4,12 @@ export const isCountry = (v: string | undefined): v is CountryCode => v !== unde
 
 export const isPlan = (v: string | undefined): v is PlanName => v === "monthly" || v === "yearly";
 
+/** The country whose prices are in this currency, if Premium is sold in it. */
+export const countryOf = (currency: string | null) => Object.values(COUNTRIES).find((c) => c.currency === currency);
+
 /** An amount in cents as people write it, such as A$59 or S$12.50. */
 export function money(amount: number, currency: string): string {
-  const symbol = Object.values(COUNTRIES).find((c) => c.currency === currency)?.symbol ?? `${currency.toUpperCase()} `;
+  const symbol = countryOf(currency)?.symbol ?? `${currency.toUpperCase()} `;
   return symbol + (amount / 100).toFixed(2).replace(/\.00$/, "");
 }
 
@@ -23,6 +26,13 @@ export const perMonth = (c: CountryCode) => aMonth(COUNTRIES[c].yearly, COUNTRIE
 
 /** The percentage saved by paying yearly instead of twelve months. */
 export const saving = (c: CountryCode) => Math.round((1 - COUNTRIES[c].yearly / (COUNTRIES[c].monthly * 12)) * 100);
+
+/** What someone paying this much each month would save in a year on the yearly plan. Null if that's nothing, or not known. */
+export function yearlySaving(monthly: number | null, currency: string | null): number | null {
+  const country = countryOf(currency);
+  const saved = country && monthly !== null ? monthly * 12 - country.yearly : 0;
+  return saved > 0 ? saved : null;
+}
 
 /** The country to show prices for: their choice, else their location. Null means Premium isn't sold there. */
 export function visitorCountry(chosen: string | undefined, header: string | undefined): CountryCode | null {

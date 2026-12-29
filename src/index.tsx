@@ -1,7 +1,7 @@
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
-import { AccountPage, CancelPage } from "./account-pages";
+import { AccountPage, CancelPage, NoSwitchPage, SwitchPage } from "./account-pages";
 import { checkCode, cleanEmail, endSession, sendCode, startSession, type User, userFromToken } from "./auth";
 import { getBilling, givesPremium } from "./billing";
 import { finishCheckout, openPortal, startCheckout } from "./checkout";
@@ -10,8 +10,8 @@ import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
 import {
-  cancelMembership, type ChangeResult, isChangeResult, keepMembership, latestBilling, membershipDetails, previewCancel,
-  refreshBilling, sayChange,
+  cancelMembership, type ChangeResult, isChangeResult, keepMembership, keepPlan, latestBilling, membershipDetails, previewCancel,
+  quoteSwitch, refreshBilling, sayChange, switchPlan,
 } from "./membership";
 import {
   CodePage, ComingSoonPage, EditDayPage, LandingPage, LoginPage, MessagePage, NewTripPage, PlaceholderPage, PricingPage,
@@ -199,7 +199,7 @@ const signedIn = async (c: Ctx, next: () => Promise<void>) => {
   const url = new URL(c.req.url);
   const back = c.req.method === "GET" ? url.pathname + url.search
     : url.pathname === "/account/cancel" ? url.pathname
-    : url.pathname === "/account/keep" || url.pathname === "/premium/manage" ? "/account"
+    : url.pathname.startsWith("/account/") || url.pathname === "/premium/manage" ? "/account"
     : url.pathname.startsWith("/premium/") ? "/premium" : "/trips";
   return goTo(c, `/login?next=${encodeURIComponent(back)}`);
 };
@@ -254,6 +254,37 @@ app.post("/account/cancel", whenSelling, signedIn, async (c) => {
 app.post("/account/keep", whenSelling, signedIn, async (c) => {
   const result = await keepMembership(c.env, c.get("user")!);
   return afterChange(c, ({ done: "kept", nothing: "unchanged", failed: "not-kept", unknown: "keep-unknown" } as const)[result]);
+});
+
+app.get("/account/switch", whenSelling, signedIn, async (c) => {
+  const to = c.req.query("to");
+  if (!isPlan(to)) return c.redirect("/account", 303);
+  const found = await quoteSwitch(c.env, c.get("user")!, to);
+  if (found === "failed") return afterChange(c, "not-switched");
+  if (found === "nothing") return c.redirect("/account", 303);
+  if (typeof found === "string") return page(c, <NoSwitchPage site={site(c)} why={found} />);
+  return page(c, <SwitchPage site={site(c)} {...found} changed={c.req.query("changed") === "1"} />);
+});
+
+app.post("/account/switch", whenSelling, signedIn, async (c) => {
+  const to = await field(c, "to");
+  if (!isPlan(to)) return c.redirect("/account", 303);
+  // Nothing at all must not count as 0, which is a real amount here.
+  const number = async (name: string) => Number((await field(c, name)).match(/^\d+$/)?.[0] ?? NaN);
+  const result = await switchPlan(c.env, c.get("user")!, {
+    to, at: await number("at"), dueNow: await number("dueNow"), amount: await number("amount"),
+  });
+  // The page itself says why, or shows what applies now.
+  if (result === "changed") return c.redirect(`/account/switch?to=${to}&changed=1`, 303);
+  if (result === "due" || result === "several") return c.redirect(`/account/switch?to=${to}`, 303);
+  return afterChange(c, ({
+    done: `switched-${to}`, nothing: "unchanged", failed: "not-switched", unknown: `switch-unknown-${to}`, declined: "declined", approve: "approve",
+  } as const)[result]);
+});
+
+app.post("/account/keep-yearly", whenSelling, signedIn, async (c) => {
+  const result = await keepPlan(c.env, c.get("user")!);
+  return afterChange(c, ({ done: "kept-plan", nothing: "unchanged", failed: "not-kept-plan", unknown: "keep-plan-unknown" } as const)[result]);
 });
 
 /** Something a payment shouldn't fail for, so if it can't be read it's as if it weren't there. */

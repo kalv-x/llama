@@ -37,6 +37,10 @@ export type FakeStripe = {
   addDraft(subscription: Obj, amount: number): Obj;
   /** That hour passes. */
   chargeDrafts(): void;
+  /** How charging a card goes wrong, as Stripe's error says it. Null while cards work. */
+  cardProblem: { code: string; decline_code?: string; status?: number } | null;
+  /** Matching requests are carried out, but Stripe's answer never arrives, `times` times or for the rest of the test. */
+  loseAnswer(route: string, times?: number): void;
   /** Makes matching requests fail, `times` times or for the rest of the test. A path can have a method in front. */
   fail(path: string | RegExp, status: number, times?: number): void;
   /**
@@ -47,7 +51,7 @@ export type FakeStripe = {
 };
 
 class StripeFailure extends Error {
-  constructor(readonly status: number, message: string, readonly code?: string) {
+  constructor(readonly status: number, message: string, readonly code?: string, readonly decline_code?: string) {
     super(message);
   }
 }
@@ -94,8 +98,9 @@ function catalogue() {
 
 export function fakeStripe(): FakeStripe {
   const failures: { path: string | RegExp; status: number; times: number }[] = [];
+  const losses: { route: string; times: number }[] = [];
   const holds: { route: string; answer(): void; arrival: Promise<void> }[] = [];
-  const replies = new Map<string, { body: string; result: Obj }>();
+  const replies = new Map<string, { body: string; result: Obj | StripeFailure }>();
   const failedKeys = new Map<string, number>();
   const emailKeys = new Set<string>();
   let made = 0;
@@ -103,7 +108,7 @@ export function fakeStripe(): FakeStripe {
 
   const fake: FakeStripe = {
     calls: [], emails: [], customers: [], sessions: [], subscriptions: [], schedules: [], invoices: [],
-    paymentMethods: [], portalSessions: [], testClocks: [], listsSecrets: true, ...catalogue(),
+    paymentMethods: [], portalSessions: [], testClocks: [], listsSecrets: true, cardProblem: null, ...catalogue(),
     addSubscription({ customer, plan = "yearly", currency = "aud", status = "active", periodEnd, ...rest }) {
       const price = fake.prices.find((p) => p.lookup_key === LOOKUP_KEYS[plan])!;
       const created = rest.created ?? now();
@@ -116,6 +121,7 @@ export function fakeStripe(): FakeStripe {
         items: { object: "list", has_more: false, data: [{
           id: `si_${id}`, object: "subscription_item", quantity: 1,
           // During a trial, the period is the trial.
+          current_period_start: created,
           current_period_end: trialEnd ?? periodEnd ?? created + (plan === "monthly" ? 30 : 365) * 86_400,
           price: withoutOptions(price),
         }] },
@@ -129,7 +135,7 @@ export function fakeStripe(): FakeStripe {
       if (subscription) byId(fake.subscriptions, subscription, "subscription").latest_invoice = id;
       return add(fake.invoices, {
         id, object: "invoice", status: "paid", currency: "aud", created: paid_at, status_transitions: { paid_at },
-        amount_due: rest.amount_paid ?? 0, amount_paid: 0, auto_advance: false,
+        amount_due: rest.amount_paid ?? 0, total: rest.amount_due ?? rest.amount_paid ?? 0, amount_paid: 0, auto_advance: false,
         parent: subscription ? { type: "subscription_details", subscription_details: { subscription } } : null,
         invoice_pdf: `https://pay.stripe.com/invoice/acct_fake/${id}/pdf`,
         hosted_invoice_url: `https://invoice.stripe.com/i/acct_fake/${id}`, ...rest,
@@ -144,6 +150,7 @@ export function fakeStripe(): FakeStripe {
         Object.assign(invoice, { status: "paid", amount_paid: invoice.amount_due, status_transitions: { paid_at: now() } });
       }
     },
+    loseAnswer: (route, times = Infinity) => void losses.push({ route, times }),
     fail: (path, status, times = Infinity) => void failures.push({ path, status, times }),
     holdNextAnswer(route) {
       let arrive = () => {}, answer = () => {};
@@ -190,6 +197,64 @@ export function fakeStripe(): FakeStripe {
     }
     return shown;
   };
+
+  const refuse = (message: string, code?: string) => { throw new StripeFailure(400, message, code); };
+
+  const amountOf = (id: string, currency: string): number =>
+    (byId(fake.prices, id, "price") as FakePrice).currency_options[currency]?.unit_amount
+      ?? refuse(`The price ${id} doesn't support ${currency}`);
+
+  /**
+   * What a change of price means for a subscription, worked out the same way for a preview and for the change itself.
+   * `bill` is null if nothing is charged. Refuses what the real Stripe refuses.
+   */
+  function changePrice(subscription: Obj, details: Obj): { price: FakePrice; bill: Obj | null } {
+    const { items, proration_behavior: prorate, billing_cycle_anchor: anchor, proration_date: date, ...others } = details;
+    if (Object.keys(others).length) throw new Error(`The fake Stripe can't change ${Object.keys(others)} of a subscription`);
+    const [current] = subscription.items.data, { currency } = subscription;
+    if (items?.length !== 1 || items[0].id !== current.id) throw new Error("The fake Stripe only replaces the price of the one item");
+    if (Object.keys(items[0]).some((name) => name !== "id" && name !== "price")) throw new Error("The fake Stripe only changes an item's price");
+    if (subscription.status === "canceled") refuse("A canceled subscription can't be changed.");
+    if (anchor !== undefined && typeof anchor !== "object") refuse("Invalid object: billing_cycle_anchor");
+    const trial = subscription.status === "trialing";
+    if (trial && anchor) refuse("The billing cycle anchor can't be changed during a trial.");
+    const price = byId(fake.prices, items[0].price, "price") as FakePrice, amount = amountOf(price.id, currency);
+
+    const { current_period_start: start, current_period_end: end } = current;
+    const at = date === undefined ? now() : Number(date);
+    if (!Number.isInteger(at)) refuse("Invalid timestamp: proration_date");
+    if (date !== undefined && prorate === "none") refuse("proration_date can't be used with proration_behavior none.");
+    if (at < start || at > end) refuse("proration_date must be within the current period.");
+
+    const newInterval = price.recurring.interval !== byId(fake.prices, current.price.id, "price").recurring.interval;
+    if (trial || (!anchor && !newInterval)) return { price, bill: null };
+    // A new interval starts a new period and is charged for at once, even without prorations.
+    const credit = prorate === "none" ? 0 : Math.round(amountOf(current.price.id, currency) * (end - at) / (end - start));
+    const total = amount - credit, balance = byId(fake.customers, subscription.customer, "customer").balance ?? 0;
+    return { price, bill: {
+      customer: subscription.customer, currency, total, amount_due: Math.max(0, total + balance),
+      lines: { object: "list", has_more: false, data: [...(credit ? [{ amount: -credit }] : []), { amount }] },
+    } };
+  }
+
+  function applyPrice(subscription: Obj, { payment_behavior: behaviour, ...details }: Obj): void {
+    // Not all direct changes are refused with one attached, but the site mustn't rely on any.
+    if (subscription.schedule) refuse("This subscription is managed by a schedule, so its items can't be changed.");
+    const { price, bill } = changePrice(subscription, details);
+    if (bill) {
+      if (behaviour !== "error_if_incomplete") throw new Error("The fake Stripe only charges for a change with error_if_incomplete");
+      const { cardProblem: problem } = fake;
+      if (bill.amount_due > 0 && problem) {
+        throw new StripeFailure(problem.status ?? 402, "The card couldn't be charged.", problem.code, problem.decline_code);
+      }
+      const end = new Date(now() * 1000);
+      if (price.recurring.interval === "year") end.setUTCFullYear(end.getUTCFullYear() + 1);
+      else end.setUTCMonth(end.getUTCMonth() + 1);
+      Object.assign(subscription.items.data[0], { current_period_start: now(), current_period_end: end.getTime() / 1000 });
+      fake.addInvoice({ ...bill, customer: subscription.customer, subscription: subscription.id, amount_paid: bill.amount_due });
+    }
+    subscription.items.data[0].price = withoutOptions(price);
+  }
 
   const add = (list: Obj[], object: Obj) => {
     list.push(object);
@@ -296,8 +361,13 @@ export function fakeStripe(): FakeStripe {
     }
     if ((match = route.match(/^POST subscriptions\/([^/]+)$/))) {
       const subscription = byId(fake.subscriptions, match[1], "subscription");
-      const { cancel_at_period_end: atPeriodEnd, cancel_at: at, ...others } = p;
-      if (Object.keys(others).length) throw new Error(`The fake Stripe can't change ${Object.keys(others)} of a subscription`);
+      const { cancel_at_period_end: atPeriodEnd, cancel_at: at, expand: _, ...others } = p;
+      if (Object.keys(others).length) {
+        applyPrice(subscription, others);
+        return expand.includes("latest_invoice")
+          ? { ...subscription, latest_invoice: subscription.latest_invoice && byId(fake.invoices, subscription.latest_invoice, "invoice") }
+          : subscription;
+      }
       if (atPeriodEnd !== undefined && at !== undefined) {
         throw new StripeFailure(400, "Only one of cancel_at and cancel_at_period_end can be used.");
       }
@@ -318,6 +388,45 @@ export function fakeStripe(): FakeStripe {
       return Object.assign(subscription, { status: "canceled", ended_at: now() });
     }
 
+    if (route === "POST subscription_schedules") {
+      const { from_subscription: from, ...others } = p;
+      if (!from || Object.keys(others).length) refuse("from_subscription can't be used with other parameters.");
+      const subscription = byId(fake.subscriptions, from, "subscription");
+      if (subscription.schedule) refuse("This subscription already has a schedule.");
+      if (subscription.status === "canceled" || subscription.cancel_at_period_end) refuse("This subscription is ending.");
+      const [{ price, current_period_start: start_date, current_period_end: end_date }] = subscription.items.data;
+      const schedule = add(fake.schedules, {
+        id: newId("sub_sched"), object: "subscription_schedule", status: "active", subscription: from, end_behavior: "release",
+        current_phase: { start_date, end_date },
+        phases: [{ start_date, end_date, currency: subscription.currency, items: [{ price: price.id, quantity: 1 }] }],
+      });
+      subscription.schedule = schedule.id;
+      // A copy, as an answer is: later changes don't reach it.
+      return structuredClone(schedule);
+    }
+    if ((match = route.match(/^GET subscription_schedules\/([^/]+)$/))) {
+      return structuredClone(byId(fake.schedules, match[1], "subscription_schedule"));
+    }
+    if ((match = route.match(/^POST subscription_schedules\/([^/]+)$/))) {
+      const schedule = byId(fake.schedules, match[1], "subscription_schedule");
+      const { phases, end_behavior, ...others } = p;
+      if (Object.keys(others).length) throw new Error(`The fake Stripe can't change ${Object.keys(others)} of a schedule`);
+      if (schedule.status !== "active") refuse("Only a schedule that is running can be changed.");
+      if (Number(phases[0].start_date) !== schedule.current_phase.start_date) refuse("The current phase can't start at another time.");
+      let next = Number(phases[0].start_date);
+      const made = phases.map((phase: Obj) => {
+        if ((phase.end_date === undefined) === (phase.duration === undefined)) refuse("Each phase needs an end_date or a duration.");
+        for (const item of phase.items) amountOf(item.price, phase.currency);
+        const start_date = next, end = new Date(start_date * 1000);
+        if (phase.duration?.interval === "month") end.setUTCMonth(end.getUTCMonth() + Number(phase.duration.interval_count));
+        else if (phase.duration) throw new Error("The fake Stripe only has phases that last months");
+        next = phase.duration ? end.getTime() / 1000 : Number(phase.end_date);
+        return { ...phase, start_date, end_date: next };
+      });
+      return structuredClone(Object.assign(schedule, {
+        end_behavior, phases: made, current_phase: { start_date: made[0].start_date, end_date: made[0].end_date },
+      }));
+    }
     if ((match = route.match(/^POST subscription_schedules\/([^/]+)\/release$/))) {
       const schedule = byId(fake.schedules, match[1], "subscription_schedule");
       if (schedule.status !== "active") throw new StripeFailure(400, "Only a schedule that is running can be released.");
@@ -327,7 +436,15 @@ export function fakeStripe(): FakeStripe {
 
     if (route === "GET invoices") {
       return listOf(fake.invoices.filter((i) => (!p.customer || i.customer === p.customer)
+        && (!p.subscription || i.parent?.subscription_details.subscription === p.subscription)
         && (!p.status || i.status === p.status)), path, p.limit);
+    }
+    if (route === "POST invoices/create_preview") {
+      const { subscription: id, subscription_details: details, ...others } = p;
+      if (Object.keys(others).length) throw new Error(`The fake Stripe can't preview with ${Object.keys(others)}`);
+      const { bill } = changePrice(byId(fake.subscriptions, id, "subscription"), details);
+      if (!bill) throw new Error("The fake Stripe only previews a change that is charged for");
+      return { id: newId("upcoming_in"), object: "invoice", status: "draft", ...bill };
     }
 
     if (route === "POST billing_portal/sessions") {
@@ -417,13 +534,16 @@ export function fakeStripe(): FakeStripe {
       if (earlier && earlier.body !== body) {
         throw new StripeFailure(400, "This idempotency key was used with different parameters.");
       }
+      if (earlier?.result instanceof StripeFailure) throw earlier.result;
       const result = earlier?.result ?? answer(request.method, url.pathname, nest(params));
       if (key && request.method === "POST") replies.set(key, { body, result });
       return Response.json(result);
     } catch (error) {
       if (!(error instanceof StripeFailure)) throw error;
-      const { status, message, code } = error;
-      return Response.json({ error: { type: "invalid_request_error", message, code } }, { status });
+      const { status, message, code, decline_code } = error;
+      // A card that was refused is repeated for its key too, unlike a request that wasn't valid.
+      if (key && status === 402) replies.set(key, { body, result: error });
+      return Response.json({ error: { type: status === 402 ? "card_error" : "invalid_request_error", message, code, decline_code } }, { status });
     }
   }
 
@@ -436,6 +556,11 @@ export function fakeStripe(): FakeStripe {
     const response = await fakeFetch(request);
     held?.answer();
     await held?.arrival;
+    const loss = losses.find((l) => l.times > 0 && l.route === `${method} ${pathname}`);
+    if (loss) {
+      loss.times--;
+      throw new TypeError("The connection was lost");
+    }
     return response;
   }
 
