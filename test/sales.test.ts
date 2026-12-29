@@ -164,8 +164,8 @@ describe.each(CLOSURES)("while %s", (_, closed, reason) => {
     it("can use their account, cancel and keep", async () => {
       await subscribe(stripe, user);
       expect((await visit("/account")).main).toContain('href="/account/cancel"');
-      await visit("/account/cancel");
-      expect(await press("/account/cancel", { shown: "period" })).toBe("/account?change=cancelled");
+      const form = (await visit("/account/cancel")).hidden("<form");
+      expect(await press("/account/cancel", form)).toMatch(/^\/account\?change=cancelled&/);
       expect(await press("/account/keep")).toBe("/account?change=kept");
     });
 

@@ -89,6 +89,10 @@ export type LiveSubscription = {
   periodStart: number;
   /** Whether it's already set to end. */
   ending: boolean;
+  /** Null if it's neither monthly nor yearly. */
+  plan: PlanName | null;
+  /** When its period ends, or when it's set to end if that's sooner. */
+  until: number;
   /** Whether its latest bill is still to be paid. Null if that couldn't be read. */
   billDue: boolean | null;
   latestBill: Bill | null;
@@ -155,6 +159,8 @@ function forChanging(subscription: Stripe.Subscription): LiveSubscription {
     nextPriceId: schedule && typeof schedule !== "string" ? laterChange(schedule, priceId)?.priceId ?? null : null,
     periodStart: ms(item.current_period_start),
     ending: isSetToEnd(subscription),
+    plan: planOf(item.price),
+    until: ms(Math.min(item.current_period_end, subscription.cancel_at ?? Infinity)),
     // The list was asked to expand it, so only an ID means something is wrong. A trial's own bill is for nothing.
     billDue: typeof bill === "string" ? null : bill !== null && isDue(bill),
     latestBill: billOf(bill),
@@ -174,6 +180,10 @@ export const billOf = (invoice: string | Stripe.Invoice | null): Bill | null =>
 export const ms = (seconds: number) => seconds * 1000;
 
 export const idOf = (value: string | { id: string }) => (typeof value === "string" ? value : value.id);
+
+/** Goes by how often it's charged, not by the lookup key, which moves to the new price when a price is replaced. */
+const planOf = ({ recurring }: Stripe.Price): PlanName | null =>
+  (recurring?.interval === "month" ? "monthly" : recurring?.interval === "year" ? "yearly" : null);
 
 /** Stripe has two ways to say it. */
 const isSetToEnd = (s: Stripe.Subscription): boolean => s.cancel_at_period_end || s.cancel_at !== null;
@@ -259,9 +269,8 @@ async function readPrice(
     console.error(`Price ${id} of subscription ${subscriptionId} is no longer in Stripe`);
     return null;
   }
-  // Not from the lookup key, which moves to the new price when a price is replaced.
   const interval = price.recurring?.interval;
-  const plan = interval === "month" ? "monthly" : interval === "year" ? "yearly" : null;
+  const plan = planOf(price);
   const amount = price.currency_options?.[currency]?.unit_amount ?? null;
   if (!plan) console.error(`Price ${id} of subscription ${subscriptionId} has an unknown billing interval: ${interval}`);
   if (amount === null) console.error(`Price ${id} of subscription ${subscriptionId} has no amount in ${currency}`);

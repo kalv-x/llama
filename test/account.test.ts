@@ -230,9 +230,10 @@ describe("what a subscriber sees", () => {
     stripe.fail("/v1/invoices", 500);
     expect(await membership()).toBe("Premium Premium ends on 5 January Keep Premium");
     // Straight after cancelling, Stripe has just said that nothing is left to charge.
-    expect(await membership("/account?change=cancelled")).toBe("Premium Premium ends on 5 January You won't be charged again. Keep Premium");
+    const back = `/account?change=cancelled&at=${NOW - 59_000}`;
+    expect(await membership(back)).toBe("Premium Premium ends on 5 January You won't be charged again. Keep Premium");
     // So nothing on the page may wonder whether they owe something.
-    expect((await visit("/account?change=cancelled")).part("account-card")).toBe("Payment card We can't show your card right now."
+    expect((await visit(back)).part("account-card")).toBe("Payment card We can't show your card right now."
       + " Change card You can still change it, and you won't be charged when you do.");
   });
 

@@ -6,7 +6,7 @@ import { COUNTRIES, type PlanName } from "./config";
 import { money, PLAN_NAMES, priceOf, yearlySaving } from "./countries";
 import { localDate, localFullDate, yearAfter } from "./dates";
 import { CardLogo } from "./icons";
-import { billsShown, type Card, type Ending, endingsShown, type MembershipDetails, type Said } from "./membership";
+import { billsShown, type Cancelling, cancellingShown, type Card, type Ending, type MembershipDetails, type Said } from "./membership";
 import { Layout, Problem, SignOut, type Site } from "./pages";
 import { type PremiumState, premiumState } from "./premium";
 import { PayPopup } from "./premium-pages";
@@ -28,11 +28,12 @@ const switched = (to: PlanName, billing: Billing | null): string =>
 const notCharged = (billing: Billing | null) => `You won't be charged${billing?.status === "trialing" ? "" : " again"}.`;
 
 /** What to say after someone has tried to change their membership. */
-const CHANGES: Record<Said, { worked: boolean; text: Child | ((billing: Billing | null) => string) }> = {
-  // While Premium runs on, what is below says that they won't be charged, if that's so.
+const CHANGES: Record<Said, { worked: boolean; text: Child | ((billing: Billing | null, chargesOver: boolean) => string) }> = {
+  // While Premium runs on, what is below says that they won't be charged. Either way, only if that's certain.
   cancelled: {
     worked: true,
-    text: (billing) => (premiumState(billing).kind === "ending" ? "Premium cancelled." : `Premium cancelled. ${notCharged(billing)}`),
+    text: (billing, chargesOver) =>
+      (premiumState(billing).kind === "ending" || !chargesOver ? "Premium cancelled." : `Premium cancelled. ${notCharged(billing)}`),
   },
   kept: { worked: true, text: "You're keeping Premium." },
   unchanged: { worked: true, text: "There was nothing to change." },
@@ -76,8 +77,8 @@ const CHANGES: Record<Said, { worked: boolean; text: Child | ((billing: Billing 
   "still-on": { worked: false, text: "We couldn't cancel Premium. Try again in a minute." },
 };
 
-const Changed = ({ result, billing }: { result: Said; billing: Billing | null }) => {
-  const { worked, text } = CHANGES[result], said = typeof text === "function" ? text(billing) : text;
+const Changed = ({ result, billing, chargesOver }: { result: Said; billing: Billing | null; chargesOver: boolean }) => {
+  const { worked, text } = CHANGES[result], said = typeof text === "function" ? text(billing, chargesOver) : text;
   return worked ? <p class="notice" role="status">{said}</p> : <Problem>{said}</Problem>;
 };
 
@@ -128,7 +129,7 @@ const BillLinks = ({ billing, details }: { billing: Billing; details: Membership
 /** Whether a payment has failed. One that is paused isn't waiting for a payment, so nothing blames one. */
 const hasFailed = (billing: Billing): boolean => premiumState(billing).kind === "failed" && billing.status !== "paused";
 
-export const AccountPage = ({ site, user, billing, details, change, showRow = true, nothingElse = false, selling, popupKey }: {
+export const AccountPage = ({ site, user, billing, details, change, showRow = true, chargesOver = false, selling, popupKey }: {
   site: Site; user: User; billing: Billing | null;
   /** Null if they can't be shown, and undefined if there are none to ask for. */
   details?: MembershipDetails | null;
@@ -136,8 +137,8 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
   change?: Said | null;
   /** False if the row may be from before that change. */
   showRow?: boolean;
-  /** Whether it's known that no other subscription of theirs will renew. */
-  nothingElse?: boolean;
+  /** Whether it's known that nothing can charge them any more. */
+  chargesOver?: boolean;
   /** Whether someone new can buy Premium. */
   selling: boolean;
   /** Stripe's publishable key, if they can change their card in a pop-up on this page. */
@@ -161,14 +162,14 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
     )}>
       <div class="account">
         <div class="account-top"><div><h1>Account</h1><p>{user.email}</p></div><SignOut user={user} /></div>
-        {change && <Changed result={change} billing={billing} />}
+        {change && <Changed result={change} billing={billing} chargesOver={chargesOver} />}
         {!showRow ? (
             // If they've just been told that a change can't be checked, that says when to look again.
             <Highlight title="We can't show your membership right now">{!change?.includes("unknown") && <p>Check again in a minute.</p>}</Highlight>
           )
           : !member ? <NoSubscription billing={billing} selling={selling} />
           : failed ? <FailedPayment billing={billing!} details={details} popup={popup} />
-          : <Subscription billing={billing!} kind={kind} details={details} change={change} nothingElse={nothingElse} />}
+          : <Subscription billing={billing!} kind={kind} details={details} chargesOver={chargesOver} />}
         {member && (
           <section class="account-card">
             <h2>Payment card</h2>
@@ -242,28 +243,23 @@ const Receipts = ({ receipts, timeZone }: { receipts: MembershipDetails["receipt
 );
 
 /** Says exactly what cancelling will do. Nothing changes until they press the button. */
-export const CancelPage = ({ site, billing, endings, changed }: {
-  site: Site; billing: Billing; endings: Ending[];
+export const CancelPage = ({ site, billing, cancelling, changed }: {
+  site: Site; billing: Billing;
+  /** Whatever this page says or goes by must be in cancellingShown too. */
+  cancelling: Cancelling;
   /** Whether what it does changed after they opened this page and before they pressed the button. */
   changed: boolean;
 }) => {
-  const main = endings.find((e) => e.id === billing.stripeSubscriptionId);
-  const others = endings.filter((e) => e !== main);
+  const { endings, count, nextPlan } = cancelling;
   return (
     <Layout site={site} title="Cancel Premium | Llama">
       <h1>Cancel Premium?</h1>
       {changed && <Problem>What happens when you cancel has changed. Check it below, then try again.</Problem>}
-      {main && <p class="lead">{whatEnds(main, billing)}</p>}
-      {others.map(({ ends }) => (
-        <p>
-          You {main ? "also have" : "have"} another subscription. It {ends === "today" ? "ends today" : "won't renew"}, and
-          you won't be charged for it again.
-        </p>
-      ))}
-      {main && billing.nextPlan && <p>You won't move to the {billing.nextPlan} plan.</p>}
+      {count === 1 ? <p class="lead">{whatEnds(endings[0], dayOf(billing))}</p> : <SeveralEnd cancelling={cancelling} day={dayOf(billing)} />}
+      {nextPlan && <p>You won't move to the {nextPlan} plan.</p>}
       <p>Your trips stay in your account.</p>
       <form class="actions" method="post" action="/account/cancel">
-        <input type="hidden" name="shown" value={endingsShown(endings)} />
+        <input type="hidden" name="shown" value={cancellingShown(cancelling)} />
         <button class="button">Cancel Premium</button>
         <a class="button quiet" href="/account">Keep Premium</a>
       </form>
@@ -271,23 +267,70 @@ export const CancelPage = ({ site, billing, endings, changed }: {
   );
 };
 
-/** What happens to the subscription that Llama goes by. */
-function whatEnds(ending: Ending, billing: Billing): string {
-  if (ending.ends === "today") {
-    if (ending.why === "due") return "Your next payment hasn't been taken yet, so Premium ends today and you won't be charged.";
-    if (ending.why === "older") {
-      const { currentPeriodEnd: end } = billing;
-      return "An earlier payment hasn't gone through, so Premium ends today. We won't try your card again."
-        // Otherwise they'd lose time that they have paid for.
-        + (end === null ? "" : ` To keep Premium until ${dayOf(billing)(end)}, pay that bill in your account before you cancel.`);
-    }
-    if (ending.status === "paused") return "Your subscription ends today. You won't be charged again.";
-    // Someone who is unpaid has already lost Premium.
-    return `We couldn't take your last payment, so ${givesPremium(ending.status) ? "Premium" : "your subscription"} ends today. We won't try your card again.`;
-  }
-  const { currentPeriodEnd } = billing, trial = ending.status === "trialing";
-  const until = currentPeriodEnd !== null ? dayOf(billing)(currentPeriodEnd) : trial ? "your trial ends" : "the end of the time you've paid for";
-  return `You'll keep Premium until ${until}. You won't be charged${trial ? "" : " again"}.`;
+type Day = (ms: number) => string;
+
+/** What happens to someone's only subscription. */
+function whatEnds(ending: Ending, day: Day): string {
+  const { status, ends, until } = ending;
+  if (ends === "period") return `You'll keep Premium until ${day(until)}. You won't be charged${status === "trialing" ? "" : " again"}.`;
+  if (status === "paused") return "Your subscription ends today. You won't be charged again.";
+  // Someone who is unpaid has already lost Premium.
+  if (hasNotPaid(status)) return `We couldn't take your last payment, so ${givesPremium(status) ? "Premium" : "your subscription"} ends today. We won't try your card again.`;
+  const { why, promise } = billsDue(ending, "your");
+  return [`${why[0].toUpperCase()}${why.slice(1)}, so Premium ends today. ${promise}`, howToKeep(ending, "Premium", day)].filter(Boolean).join(" ");
+}
+
+/** What happens to each subscription of someone who has more than one, and to Premium. */
+const SeveralEnd = ({ cancelling: { endings, count, premiumUntil }, day }: { cancelling: Cancelling; day: Day }) => (
+  <>
+    <p class="lead">
+      {premiumUntil !== null ? `You'll keep Premium until ${day(premiumUntil)}. ` : endings.some((e) => givesPremium(e.status)) && "Premium ends today. "}
+      You won't be charged again.
+    </p>
+    <p>This cancels {endings.length === count ? count : `${endings.length} of your ${count}`} subscriptions.</p>
+    {endings.map((ending) => (
+      <p>
+        <strong>{ending.plan ? `${PLAN_NAMES[ending.plan]} plan` : "Subscription"}, {ending.ending ? "set to end" : "due to renew"} on {day(ending.until)}.</strong>{" "}
+        {whichEnds(ending, day)}
+      </p>
+    ))}
+  </>
+);
+
+/** What happens to one of several subscriptions. */
+function whichEnds(ending: Ending, day: Day): string {
+  const { status, ends } = ending;
+  if (ends === "period") return "It won't renew, and you won't be charged for it again.";
+  if (status === "paused") return "It ends today, and you won't be charged for it.";
+  if (hasNotPaid(status)) return "It ends today, because we couldn't take its last payment. We won't try your card again.";
+  const { why, promise } = billsDue(ending, "its");
+  return [`It ends today, because ${why}. ${promise}`, howToKeep(ending, "this plan", day)].filter(Boolean).join(" ");
+}
+
+const hasNotPaid = (status: string) => status === "past_due" || status === "unpaid";
+
+/** Which bills end a subscription today, though it's active or on trial, and what happens to them. */
+function billsDue({ bills }: Ending, whose: "your" | "its"): { why: string; promise: string } {
+  const open = bills.filter((bill) => !bill.soon).length, next = `${whose} next payment is about to be taken`;
+  const unpaid = (one: string, many: string) => (open === 1 ? `${one} hasn't gone through` : `${open} ${many} haven't gone through`);
+  if (open === bills.length) return { why: unpaid("a payment", "payments"), promise: "We won't try your card again." };
+  if (open === 0) return { why: next, promise: "You won't be charged for it." };
+  return { why: `${next} and ${unpaid("an earlier one", "earlier ones")}`, promise: `You won't be charged for ${open === 1 ? "either" : "any of them"}.` };
+}
+
+/**
+ * How someone can keep what they've paid for, instead of losing it today. Null if there's no way to tell them: only the
+ * bills of the subscription that Llama goes by are on their Account page, and Stripe has to finish a bill before it can be paid.
+ */
+function howToKeep({ bills, main, ending, until }: Ending, what: string, day: Day): string | null {
+  const open = bills.filter((bill) => !bill.soon).length, soon = open < bills.length;
+  if (until <= Date.now() || (open > 0 && !main)) return null;
+  const pay = `pay ${open === 1 ? "that bill" : "those bills"} in your account`;
+  // Someone whose subscription is already set to end has nothing to come back for.
+  const how = !soon ? `${pay} ${ending ? "instead" : "first"}`
+    : open === 0 ? (ending ? "wait for that payment to go through instead" : "come back to cancel once that payment has gone through")
+    : `${pay} and ${ending ? "wait for your next payment to go through" : "come back to cancel once your next payment has gone through"}`;
+  return `To keep ${what} until ${day(until)}, ${how}.`;
 }
 
 /** Says what switching will do and what it costs. Nothing changes until they press the button. */
@@ -430,22 +473,17 @@ function whatIsNext(billing: Billing, details: MembershipDetails | null | undefi
 }
 
 /** What a subscriber has and what happens next, all as Stripe reported it, or as much of it as is known. */
-const Subscription = ({ billing, kind, details, change, nothingElse }: {
+const Subscription = ({ billing, kind, details, chargesOver }: {
   billing: Billing; kind: Exclude<PremiumState["kind"], "offer">; details: MembershipDetails | null | undefined;
-  /** How something they have just changed went. */
-  change?: Said | null;
-  /** Whether it's known that no other subscription of theirs will renew. */
-  nothingElse: boolean;
+  /** Whether it's known that nothing can charge them any more. */
+  chargesOver: boolean;
 }) => {
   const { status, plan, amount, currency, cancelAt } = billing;
   if (status === "paused") {
     return <Highlight title="Premium is paused"><p>Your {plan ? `${plan} plan` : "plan"} is on hold, so you can't use Premium features.</p></Highlight>;
   }
   if (kind === "ending") {
-    // Only said if it's certain. If their bills can't be read, a cancellation that has just worked still tells.
-    const over = nothingElse && change !== "partly-cancelled" && change !== "cancel-unknown"
-      && (details ? !details.billDue : change === "cancelled");
-    const next = dueNow(details) ?? (over ? notCharged(billing) : null);
+    const next = dueNow(details) ?? (chargesOver ? notCharged(billing) : null);
     return (
       <Highlight title={`Premium ends on ${dayOf(billing)(cancelAt!)}`}>
         {next && <p>{next}</p>}

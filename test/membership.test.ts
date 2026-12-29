@@ -26,7 +26,8 @@ const SWITCH_REMOVED = "We couldn't cancel Premium, but your plan change was cal
 const UNKNOWN = "We couldn't check if that went through. Check again in a minute.";
 const PARTLY = "Not everything is cancelled, so you could still be charged.";
 const SHOWN_AGAIN = "What happens when you cancel has changed. Check it below, then try again.";
-const NOT_TAKEN = "Your next payment hasn't been taken yet, so Premium ends today and you won't be charged.";
+const NOT_TAKEN = "Your next payment is about to be taken, so Premium ends today. You won't be charged for it."
+  + " To keep Premium until 5 January 2028, come back to cancel once that payment has gone through.";
 const NO_STATE = "We can't show your membership right now";
 const NO_CARD = "We can't show your card right now.", NO_RECEIPTS = "We can't show your receipts right now.";
 
@@ -57,8 +58,10 @@ async function press(path: string, form: Record<string, string> = {}) {
   expect(response.status).toBe(303);
   return response.headers.get("location")!;
 }
-/** Confirms cancelling, having been shown this. */
-const cancel = (shown = "period") => press("/account/cancel", { shown });
+/** What the form on the page that confirms cancelling sends back now. */
+const shownNow = async () => (await visit("/account/cancel")).hidden("<form").shown;
+/** Confirms cancelling, having been shown this, or else what the page shows now. */
+const cancel = async (shown?: string) => press("/account/cancel", { shown: shown ?? await shownNow() });
 const keep = () => press("/account/keep");
 
 /** Lets the next list of subscriptions through, then fails the rest: the first sync works and later ones don't. */
@@ -95,7 +98,7 @@ describe("cancelling", () => {
 
   it.each(["past_due", "unpaid", "paused"])("(%s) ends it straight away", async (status) => {
     const { id } = await subscriber({ status });
-    const back = await cancel("today");
+    const back = await cancel();
     expect(changes()).toEqual([`DELETE subscriptions/${id}`]);
     expect((await row()).status).toBe("canceled");
     const page = await visit(back);
@@ -106,14 +109,14 @@ describe("cancelling", () => {
 
   it("ends it straight away after a failed payment, though it was already set to end", async () => {
     const { id } = await subscriber({ status: "past_due", cancel_at_period_end: true });
-    await cancel("today");
+    await cancel();
     expect(changes()).toEqual([`DELETE subscriptions/${id}`]);
   });
 
   it("goes by what Stripe says now, not by a stale row", async () => {
     const subscription = await subscriber();
     subscription.status = "past_due";
-    expect(await cancelMembership(env, user, "today")).toBe("done");
+    expect(await cancelMembership(env, user, await shownNow())).toBe("done");
     expect(changes()).toEqual([`DELETE subscriptions/${subscription.id}`]);
   });
 
@@ -121,15 +124,16 @@ describe("cancelling", () => {
     const old = await subscriber();
     Object.assign(old, { status: "canceled", ended_at: NOW / 1000 });
     const next = stripe.addSubscription({ customer: old.customer, periodEnd: NEXT_YEAR });
-    expect(await cancelMembership(env, user, "period")).toBe("done");
+    expect(await cancelMembership(env, user, await shownNow())).toBe("done");
     expect(changes()).toEqual([`POST subscriptions/${next.id} cancel_at_period_end=true`]);
   });
 
   it("does nothing more on a second click", async () => {
     await subscriber();
-    await cancel();
+    const shown = await shownNow();
+    await cancel(shown);
     stripe.calls.length = 0;
-    const page = await visit(await cancel());
+    const page = await visit(await cancel(shown));
     expect(changes()).toEqual([]);
     expect(page.text).toContain(UNCHANGED);
     expect(page.text).toContain(ends("5 January 2028"));
@@ -138,7 +142,7 @@ describe("cancelling", () => {
   it.each(["active", "past_due"])("works when the button is pressed twice at once (%s)", async (status) => {
     const subscription = await subscriber({ status });
     switching(stripe, subscription, "monthly", NEXT_YEAR);
-    const shown = status === "active" ? "period" : "today";
+    const shown = await shownNow();
     const backs = await Promise.all([cancel(shown), cancel(shown)]);
     for (const back of backs) expect((await visit(back)).text).toMatch(new RegExp(`${CANCELLED}|${UNCHANGED}`));
     expect(status === "active" ? subscription.cancel_at_period_end : subscription.status === "canceled").toBe(true);
@@ -147,18 +151,18 @@ describe("cancelling", () => {
   it("uses their own subscription, whatever the form says", async () => {
     const other = stripe.addSubscription({ customer: "cus_other" });
     const { id } = await subscriber();
-    await press("/account/cancel", { shown: "period", subscription: other.id, customer: "cus_other", id: other.id });
+    await press("/account/cancel", { shown: await shownNow(), subscription: other.id, customer: "cus_other", id: other.id });
     expect(changes()).toEqual([`POST subscriptions/${id} cancel_at_period_end=true`]);
   });
 
   it("has nothing to do for someone who never subscribed, or whose subscription has ended", async () => {
-    expect(await cancelMembership(env, user, "period")).toBe("nothing");
+    expect(await cancelMembership(env, user, "")).toBe("nothing");
     expect(stripe.calls).toEqual([]);
     await ensureCustomer(env, user, "AU");
-    expect(await cancelMembership(env, user, "period")).toBe("nothing");
+    expect(await cancelMembership(env, user, "")).toBe("nothing");
     const subscription = await subscriber();
     Object.assign(subscription, { status: "canceled", ended_at: NOW / 1000 });
-    expect(await cancelMembership(env, user, "period")).toBe("nothing");
+    expect(await cancelMembership(env, user, "")).toBe("nothing");
     expect(changes()).toEqual([]);
   });
 
@@ -169,7 +173,7 @@ describe("cancelling", () => {
     ])("(%s) removes it first", async (status, expected) => {
       const subscription = await subscriber({ status });
       const { id } = switching(stripe, subscription, "monthly", NEXT_YEAR);
-      expect(await cancelMembership(env, user, status === "active" ? "period" : "today")).toBe("done");
+      expect(await cancelMembership(env, user, await shownNow())).toBe("done");
       expect(changes()).toEqual([`POST subscription_schedules/${id}/release`, expected(subscription.id)]);
       expect(await row()).toMatchObject({ nextPlan: null, nextChangeAt: null });
     });
@@ -185,8 +189,8 @@ describe("cancelling", () => {
     it("carries on if it turns out to be gone already", async () => {
       const subscription = await subscriber();
       switching(stripe, subscription, "monthly", NEXT_YEAR);
-      const asked = stripe.holdNextAnswer(`GET ${LIST}`);
-      const pressed = cancelMembership(env, user, "period");
+      const shown = await shownNow(), asked = stripe.holdNextAnswer(`GET ${LIST}`);
+      const pressed = cancelMembership(env, user, shown);
       await asked.answered;
       Object.assign(stripe.schedules[0], { status: "released" });
       subscription.schedule = null;
@@ -219,8 +223,8 @@ describe("cancelling", () => {
 });
 
 describe("the page that confirms cancelling", () => {
-  const form = (shown: string) => `<form class="actions" method="post" action="/account/cancel"><input type="hidden" name="shown" value="${shown}"/>`
-    + '<button class="button">Cancel Premium</button><a class="button quiet" href="/account">Keep Premium</a></form>';
+  const form = (shown: RegExp) => new RegExp(`<form class="actions" method="post" action="/account/cancel"><input type="hidden" name="shown" value="${shown.source}"/>`
+    + '<button class="button">Cancel Premium</button><a class="button quiet" href="/account">Keep Premium</a></form>');
 
   it.each<[string, Record<string, unknown>, CountryCode, string[]]>([
     ["a trial", { status: "trialing", periodEnd: IN_A_WEEK }, "AU",
@@ -240,7 +244,7 @@ describe("the page that confirms cancelling", () => {
     const page = await visit("/account/cancel");
     expect(page.html).toContain("<title>Cancel Premium | Llama</title>");
     for (const text of expected) expect(page.text).toContain(text);
-    expect(page.main).toContain(form(o.status === "past_due" || o.status === "unpaid" || o.status === "paused" ? "today" : "period"));
+    expect(page.main).toMatch(form(o.status === "past_due" || o.status === "unpaid" || o.status === "paused" ? /[^"]*:today:[^"]*/ : /[^"]*:period:[^"]*/));
     expect(page.main).not.toMatch(/ style="|<script/);
     expect(page.text).not.toContain(SHOWN_AGAIN);
     expect(changes()).toEqual([]);
@@ -289,7 +293,7 @@ describe("just after a new bill is made, before it's charged", () => {
     stripe.addDraft(subscription, 5900);
     const page = await visit("/account/cancel");
     expect(page.text).toContain(NOT_TAKEN);
-    expect(page.text).not.toMatch(/until|won't renew/);
+    expect(page.text).not.toMatch(/You'll keep|won't renew/);
     const back = await cancel(page.hidden("<form").shown);
     expect(changes()).toEqual([`DELETE subscriptions/${subscription.id}`]);
     stripe.chargeDrafts();
@@ -299,16 +303,19 @@ describe("just after a new bill is made, before it's charged", () => {
     expect(after.text).not.toContain("Download");
   });
 
-  it("treats an open bill the same way", async () => {
+  it("says that an open bill hasn't gone through, and that they can pay it", async () => {
     const subscription = await subscriber();
     stripe.addDraft(subscription, 5900).status = "open";
-    expect((await visit("/account/cancel")).text).toContain(NOT_TAKEN);
+    expect((await visit("/account/cancel")).text).toContain("A payment hasn't gone through, so Premium ends today. We won't try your card again."
+      + " To keep Premium until 5 January 2028, pay that bill in your account first. Your trips");
   });
 
   it("ends one at once that was already set to end, since it would still be charged", async () => {
     const subscription = await subscriber({ cancel_at_period_end: true });
     stripe.addDraft(subscription, 5900);
-    expect(await cancelMembership(env, user, "today")).toBe("done");
+    // They have cancelled already, so there's nothing to come back for.
+    expect((await visit("/account/cancel")).text).toContain("To keep Premium until 5 January 2028, wait for that payment to go through instead.");
+    expect(await cancelMembership(env, user, await shownNow())).toBe("done");
     expect(subscription.status).toBe("canceled");
   });
 
@@ -321,14 +328,14 @@ describe("just after a new bill is made, before it's charged", () => {
     const subscription = await subscriber(o);
     stripe.addInvoice({ customer: subscription.customer, subscription: subscription.id, ...invoice });
     expect((await visit("/account/cancel")).text).toContain("You'll keep Premium until");
-    expect(await cancelMembership(env, user, "period")).toBe("done");
+    expect(await cancelMembership(env, user, await shownNow())).toBe("done");
     expect(changes()).toEqual([`POST subscriptions/${subscription.id} cancel_at_period_end=true`]);
   });
 
   it("changes nothing if the bills can't be read", async () => {
-    const subscription = await subscriber();
+    const subscription = await subscriber(), shown = await shownNow();
     stripe.fail("GET /v1/invoices", 500);
-    for (const shown of ["today", "period"]) expect(await cancelMembership(env, user, shown)).toBe("failed");
+    expect(await cancelMembership(env, user, shown)).toBe("failed");
     const back = (await get("/account/cancel", { cookie })).headers.get("location")!;
     expect(back).toBe("/account?change=not-cancelled");
     expect((await visit(back)).main).toContain(`<p class="problem" role="alert">${FAILED}</p>`);
@@ -338,68 +345,83 @@ describe("just after a new bill is made, before it's charged", () => {
 
   it("still says it's cancelled if the bills can't be read any more after it", async () => {
     const subscription = await subscriber();
-    const changing = stripe.holdNextAnswer(`POST ${LIST}/${subscription.id}`);
-    const pressed = cancel();
+    const shown = await shownNow(), changing = stripe.holdNextAnswer(`POST ${LIST}/${subscription.id}`);
+    const pressed = cancel(shown);
     await changing.answered;
     stripe.fail("GET /v1/invoices", 500);
     changing.arrive();
     const back = await pressed;
-    expect(back).toBe("/account?change=cancelled");
-    expect((await visit(back)).text).toContain(CANCELLED);
+    expect(back).toBe(`/account?change=cancelled&at=${NOW}`);
+    const promise = "You won't be charged again.";
+    expect((await visit(back)).part("membership")).toContain(promise);
+    // Opened again later, nobody has just checked that any more.
+    vi.setSystemTime(NOW + 60_000);
+    for (const old of [back, "/account?change=cancelled", "/account?change=cancelled&at=x"]) {
+      const page = await visit(old);
+      expect(page.text).toContain(`${CANCELLED} Premium Premium ends on 5 January 2028 Keep Premium`);
+      expect(page.text).not.toContain(promise);
+    }
   });
 
   it("asks again if the bill is made while they're cancelling", async () => {
     const subscription = await subscriber();
-    const changing = stripe.holdNextAnswer(`POST ${LIST}/${subscription.id}`);
-    const pressed = cancel();
+    const shown = await shownNow(), changing = stripe.holdNextAnswer(`POST ${LIST}/${subscription.id}`);
+    const pressed = cancel(shown);
     await changing.answered;
     stripe.addDraft(subscription, 5900);
     changing.arrive();
     const page = await visit(await pressed);
     expect(page.text).toContain(SHOWN_AGAIN);
-    expect(page.text).toContain(NOT_TAKEN);
+    // By now it's set to end, so there's nothing to come back for.
+    expect(page.text).toContain(NOT_TAKEN.replace("come back to cancel once that payment has gone through", "wait for that payment to go through instead"));
   });
 });
 
 describe("with an older bill that was never paid, behind one that was", () => {
-  const OLDER = "An earlier payment hasn't gone through, so Premium ends today. We won't try your card again."
-    + " To keep Premium until 5 January 2028, pay that bill in your account before you cancel.";
+  const older = (until: string, when: "first" | "instead") => "A payment hasn't gone through, so Premium ends today. We won't try your card again."
+    + ` To keep Premium until ${until}, pay that bill in your account ${when}.`;
 
-  it.each([{}, { cancel_at_period_end: true }])("cancelling ends it at once, and the bill isn't collected any more (%o)", async (o) => {
-    const subscription = await subscriber(o), older = owesOlder(stripe, subscription);
+  it.each<[Record<string, unknown>, string]>([
+    [{}, older("5 January 2028", "first")], [{ cancel_at_period_end: true }, older("5 January 2028", "instead")],
+    // Already set to end sooner than the time they've paid for.
+    [{ cancel_at: IN_A_WEEK }, older("5 January", "instead")],
+  ])("cancelling ends it at once, and the bill isn't collected any more (%o)", async (o, expected) => {
+    const subscription = await subscriber(o), bill = owesOlder(stripe, subscription);
     const page = await visit("/account/cancel");
-    expect(page.text).toContain(`Cancel Premium? ${OLDER} Your trips`);
+    expect(page.text).toContain(`Cancel Premium? ${expected} Your trips`);
     expect(page.text).not.toMatch(/You'll keep|next payment/);
     const back = await cancel(page.hidden("<form").shown);
     expect(changes()).toEqual([`DELETE subscriptions/${subscription.id}`]);
     // What Stripe still tries to collect has auto_advance.
-    expect(older).toMatchObject({ status: "open", auto_advance: false });
+    expect(bill).toMatchObject({ status: "open", auto_advance: false });
     const after = await visit(back);
     expect(after.text).toContain(CANCELLED_NOW);
     expect(after.text).toContain("Premium ended on 29 December");
   });
 
   it("asks again if the page was opened before that was known", async () => {
-    const subscription = await subscriber(), older = owesOlder(stripe, subscription);
-    const page = await visit(await cancel("period"));
+    const subscription = await subscriber(), shown = await shownNow(), bill = owesOlder(stripe, subscription);
+    const page = await visit(await cancel(shown));
     expect(changes()).toEqual([]);
     expect(page.text).toContain(SHOWN_AGAIN);
-    expect(page.text).toContain(OLDER);
+    expect(page.text).toContain(older("5 January 2028", "first"));
     // Once it's paid, they keep the time they've paid for.
-    Object.assign(older, { status: "paid", amount_paid: 5900 });
+    Object.assign(bill, { status: "paid", amount_paid: 5900 });
     expect((await visit("/account/cancel")).text).toContain("You'll keep Premium until 5 January 2028. You won't be charged again.");
   });
 
   it("does the same for a second subscription", async () => {
     const first = await subscriber({ created: NOW / 1000 - 100 });
     const second = stripe.addSubscription({ customer: first.customer, periodEnd: IN_A_WEEK, cancel_at_period_end: true });
-    const older = owesOlder(stripe, second);
+    const bill = owesOlder(stripe, second);
     const page = await visit("/account/cancel");
-    expect(page.text).toContain("You'll keep Premium until 5 January 2028. You won't be charged again.");
-    expect(page.text).toContain("You also have another subscription. It ends today, and you won't be charged for it again.");
+    expect(page.text).toContain("Cancel Premium? You'll keep Premium until 5 January 2028. You won't be charged again. This cancels 2 subscriptions."
+      + " Yearly plan, due to renew on 5 January 2028. It won't renew, and you won't be charged for it again."
+      // Its bill isn't on their Account page, so they aren't told to pay it there.
+      + " Yearly plan, set to end on 5 January. It ends today, because a payment hasn't gone through. We won't try your card again. Your trips");
     const back = await cancel(page.hidden("<form").shown);
     expect(changes()).toEqual([`POST subscriptions/${first.id} cancel_at_period_end=true`, `DELETE subscriptions/${second.id}`]);
-    expect(older.auto_advance).toBe(false);
+    expect(bill.auto_advance).toBe(false);
     const after = await visit(back);
     expect(after.text).toContain(CANCELLED);
     expect(after.text).toContain(ends("5 January 2028"));
@@ -416,15 +438,82 @@ describe("with an older bill that was never paid, behind one that was", () => {
   it("still waits for the period to end if the other bill is a draft that Stripe won't charge", async () => {
     stripe.addDraft(await subscriber(), 5900).auto_advance = false;
     expect((await visit("/account/cancel")).text).toContain("You'll keep Premium until 5 January 2028.");
-    expect(await cancelMembership(env, user, "period")).toBe("done");
+    expect(await cancelMembership(env, user, await shownNow())).toBe("done");
+  });
+
+  const open = (subscription: Record<string, any>, amount_due: number) => stripe.addInvoice({
+    customer: subscription.customer, subscription: subscription.id, status: "open", amount_due, auto_advance: true,
+  });
+  it.each<[string, (s: Record<string, any>) => void, string]>([
+    ["several", (s) => void [open(s, 5900), open(s, 1200)], "2 payments haven't gone through, so Premium ends today. We won't try your card again."
+      + " To keep Premium until 5 January 2028, pay those bills in your account first."],
+    ["one, with a newer draft that Stripe won't charge", (s) => void [open(s, 5900), stripe.addDraft(s, 1200).auto_advance = false],
+      older("5 January 2028", "first")],
+    ["one, with the next one about to be charged", (s) => void [open(s, 1200), stripe.addDraft(s, 5900)],
+      "Your next payment is about to be taken and an earlier one hasn't gone through, so Premium ends today. You won't be charged for either."
+      + " To keep Premium until 5 January 2028, pay that bill in your account and come back to cancel once your next payment has gone through."],
+    ["several, with the next one about to be charged", (s) => void [open(s, 1200), open(s, 1300), stripe.addDraft(s, 5900)],
+      "Your next payment is about to be taken and 2 earlier ones haven't gone through, so Premium ends today. You won't be charged for any of them."
+      + " To keep Premium until 5 January 2028, pay those bills in your account and come back to cancel once your next payment has gone through."],
+  ])("gives a reason and advice that fit: %s", async (_, make, expected) => {
+    make(await subscriber());
+    expect((await visit("/account/cancel")).text).toContain(`Cancel Premium? ${expected} Your trips`);
+  });
+});
+
+describe("a page that no longer matches what they have", () => {
+  const pay = (bill: Record<string, any>) => Object.assign(bill, { status: "paid", amount_paid: bill.amount_due });
+  /** Stripe moves on to the next period, and its bill has been paid. */
+  const renew = (s: Record<string, any>) => {
+    Object.assign(s.items.data[0], { current_period_start: NEXT_YEAR, current_period_end: NEXT_YEAR + 366 * 86_400 });
+    stripe.addInvoice({ customer: s.customer, subscription: s.id, amount_paid: 5900 });
+  };
+  type Sub = Record<string, any>;
+
+  it.each<[string, Record<string, unknown>, (s: Sub) => Sub | null, (s: Sub, bill: Sub) => void, "canceled" | "unchanged"]>([
+    ["the bill about to be taken is paid", {}, (s) => stripe.addDraft(s, 5900), (_, bill) => void pay(bill), "unchanged"],
+    ["an older bill is paid, and another is still due", {}, (s) => (stripe.addDraft(s, 1200), owesOlder(stripe, s)), (_, bill) => void pay(bill), "unchanged"],
+    ["a failed payment goes through", { status: "past_due" }, (s) => owesOlder(stripe, s), (s, bill) => (pay(bill), void (s.status = "active")), "unchanged"],
+    ["a failed payment goes through, and a new bill is made", { status: "past_due" }, (s) => owesOlder(stripe, s),
+      (s, bill) => (pay(bill), stripe.addDraft(s, 5900), void (s.status = "active")), "unchanged"],
+    ["a renewal is paid", {}, () => null, (s) => renew(s), "unchanged"],
+    ["a new period starts while an older bill is due", {}, (s) => owesOlder(stripe, s), (s) => renew(s), "unchanged"],
+    ["a bill appears", {}, () => null, (s) => void stripe.addDraft(s, 5900), "unchanged"],
+    ["another bill appears", {}, (s) => owesOlder(stripe, s), (s) => void owesOlder(stripe, s, 1200), "unchanged"],
+    ["a bill's amount changes", {}, (s) => owesOlder(stripe, s), (_, bill) => void (bill.amount_due = 1200), "unchanged"],
+    ["a draft is finished, so it can be paid", {}, (s) => stripe.addDraft(s, 5900), (_, bill) => void (bill.status = "open"), "unchanged"],
+    ["one bill takes the place of another", {}, (s) => owesOlder(stripe, s), (s, bill) => (pay(bill), void owesOlder(stripe, s)), "unchanged"],
+    ["they set it to end in another tab", {}, (s) => owesOlder(stripe, s), (s) => void (s.cancel_at_period_end = true), "unchanged"],
+    ["a switch is made in another tab", {}, () => null, (s) => void switching(stripe, s, "monthly", NEXT_YEAR), "unchanged"],
+    ["a second subscription appears", {}, () => null, (s) => void stripe.addSubscription({ customer: s.customer, periodEnd: IN_A_WEEK }), "unchanged"],
+    ["nothing changes", {}, () => null, () => {}, "canceled"],
+    ["nothing changes, with a bill about to be taken", {}, (s) => stripe.addDraft(s, 5900), () => {}, "canceled"],
+    ["nothing changes, with an older bill", {}, (s) => owesOlder(stripe, s), () => {}, "canceled"],
+    ["nothing changes after a failed payment", { status: "past_due" }, (s) => owesOlder(stripe, s), () => {}, "canceled"],
+    ["only time passes", {}, (s) => owesOlder(stripe, s), () => void vi.setSystemTime(NOW + 30 * 60_000), "canceled"],
+  ])("%s", async (_, o, arrange, change, expected) => {
+    const subscription = await subscriber(o), bill = arrange(subscription), shown = await shownNow();
+    change(subscription, bill ?? {});
+    const back = await cancel(shown);
+    if (expected === "canceled") {
+      expect(back).toContain("/account?change=cancelled");
+      expect(changes()).toHaveLength(1);
+      return;
+    }
+    expect(back).toBe("/account/cancel?changed=1");
+    expect(changes()).toEqual([]);
+    expect(subscription.status).not.toBe("canceled");
+    const page = await visit(back);
+    expect(page.main).toContain(`<p class="problem" role="alert">${SHOWN_AGAIN}</p>`);
+    // Pressing it again, having seen that, works.
+    expect(await cancel(page.hidden("<form").shown)).toContain("/account?change=cancelled");
   });
 });
 
 describe("if what they were shown is no longer so", () => {
   it.each<[string, string, (s: Record<string, any>) => void, string]>([
-    ["a payment has failed since", "period", (s) => void (s.status = "past_due"), "so Premium ends today."],
-    ["a new bill has been made since", "period", (s) => void stripe.addDraft(s, 5900), NOT_TAKEN],
-    ["the payment went through since", "today", () => {}, "You'll keep Premium until 5 January 2028"],
+    ["a payment has failed since", "an old page", (s) => void (s.status = "past_due"), "so Premium ends today."],
+    ["a new bill has been made since", "an old page", (s) => void stripe.addDraft(s, 5900), NOT_TAKEN],
     ["the form doesn't say", "", () => {}, "You'll keep Premium until 5 January 2028"],
   ])("changes nothing and shows the page again: %s", async (_, shown, change, expected) => {
     const subscription = await subscriber();
@@ -448,8 +537,9 @@ describe("with two live subscriptions", () => {
   it("cancels both, each in its own way, after saying so", async () => {
     const [a, b] = await two({}, { status: "past_due" });
     const page = await visit("/account/cancel");
-    expect(page.text).toContain("You'll keep Premium until 5 January 2028. You won't be charged again.");
-    expect(page.text).toContain("You also have another subscription. It ends today, and you won't be charged for it again.");
+    expect(page.text).toContain("Cancel Premium? You'll keep Premium until 5 January 2028. You won't be charged again. This cancels 2 subscriptions."
+      + " Yearly plan, due to renew on 5 January 2028. It won't renew, and you won't be charged for it again."
+      + " Yearly plan, due to renew on 5 January. It ends today, because we couldn't take its last payment. We won't try your card again. Your trips");
     const back = await cancel(page.hidden("<form").shown);
     expect(changes()).toEqual([`POST subscriptions/${a.id} cancel_at_period_end=true`, `DELETE subscriptions/${b.id}`]);
     const after = await visit(back);
@@ -462,7 +552,7 @@ describe("with two live subscriptions", () => {
     const path = `POST ${LIST}/${both[failing].id}`;
     // Refused, so it isn't tried again by itself.
     stripe.fail(path, 400, 1);
-    const page = await visit(await cancel("period-period"));
+    const page = await visit(await cancel());
     expect(page.text).toContain(PARTLY);
     expect(page.text).not.toContain("won't be charged again");
     expect(page.main).toContain('<a href="/account/cancel">Cancel the rest</a>');
@@ -475,8 +565,9 @@ describe("with two live subscriptions", () => {
     expect(later.main).toContain(CANCEL_LINK);
 
     const rest = await visit("/account/cancel");
-    expect(rest.text).toContain(`You'll keep Premium until 5 January${failing === 0 ? " 2028" : ""}. You`);
-    expect(rest.text).not.toContain("another subscription");
+    // Whichever ends last, though only the other is still to be cancelled.
+    expect(rest.text).toContain("You'll keep Premium until 5 January 2028. You won't be charged again. This cancels 1 of your 2 subscriptions."
+      + ` Yearly plan, due to renew on 5 January${failing === 0 ? " 2028" : ""}. It won't renew`);
     expect((await visit(await cancel(rest.hidden("<form").shown))).text).toContain(CANCELLED);
     expect(both.every((s) => s.cancel_at_period_end)).toBe(true);
   });
@@ -499,9 +590,36 @@ describe("with two live subscriptions", () => {
     expect(page.text).toContain(PARTLY);
     expect(page.text).not.toContain(CANCELLED);
     const rest = await visit("/account/cancel");
-    expect(rest.text).toContain("You have another subscription. It ends today, and you won't be charged for it again.");
+    expect(rest.text).toContain("You'll keep Premium until 5 January 2028. You won't be charged again. This cancels 1 of your 2 subscriptions."
+      + " Yearly plan, due to renew on 5 January. It ends today, because we couldn't take its last payment.");
     await cancel(rest.hidden("<form").shown);
     expect(changes()).toEqual([`DELETE subscriptions/${unpaid.id}`]);
+  });
+
+  it.each<[string, Record<string, unknown>, Record<string, unknown>, (a: Record<string, any>, b: Record<string, any>) => void, string]>([
+    ["the first ends today, and the second keeps Premium going", {}, { plan: "monthly" }, (a) => void owesOlder(stripe, a),
+      "You'll keep Premium until 5 January. You won't be charged again. This cancels 2 subscriptions."
+      + " Yearly plan, due to renew on 5 January 2028. It ends today, because a payment hasn't gone through. We won't try your card again."
+      + " To keep this plan until 5 January 2028, pay that bill in your account first."
+      + " Monthly plan, due to renew on 5 January. It won't renew, and you won't be charged for it again."],
+    ["the first ends today, and the second is already set to end", {}, { plan: "monthly", cancel_at_period_end: true }, (a) => void stripe.addDraft(a, 5900),
+      "You'll keep Premium until 5 January. You won't be charged again. This cancels 1 of your 2 subscriptions."
+      + " Yearly plan, due to renew on 5 January 2028. It ends today, because its next payment is about to be taken. You won't be charged for it."
+      + " To keep this plan until 5 January 2028, come back to cancel once that payment has gone through."],
+    ["both end today", {}, { plan: "monthly", status: "paused" }, (a) => void owesOlder(stripe, a),
+      "Premium ends today. You won't be charged again. This cancels 2 subscriptions."
+      + " Yearly plan, due to renew on 5 January 2028. It ends today, because a payment hasn't gone through. We won't try your card again."
+      + " To keep this plan until 5 January 2028, pay that bill in your account first."
+      + " Monthly plan, due to renew on 5 January. It ends today, and you won't be charged for it."],
+    ["both end today, and neither gives Premium", { status: "unpaid" }, { plan: "monthly", status: "paused" }, () => {},
+      "You won't be charged again. This cancels 2 subscriptions."
+      + " Yearly plan, due to renew on 5 January 2028. It ends today, because we couldn't take its last payment. We won't try your card again."
+      + " Monthly plan, due to renew on 5 January. It ends today, and you won't be charged for it."],
+  ])("says which one ends when, and why: %s", async (_, first, second, arrange, expected) => {
+    arrange(...await two(first, second));
+    const page = await visit("/account/cancel");
+    expect(page.text).toContain(`Cancel Premium? ${expected} Your trips`);
+    expect(await cancel()).toContain("/account?change=cancelled");
   });
 
   it("keeps only the one Llama goes by", async () => {
@@ -551,12 +669,15 @@ describe("keeping Premium", () => {
 });
 
 describe("when Stripe fails", () => {
-  const both = [["cancel", cancel, {}], ["keep", keep, { cancel_at_period_end: true }]] as const;
+  type Button = (shown?: string) => Promise<string>;
+  const both: [string, Button, Record<string, unknown>][] = [["cancel", cancel, {}], ["keep", keep, { cancel_at_period_end: true }]];
+  /** What the page showed before anything went wrong. Keeping Premium has no page. */
+  const shownFor = async (button: Button) => (button === cancel ? shownNow() : undefined);
 
   it.each(both)("%s doesn't act on a stale row", async (_, button, o) => {
-    const { customer } = await subscriber(o);
+    const { customer } = await subscriber(o), shown = await shownFor(button);
     stripe.fail(LIST, 500);
-    const page = await visit(await button());
+    const page = await visit(await button(shown));
     expect(changes()).toEqual([]);
     expect(page.main).toContain(`<p class="problem" role="alert">${FAILED}</p>`);
     expectLogged(customer, "StripeAPIError 500");
@@ -572,8 +693,8 @@ describe("when Stripe fails", () => {
 
   it("believes a sync over an error, since the change may have gone through", async () => {
     const subscription = await subscriber();
-    const asked = stripe.holdNextAnswer(`GET ${LIST}`);
-    const pressed = cancel();
+    const shown = await shownNow(), asked = stripe.holdNextAnswer(`GET ${LIST}`);
+    const pressed = cancel(shown);
     await asked.answered;
     subscription.cancel_at_period_end = true;
     stripe.fail(`POST ${LIST}/${subscription.id}`, 500);
@@ -584,9 +705,10 @@ describe("when Stripe fails", () => {
   });
 
   /** Presses it, with the change refused and every sync after the first one failing. */
-  async function failBoth(button: () => Promise<string>, id: string) {
+  async function failBoth(button: Button, id: string) {
+    const shown = await shownFor(button);
     stripe.fail(`POST ${LIST}/${id}`, 400);
-    return (await Promise.all([button(), failAfterFirstSync()]))[0];
+    return (await Promise.all([button(shown), failAfterFirstSync()]))[0];
   }
 
   it.each(both)("%s says it can't tell if the sync after a failure fails too", async (name, button, o) => {
@@ -616,8 +738,8 @@ describe("when Stripe fails", () => {
   it("notices that a change of plan was called off, though Stripe's answer was lost", async () => {
     const subscription = await subscriber();
     const schedule = switching(stripe, subscription, "monthly", NEXT_YEAR);
-    const asked = stripe.holdNextAnswer(`GET ${LIST}`);
-    const pressed = cancel();
+    const shown = await shownNow(), asked = stripe.holdNextAnswer(`GET ${LIST}`);
+    const pressed = cancel(shown);
     await asked.answered;
     // It was released, but neither that answer nor the next question got through.
     Object.assign(schedule, { status: "released" });
@@ -630,10 +752,10 @@ describe("when Stripe fails", () => {
     expect(page.text).not.toMatch(/nothing has changed/i);
   });
 
-  it.each([["cancel", cancel, {}, CANCELLED_NOW], ["keep", keep, { cancel_at_period_end: true }, KEPT]] as const)(
+  it.each<[string, Button, Record<string, unknown>, string]>([["cancel", cancel, {}, CANCELLED_NOW], ["keep", keep, { cancel_at_period_end: true }, KEPT]])(
     "%s still counts if only saving it fails, and the page doesn't say otherwise", async (_, button, o, sentence) => {
-      const { customer } = await subscriber(o);
-      const [back] = await Promise.all([button(), failAfterFirstSync()]);
+      const { customer } = await subscriber(o), shown = await shownFor(button);
+      const [back] = await Promise.all([button(shown), failAfterFirstSync()]);
       expectLogged(customer, "StripeAPIError 500");
       const page = await visit(back);
       expect(page.text).toContain(sentence);
@@ -644,7 +766,7 @@ describe("when Stripe fails", () => {
 
   it("answers failed if the database can't be read", async () => {
     await subscriber();
-    expect(await cancelMembership({ ...env, ...brokenDb("FROM billing") }, user, "period")).toBe("failed");
+    expect(await cancelMembership({ ...env, ...brokenDb("FROM billing") }, user, "")).toBe("failed");
     expect(changes()).toEqual([]);
   });
 });

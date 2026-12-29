@@ -6,7 +6,7 @@ import { checkCode, cleanEmail, endSession, sendCode, startSession, type User, u
 import { getBilling, givesPremium } from "./billing";
 import { finishCardChange, startCardChange } from "./card";
 import { finishCheckout, startCheckout } from "./checkout";
-import { DAY, type Env, isDev, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
+import { DAY, type Env, isDev, MAX_TRIP_DAYS, MINUTE, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
 import { EmailsPage, forFrame, previewEmails } from "./dev-emails";
@@ -15,8 +15,8 @@ import { EXAMPLE_PLACE, examplePlan } from "./example";
 import { LEGAL, type LegalName } from "./legal";
 import { LegalTextPage } from "./legal-pages";
 import {
-  cancelMembership, type ChangeResult, endForTesting, isChangeResult, keepMembership, latestBilling, membershipDetails,
-  nothingElseCharges, previewCancel, refreshBilling, sayChange, startLimit,
+  cancelMembership, type ChangeResult, chargesAreOver, endForTesting, isChangeResult, keepMembership, latestBilling, membershipDetails,
+  previewCancel, refreshBilling, sayChange, startLimit,
 } from "./membership";
 import {
   CodePage, ComingSoonPage, EditDayPage, LandingPage, LoginPage, MessagePage, NewTripPage, PlaceholderPage, PricingPage,
@@ -291,7 +291,7 @@ app.get("/premium/start", whenSelling, (c) => {
 });
 
 app.get("/account", whenMembers, signedIn, async (c) => {
-  const user = c.get("user")!, { change, updated } = c.req.query();
+  const user = c.get("user")!, { change, at, updated } = c.req.query();
   // If this can't be read the page fails, because a subscriber mustn't be told that they have nothing.
   const stored = await getBilling(c.env, user.id);
   // They may have just changed something here, or paid a failed bill on its page at Stripe, before the webhook arrives.
@@ -303,12 +303,14 @@ app.get("/account", whenMembers, signedIn, async (c) => {
   const latest = refresh ? await refreshBilling(c.env, user, limit) : { billing: stored, live: null };
   const { billing } = latest, details = billing ? await membershipDetails(c.env, billing, limit) : undefined;
   const { say, showRow } = isChangeResult(change) ? sayChange(change, latest, details) : { say: null, showRow: true };
+  // Not from an old address, such as a page opened again. It's compared this way so that no time at all counts as old.
+  const justCancelled = say === "cancelled" && Math.abs(Date.now() - Number(at ?? NaN)) < MINUTE;
   // Only someone with a membership can change their card, whether or not anyone new can buy.
   const popupKey = showRow && premiumState(billing).kind !== "offer" ? keyForPopup(c) : undefined;
   return page(c, (
     <AccountPage
       site={site(c)} user={user} billing={billing} change={say} showRow={showRow} selling={salesOn(c.env)} popupKey={popupKey}
-      details={details} nothingElse={nothingElseCharges(latest, details, say)}
+      details={details} chargesOver={chargesAreOver(latest, details, justCancelled)}
     />
   ));
 });
@@ -325,8 +327,9 @@ app.get("/account/cancel", whenMembers, signedIn, async (c) => {
 app.post("/account/cancel", whenMembers, signedIn, async (c) => {
   const result = await cancelMembership(c.env, c.get("user")!, await field(c, "shown"));
   if (result === "different") return c.redirect("/account/cancel?changed=1", 303);
+  if (result === "done") return c.redirect(`/account?change=cancelled&at=${Date.now()}`, 303);
   return afterChange(c, ({
-    done: "cancelled", nothing: "unchanged", failed: "not-cancelled", unknown: "cancel-unknown", partly: "partly-cancelled",
+    nothing: "unchanged", failed: "not-cancelled", unknown: "cancel-unknown", partly: "partly-cancelled",
     "switch-removed": "switch-removed",
   } as const)[result]);
 });
