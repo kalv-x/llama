@@ -120,6 +120,8 @@ describe("setting up Stripe", () => {
       "features[subscription_update][proration_behavior]": "always_invoice",
       "features[subscription_update][schedule_at_period_end][conditions][0][type]": "shortening_interval",
       "features[subscription_update][trial_update_behavior]": "continue_trial",
+      // Flexible billing keeps the old billing date, so a switch to yearly has to ask for a new one.
+      "features[subscription_update][billing_cycle_anchor]": "now",
     });
     expect(cancelNow).toEqual({
       "metadata[llama_portal]": "cancel_now",
@@ -198,6 +200,31 @@ describe("setting up Stripe", () => {
     expect(posts(stripe)).toHaveLength(1);
   });
 
+  it.each([undefined, null, "unchanged"])("repairs a portal whose billing date is %s", async (anchor) => {
+    const stripe = fakeStripe();
+    stripe.configurations[0].features.subscription_update.billing_cycle_anchor = anchor;
+    const lines: string[] = [];
+    await setUpStripe(stripeFor(env), (line) => lines.push(line));
+    expect(posts(stripe).map((c) => [c.path, Object.fromEntries(c.params)])).toEqual([[
+      "/v1/billing_portal/configurations/bpc_manage",
+      { "features[subscription_update][billing_cycle_anchor]": "now" },
+    ]]);
+    expect(stripe.configurations[0].features.subscription_update).toMatchObject({
+      billing_cycle_anchor: "now", products: [{ prices: ["price_monthly", "price_yearly"] }],
+    });
+    expect(lines).toContain("Portal configuration: manage (bpc_manage), brought up to date");
+  });
+
+  it("repairs both in one update", async () => {
+    const stripe = fakeStripe();
+    const update = stripe.configurations[0].features.subscription_update;
+    update.products[0].prices = ["price_monthly", "price_old"];
+    delete update.billing_cycle_anchor;
+    await run();
+    expect(posts(stripe)).toHaveLength(1);
+    expect([...posts(stripe)[0].params.keys()]).toHaveLength(4);
+  });
+
   it("writes nothing when everything already matches, in any order", async () => {
     const stripe = fakeStripe();
     stripe.configurations[0].features.subscription_update.products[0].prices.reverse();
@@ -217,7 +244,7 @@ describe("setting up Stripe", () => {
       "allowed_payment_method_types[0]": "card", "allowed_payment_method_types[1]": "link",
       "adaptive_pricing[enabled]": "false", billing_address_collection: "required",
       payment_method_collection: "always", "subscription_data[trial_period_days]": "7",
-      success_url: "https://example.com/",
+      "subscription_data[billing_mode][type]": "flexible", success_url: "https://example.com/",
     });
   });
 

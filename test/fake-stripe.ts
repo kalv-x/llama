@@ -68,7 +68,10 @@ function catalogue() {
   const configurations: Obj[] = ["manage", "cancel_now"].map((use) => ({
     id: `bpc_${use}`, object: "billing_portal.configuration", active: true, metadata: { llama_portal: use },
     features: use === "manage"
-      ? { subscription_update: { enabled: true, products: [{ product: "prod_llama", prices: prices.map((p) => p.id) }] } }
+      ? { subscription_update: {
+        enabled: true, billing_cycle_anchor: "now",
+        products: [{ product: "prod_llama", prices: prices.map((p) => p.id) }],
+      } }
       : {},
   }));
   return { products, prices, configurations };
@@ -230,7 +233,10 @@ export function fakeStripe(): FakeStripe {
     if (route === "POST billing_portal/configurations") {
       return showPortal(add(fake.configurations, {
         id: newId("bpc"), object: "billing_portal.configuration", active: true,
-        metadata: p.metadata ?? {}, features: p.features,
+        // Stripe's reply always has billing_cycle_anchor, null when it wasn't set.
+        metadata: p.metadata ?? {}, features: p.features.subscription_update
+          ? { ...p.features, subscription_update: { billing_cycle_anchor: null, ...p.features.subscription_update } }
+          : p.features,
       }), expand.includes("features.subscription_update.products"));
     }
     if ((match = route.match(/^POST billing_portal\/configurations\/([^/]+)$/))) {

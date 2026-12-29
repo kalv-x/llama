@@ -102,6 +102,8 @@ export async function setUpStripe(stripe: Stripe, log: (line: string) => void): 
         proration_behavior: "always_invoice",
         schedule_at_period_end: { conditions: [{ type: "shortening_interval" }] },
         trial_update_behavior: "continue_trial",
+        // Flexible billing keeps the old billing date, so ask for a full year from the day of the switch.
+        billing_cycle_anchor: "now",
       },
     },
     // For a failed payment: Stripe only stops collecting once the subscription has ended.
@@ -115,14 +117,19 @@ export async function setUpStripe(stripe: Stripe, log: (line: string) => void): 
     const { id } = found
       ?? await stripe.billingPortal.configurations.create({ features: portals[use], metadata: { llama_portal: use } });
     let note = "";
-    // A replaced price would leave the plan switch listing the old one.
     if (found && use === "manage") {
-      const listed = found.features.subscription_update.products?.flatMap((p) => p.prices) ?? [];
-      if (listed.sort().join() !== [...priceIds].sort().join()) {
-        await stripe.billingPortal.configurations.update(id, {
-          features: { subscription_update: { products: portals.manage.subscription_update!.products } },
-        });
-        note = ", now listing the current prices";
+      const wanted = portals.manage.subscription_update!;
+      const current = found.features.subscription_update;
+      const listed = current.products?.flatMap((p) => p.prices) ?? [];
+      const changes: Partial<typeof wanted> = {};
+      // A replaced price would leave the plan switch listing the old one.
+      if (listed.sort().join() !== [...priceIds].sort().join()) changes.products = wanted.products;
+      if (current.billing_cycle_anchor !== wanted.billing_cycle_anchor) {
+        changes.billing_cycle_anchor = wanted.billing_cycle_anchor;
+      }
+      if (Object.keys(changes).length) {
+        await stripe.billingPortal.configurations.update(id, { features: { subscription_update: changes } });
+        note = ", brought up to date";
       }
     }
     log(`Portal configuration: ${use} (${id})${note}`);
@@ -147,7 +154,7 @@ export async function testClockCheckout(stripe: Stripe): Promise<string> {
     adaptive_pricing: { enabled: false },
     billing_address_collection: "required",
     payment_method_collection: "always",
-    subscription_data: { trial_period_days: TRIAL_DAYS },
+    subscription_data: { trial_period_days: TRIAL_DAYS, billing_mode: { type: "flexible" } },
     success_url: "https://example.com/",
   });
   return session.url!;
