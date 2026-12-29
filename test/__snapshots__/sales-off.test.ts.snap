@@ -357,7 +357,7 @@ exports[`pages while Premium isn't sold > /premium is as it was, signed in or no
 <main id="main" class="page">
 <div class="soon-page">
 <h1>Premium is coming soon</h1>
-<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, Google Maps directions, optimised routes and offline trips.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, directions in Google Maps, optimised routes and offline trips.</p>
 <p class="actions">
 <a class="button" href="/trips">My trips</a>
 <a href="/pricing">Compare Free and Premium</a>
@@ -407,7 +407,7 @@ exports[`pages while Premium isn't sold > /premium is as it was, signed in or no
 <main id="main" class="page">
 <div class="soon-page">
 <h1>Premium is coming soon</h1>
-<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, Google Maps directions, optimised routes and offline trips.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, directions in Google Maps, optimised routes and offline trips.</p>
 <p class="actions">
 <a class="button" href="/new">Plan a trip</a>
 <a href="/pricing">Compare Free and Premium</a>
@@ -461,8 +461,8 @@ exports[`pages while Premium isn't sold > /premium?feature=route is as it was, s
 <div class="soon-page">
 <h1>Premium is coming soon</h1>
 <p class="lead">
-<strong>Optimise route</strong> is part of Premium. Put each day&#39;s stops in the order that means the least travelling.</p>
-<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, Google Maps directions, optimised routes and offline trips.</p>
+<strong>Optimised routes</strong> are part of Premium. Put each day&#39;s stops in the order that means the least travelling.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, directions in Google Maps, optimised routes and offline trips.</p>
 <p class="actions">
 <a class="button" href="/trips">My trips</a>
 <a href="/pricing">Compare Free and Premium</a>
@@ -513,8 +513,8 @@ exports[`pages while Premium isn't sold > /premium?feature=route is as it was, s
 <div class="soon-page">
 <h1>Premium is coming soon</h1>
 <p class="lead">
-<strong>Optimise route</strong> is part of Premium. Put each day&#39;s stops in the order that means the least travelling.</p>
-<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, Google Maps directions, optimised routes and offline trips.</p>
+<strong>Optimised routes</strong> are part of Premium. Put each day&#39;s stops in the order that means the least travelling.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, directions in Google Maps, optimised routes and offline trips.</p>
 <p class="actions">
 <a class="button" href="/new">Plan a trip</a>
 <a href="/pricing">Compare Free and Premium</a>
@@ -587,7 +587,7 @@ exports[`pages while Premium isn't sold > /pricing is as it was, signed in or no
 <ul>
 <li>Everything in Free</li>
 <li>10 AI plans a day</li>
-<li>Google Maps directions</li>
+<li>Directions in Google Maps</li>
 <li>Optimised routes</li>
 <li>Offline trips</li>
 </ul>
@@ -656,7 +656,7 @@ exports[`pages while Premium isn't sold > /pricing is as it was, signed in or no
 <ul>
 <li>Everything in Free</li>
 <li>10 AI plans a day</li>
-<li>Google Maps directions</li>
+<li>Directions in Google Maps</li>
 <li>Optimised routes</li>
 <li>Offline trips</li>
 </ul>
@@ -709,8 +709,8 @@ exports[`pages while Premium isn't sold > the Premium page from a trip is as it 
 <div class="soon-page">
 <h1>Premium is coming soon</h1>
 <p class="lead">
-<strong>Open in Google Maps</strong> is part of Premium. Send each day&#39;s stops to Google Maps, ready for directions.</p>
-<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, Google Maps directions, optimised routes and offline trips.</p>
+<strong>Directions in Google Maps</strong> are part of Premium. Send each day&#39;s stops to Google Maps, ready for directions.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, directions in Google Maps, optimised routes and offline trips.</p>
 <p class="actions">
 <a class="button" href="/trips/TRIP_ID">Back to Kyoto</a>
 <a href="/pricing">Compare Free and Premium</a>

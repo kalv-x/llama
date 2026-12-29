@@ -71,6 +71,15 @@ describe("the pop-up", () => {
     expect(popup).toContain('<div class="pay-others pay-waiting" data-pay-others="true">');
   });
 
+  it("links to the terms and refund policy under Llama's button, in a new tab so that the form isn't lost", async () => {
+    const link = (path: string, words: string) =>
+      `<a href="${path}" target="_blank" rel="noopener">${words}<span class="unseen"> (opens in a new tab)</span></a>`;
+    const links = `</button><p>Read our ${link("/terms", "terms")} and ${link("/refunds", "refund policy")}.</p><div class="pay-others`;
+    expect((await readPopup()).popup).toContain(links);
+    await subscribe(stripe, user, { status: "canceled", trial_start: 1_790_000_000 });
+    expect((await readPopup()).popup).toContain(links);
+  });
+
   it("shows an outline while it loads, which screen readers hear as Loading", async () => {
     const { popup } = await readPopup();
     expect(popup).toContain('<p class="unseen" role="status" data-pay-loading="true">Loading</p>');

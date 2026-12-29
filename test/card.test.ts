@@ -821,6 +821,8 @@ describe("the Account page", () => {
     // The title and the button say it all.
     expect(popup.split('<p class="unseen"')[0]).not.toContain("<p");
     expect(popup).not.toMatch(/owe|charge/);
+    // Nothing is being bought.
+    expect(popup).not.toMatch(/terms|refund/);
     expect(popup).toMatch(/data-pay-problem="true" hidden="">Something went wrong while saving your card/);
     expect(popup).not.toMatch(/trial|Subscribe|data-pay-plan|with your payment/);
     expect(html).not.toMatch(/ style="|sk_test|whsec/);

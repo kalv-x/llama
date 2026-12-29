@@ -88,7 +88,7 @@ describe("cancelling", () => {
     expect(page.text).toContain(expected);
     expect(page.main).toContain(KEEP_FORM);
     expect(page.main).not.toContain("/account/cancel");
-    // Still so on a plain visit, which asks Stripe nothing about it.
+    // Still so on a plain visit.
     expect((await visit("/account")).text).toContain(expected);
     expect(logs.text()).toBe("");
   });

@@ -37,7 +37,7 @@ const row = async () => (await getBilling(env, user.id))!;
 const subscriber = (o?: Record<string, unknown>, country?: CountryCode) => subscribe(stripe, user, o, country);
 
 const FREE = "Unlimited trips 5 AI plans a month Edit every day, or plan it all yourself See each day on a map Invite friends";
-const PREMIUM = "Everything in Free 10 AI plans a day Google Maps directions Optimised routes Offline trips";
+const PREMIUM = "Everything in Free 10 AI plans a day Directions in Google Maps Optimised routes Offline trips";
 
 /** Both lists of features, which everyone sees, and one way to pay. */
 function expectOffer({ main, text }: Page) {
@@ -102,7 +102,7 @@ describe("the offer", () => {
   it("shows both plans, each with its price once, and starts with yearly", async () => {
     const page = await visit("/premium");
     expectOffer(page);
-    expect(page.text).toContain("Yearly Save 59% A$59 a year Monthly A$12 a month Start 7-day free trial Free until 5 January. Cancel any time. Everything");
+    expect(page.text).toContain("Yearly Save 59% A$59 a year Monthly A$12 a month Start 7-day free trial Free until 5 January. Cancel any time. Read our terms and refund policy. Everything");
     for (const price of ["A$59", "A$12"]) expect(page.text.split(price)).toHaveLength(2);
     expect(page.selected).toEqual(["yearly"]);
     expect(page.main).toMatch(/<legend class="unseen">[^<]+<\/legend>/);
@@ -118,6 +118,13 @@ describe("the offer", () => {
       expect(text).toContain("Monthly A$12 a month Start 7-day free trial");
       expect(text.indexOf("Start 7-day free trial")).toBeLessThan(text.indexOf(PREMIUM));
     }
+  });
+
+  it("links to the terms and refund policy beside the button, and only where it's sold", async () => {
+    const LINKS = '<p>Read our <a href="/terms">terms</a> and <a href="/refunds">refund policy</a>.</p>';
+    for (const who of [cookie, undefined]) expect((await visit("/premium", { cookie: who })).main.split(LINKS)).toHaveLength(2);
+    await subscriber();
+    expect((await visit("/premium")).main).not.toMatch(/\/terms|\/refunds/);
   });
 
   it("is sold as shown", async () => {
@@ -165,7 +172,7 @@ describe("the offer", () => {
     await subscriber({ status: "canceled", trial_start: 1_790_000_000, cancel_at: 1_795_000_000 });
     const page = await visit("/premium");
     expectOffer(page);
-    expect(page.text).toContain("Yearly Save 59% A$59 a year Monthly A$12 a month Subscribe Cancel any time. Everything");
+    expect(page.text).toContain("Yearly Save 59% A$59 a year Monthly A$12 a month Subscribe Cancel any time. Read our terms and refund policy. Everything");
     expect(page.text).not.toMatch(/Free until|trial/);
     expect(page.main).toContain("Subscribe</button>");
   });
@@ -187,7 +194,7 @@ describe("the offer", () => {
     const trip = await newTrip();
     const page = await visit(`/premium?feature=route&trip=${trip}`);
     expectOffer(page);
-    expect(page.text).toContain("Optimise route is part of Premium. Put each day's stops in the order that means the least travelling.");
+    expect(page.text).toContain("Optimised routes are part of Premium. Put each day's stops in the order that means the least travelling.");
     expect(page.hidden(OFFER)).toEqual({ country: "AU", trip, terms: offerTerms("AU", true) });
     expect(page.main).toContain(`href="/trips/${trip}">Back to Kyoto</a>`);
   });
@@ -234,7 +241,7 @@ describe("countries", () => {
     for (const who of [cookie, undefined]) {
       const page = await visit(`/premium?feature=route&trip=${trip}&plan=monthly`, { ...from("FR"), cookie: who });
       expect(page.text).toContain(NOT_SOLD);
-      expect(page.text).toContain("Optimise route is part of Premium.");
+      expect(page.text).toContain("Optimised routes are part of Premium.");
       expect(page.main).not.toMatch(/<form|type="radio"|\$\d/);
       for (const list of [FREE, PREMIUM]) expect(page.text).toContain(list);
       for (const [code, name] of [["AU", "Australia"], ["NZ", "New Zealand"], ["SG", "Singapore"]]) {
@@ -261,7 +268,7 @@ describe("signed out", () => {
     expect(page.selected).toEqual(["yearly"]);
     expect(page.main.match(/<input type="radio"/g)).toHaveLength(2);
     // Whether they have had a trial isn't known yet, so no date is promised.
-    expect(page.text).toContain("Sign in to start. The free trial is for new members. Cancel any time.");
+    expect(page.text).toContain("Sign in to start. The free trial is for new members. Cancel any time. Read our terms and refund policy. Everything");
     expect(page.text).not.toContain("Free until");
     expect(await start(page, "yearly")).toBe(next("/premium?country=AU&plan=yearly&pay=1"));
   });
@@ -275,7 +282,7 @@ describe("signed out", () => {
     // Signing in keeps the whole address, and they may be somewhere else by then.
     const after = await visit((await get(login, { cookie })).headers.get("location")!, from("SG"));
     expect(after.text).toContain("NZ$15 a month");
-    expect(after.text).toContain("Optimise route is part of Premium.");
+    expect(after.text).toContain("Optimised routes are part of Premium.");
     expect(after.selected).toEqual(["monthly"]);
     expect(after.hidden(OFFER)).toEqual({ country: "NZ", trip, terms: offerTerms("NZ", true) });
   });
@@ -481,6 +488,19 @@ describe("the features that aren't built yet", () => {
     for (const who of [cookie, undefined]) {
       expect((await get("/premium/soon/route", { cookie: who, env: { STRIPE_SECRET_KEY: "" } })).status).toBe(404);
     }
+  });
+});
+
+describe("a trip's Premium features", () => {
+  it.each([["route", "Optimised routes"], ["offline", "Offline trips"]])("have the same names as elsewhere, and say if they aren't built yet (%s)", async (feature, name) => {
+    const trip = await newTrip();
+    expect((await visit(`/trips/${trip}`)).main).toContain(`<span class="name">${name}</span>`);
+    await subscriber();
+    expect((await visit(`/trips/${trip}`)).main).toContain(`<a href="/trips/${trip}/${feature}">${name}</a>`);
+    const page = await visit(`/trips/${trip}/${feature}`);
+    expect(page.main).toContain(`<h1>${name}</h1>`);
+    expect(page.text).toContain("This feature isn't built yet. Back to Kyoto");
+    expect(page.text).not.toMatch(/placeholder|prototype/);
   });
 });
 

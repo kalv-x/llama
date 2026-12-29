@@ -9,7 +9,7 @@ import { money, PLAN_NAMES, priceOf, saving } from "./countries";
 import { localDate } from "./dates";
 import { MapPin, NewPlan, Phone, Route } from "./icons";
 import { FeaturePitch, FreePlan, Layout, PremiumList, Problem, type Site } from "./pages";
-import { type Feature, premiumPath, premiumState } from "./premium";
+import { type Feature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
 import type { Trip } from "./trips";
 
 /** What someone has chosen, apart from the country. */
@@ -38,7 +38,7 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
       <PayPopup
         stripeKey={popupKey} title={state.trial ? "Start your free trial" : "Subscribe"}
         button={state.trial ? "Start free trial" : payNow(choices.plan ?? "yearly", country)} busy={state.trial ? "Saving…" : "Paying…"}
-        problem="Something went wrong with your payment, so try again, or close this and start over."
+        problem="Something went wrong with your payment, so try again, or close this and start over." buying
       >
         {PLANS.map((plan) => <PaySummary plan={plan} country={country} trial={state.trial} />)}
       </PayPopup>
@@ -139,6 +139,14 @@ const PaySummary = ({ plan, country, trial }: { plan: PlanName; country: Country
   </p>
 );
 
+/** What someone agrees to by paying. In the pop-up, a link that left the page would lose what they've typed. */
+const TermsLinks = ({ newTab }: { newTab?: boolean }) => {
+  const link = (path: string, words: string) => (newTab
+    ? <a href={path} target="_blank" rel="noopener">{words}<span class="unseen"> (opens in a new tab)</span></a>
+    : <a href={path}>{words}</a>);
+  return <p>Read our {link("/terms", "terms")} and {link("/refunds", "refund policy")}.</p>;
+};
+
 /** The shape of the card fields and the button, while they load. */
 const PayOutline = () => (
   <div class="pay-outline" data-pay-outline aria-hidden="true">
@@ -151,7 +159,7 @@ const PayOutline = () => (
  * Llama's payment form, around the card fields and other buttons that Stripe puts in it. It stays hidden without
  * public/pay.js, which opens it for any form that has data-pay.
  */
-export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, children }: {
+export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, buying, children }: {
   stripeKey: string; title: string;
   /** The words on Llama's button. What is said about a plan can have its own, in data-pay-button. */
   button: string;
@@ -161,6 +169,8 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, c
   or?: string;
   /** For when Stripe doesn't say what went wrong. */
   problem: string; children?: Child;
+  /** Whether this is to buy something, which has terms. */
+  buying?: boolean;
 }) => (
   <div
     class="pay" data-pay-popup data-key={stripeKey} hidden
@@ -180,6 +190,7 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, c
           <div data-pay-card></div>
           <p class="problem" role="alert" data-pay-problem hidden>{problem}</p>
           <button type="button" class="button" data-pay-confirm data-pay-busy={busy}>{button}</button>
+          {buying && <TermsLinks newTab />}
           <div class="pay-others pay-waiting" data-pay-others>
             <p class="pay-or">{or}</p>
             <div data-pay-express></div>
@@ -216,6 +227,7 @@ const Offer = ({ signedIn, trial, country, choices, popup }: {
       <Hidden fields={{ country, trip: choices.trip, terms: offerTerms(country, trial) }} />
       {choose}
       <p>{trial && `${freeUntil(country)}. `}Cancel any time.</p>
+      <TermsLinks />
       <PremiumList />
     </form>
   ) : (
@@ -224,6 +236,7 @@ const Offer = ({ signedIn, trial, country, choices, popup }: {
       {choose}
       {/* Whether they have had one isn't known until then. */}
       <p>Sign in to start. The free trial is for new members. Cancel any time.</p>
+      <TermsLinks />
       <PremiumList />
     </form>
   );
@@ -265,16 +278,16 @@ export const WelcomePage = ({ site, billing }: { site: Site; billing: Billing })
         <h2>What you've unlocked</h2>
         <p>Four things you can now do that aren't on the free plan.</p>
         <div class="unlocked-list">
-          <Unlocked icon={<MapPin />} name="Directions in Google Maps" href="/trips" button="Choose a trip to open">
+          <Unlocked icon={<MapPin />} name={PREMIUM_FEATURES.maps.name} href="/trips" button="Choose a trip to open">
             Open any day of a trip in Google Maps, with that day's stops already added.
           </Unlocked>
           <Unlocked icon={<NewPlan />} name={`${PLANS_PER_USER_PER_DAY} AI plans a day`} href="/new" button="Plan a new trip">
             Ask Llama to plan a new trip whenever you like. The free plan stops at {FREE_PLANS_PER_MONTH} a month.
           </Unlocked>
-          <Unlocked icon={<Route />} name={SOON.route.name} href="/premium/soon/route" button="Optimise a trip">
+          <Unlocked icon={<Route />} name={PREMIUM_FEATURES.route.name} href="/premium/soon/route" button="Optimise a trip">
             Reorder a day's stops so you spend less time getting between them.
           </Unlocked>
-          <Unlocked icon={<Phone />} name={SOON.offline.name} href="/premium/soon/offline" button="Save a trip offline">
+          <Unlocked icon={<Phone />} name={PREMIUM_FEATURES.offline.name} href="/premium/soon/offline" button="Save a trip offline">
             Save a trip to your phone and open it without internet, like on a plane.
           </Unlocked>
         </div>
@@ -289,15 +302,15 @@ export const WelcomePage = ({ site, billing }: { site: Site; billing: Billing })
 
 /** The features that aren't built yet, and what each will do. */
 const SOON = {
-  route: { name: "Optimised routes", what: "This will reorder a day's stops so you spend less time getting between them." },
-  offline: { name: "Offline trips", what: "This will save a trip to your phone so you can open it without internet, like on a plane." },
+  route: "This will reorder a day's stops so you spend less time getting between them.",
+  offline: "This will save a trip to your phone so you can open it without internet, like on a plane.",
 };
 
 /** Where the welcome page's buttons lead for a feature that isn't built yet. */
 export const SoonPage = ({ site, feature }: { site: Site; feature: keyof typeof SOON }) => (
-  <Layout site={site} title={`${SOON[feature].name} | Llama`}>
-    <h1>{SOON[feature].name}</h1>
-    <p class="lead">{SOON[feature].what}</p>
+  <Layout site={site} title={`${PREMIUM_FEATURES[feature].name} | Llama`}>
+    <h1>{PREMIUM_FEATURES[feature].name}</h1>
+    <p class="lead">{SOON[feature]}</p>
     <p class="placeholder">This feature isn't built yet.</p>
     <p><a class="button" href="/trips">Go to My trips</a></p>
   </Layout>

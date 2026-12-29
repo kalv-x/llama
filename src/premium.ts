@@ -21,11 +21,11 @@ export function premiumState(billing: Billing | null): PremiumState {
   return { kind: billing.status === "trialing" ? "trial" : "active" };
 }
 
-/** The Premium features a free user can run into, and what each one does. */
+/** The Premium features a free user can run into, and what each one does. The names are the ones used everywhere, all plural. */
 export const PREMIUM_FEATURES = {
-  maps: { name: "Open in Google Maps", pitch: "Send each day's stops to Google Maps, ready for directions." },
-  route: { name: "Optimise route", pitch: "Put each day's stops in the order that means the least travelling." },
-  offline: { name: "Save offline", pitch: "Keep your whole trip on your phone for when there's no signal." },
+  maps: { name: "Directions in Google Maps", pitch: "Send each day's stops to Google Maps, ready for directions." },
+  route: { name: "Optimised routes", pitch: "Put each day's stops in the order that means the least travelling." },
+  offline: { name: "Offline trips", pitch: "Keep your whole trip on your phone for when there's no signal." },
   // Has no button of its own on a trip, so no name.
   plans: { pitch: `Premium includes ${PLANS_PER_USER_PER_DAY} AI plans a day, instead of ${FREE_PLANS_PER_MONTH} a month.` },
 } as const;

@@ -70,7 +70,7 @@ describe.each(CLOSURES)("while %s", (_, closed, reason) => {
           const html = (await response.text()).replaceAll("&#39;", "'");
           const main = html.match(/<main.*<\/main>/s)![0];
           expect(main).toContain(CLOSED_TEXT);
-          expect(main).toContain("<li>Google Maps directions</li>");
+          expect(main).toContain("<li>Directions in Google Maps</li>");
           expect(main).not.toMatch(/<form|<input|<select|<button|\$\d/);
           expect(main.includes('role="alert"')).toBe(path.endsWith("problem=checking"));
           expect(main.includes(CHECKING_TEXT)).toBe(path.endsWith("problem=checking"));
@@ -194,7 +194,7 @@ describe.each(CLOSURES)("while %s", (_, closed, reason) => {
     it("keeps their Premium features", async () => {
       await subscribe(stripe, user);
       const trip = await addTrip(env, user.id, "Kyoto", "2027-04-02", "2027-04-03", blankPlan(2));
-      expect((await visit(`/trips/${trip}/route`)).text).toContain("Optimise route");
+      expect((await visit(`/trips/${trip}/route`)).text).toContain("Optimised routes");
     });
 
     it("gets Premium after paying on a page opened before", async () => {

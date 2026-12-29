@@ -261,16 +261,19 @@ app.get("/account", whenMembers, signedIn, async (c) => {
   // If this can't be read the page fails, because a subscriber mustn't be told that they have nothing.
   const stored = await getBilling(c.env, user.id);
   // They may have just changed something here, or paid a failed bill on its page at Stripe, before the webhook arrives.
-  const latest = isChangeResult(change) || updated === "1" || premiumState(stored).kind === "failed"
+  // And someone who has cancelled is only told that they won't be charged if Stripe says that nothing else is running.
+  const latest = isChangeResult(change) || updated === "1" || ["failed", "ending"].includes(premiumState(stored).kind)
     ? await refreshBilling(c.env, user) : { billing: stored, live: null };
   const { billing } = latest, details = billing ? await membershipDetails(c.env, billing) : undefined;
   const { say, showRow } = isChangeResult(change) ? sayChange(change, latest, details) : { say: null, showRow: true };
+  // If Stripe couldn't be asked, only a cancellation of everything that has just worked tells.
+  const nothingElse = latest.live ? latest.live.every((s) => s.ending || s.id === billing?.stripeSubscriptionId) : say === "cancelled";
   // Only someone with a membership can change their card, whether or not anyone new can buy.
   const popupKey = showRow && premiumState(billing).kind !== "offer" ? keyForPopup(c) : undefined;
   return page(c, (
     <AccountPage
       site={site(c)} user={user} billing={billing} change={say} showRow={showRow} selling={salesOn(c.env)} popupKey={popupKey}
-      details={details}
+      details={details} nothingElse={nothingElse}
     />
   ));
 });

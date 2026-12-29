@@ -23,10 +23,9 @@ const UNCHANGED = "There was nothing to change.";
 const SHOWN_AGAIN = "The details below have changed, so we didn't switch your plan. Check them, then try again.";
 const NO_STATE = "We can't show your membership right now";
 const MOVING = "Yearly plan You'll move to the monthly plan on 5 January 2028. Your next payment is NZ$15 that day. Keep yearly";
-/** What is said once a switch has happened at once, and what is said if the page can't show it. */
+/** What is said once a switch has happened at once, and what is said if it happens later or the page can't show it. */
 const now = (plan: PlanName) => `You're on the ${plan} plan.`;
 const saved = (plan: PlanName) => `Your switch to the ${plan} plan is saved.`;
-const LATER = "You'll move to the monthly plan on 5 January 2028.";
 /** A row on the page that says what is paid. */
 const line = (name: string, amount: string) => `<dt>${name}</dt><dd>${amount}</dd>`;
 const link = (to: PlanName) => `<a class="button ink" href="/account/switch?to=${to}">Switch to ${to}</a>`;
@@ -319,7 +318,9 @@ describe("yearly to monthly", () => {
         + "&phases[1][duration][interval]=month&phases[1][duration][interval_count]=1",
     ]);
     const after = await visit(back);
-    expect(after.text).toContain(LATER);
+    expect(after.main).toContain(`<p class="notice" role="status">${saved("monthly")}</p>`);
+    // The day is only said once, with the plan.
+    expect(after.text.split("on 5 January 2028")).toHaveLength(2);
     expect(after.text).toContain(MOVING);
     expect(after.main).toContain(KEEP_YEARLY);
     expect(after.main).not.toContain("/account/switch");
@@ -345,7 +346,7 @@ describe("yearly to monthly", () => {
     expect(await press("/account/switch", form)).toBe("/account?change=not-switched-monthly");
     expect(subscription.schedule).not.toBeNull();
     vi.setSystemTime(NOW + 60_000);
-    expect((await visit(await confirm("monthly"))).text).toContain(LATER);
+    expect((await visit(await confirm("monthly"))).text).toContain(saved("monthly"));
     expect(stripe.schedules).toHaveLength(1);
   });
 
@@ -353,7 +354,7 @@ describe("yearly to monthly", () => {
     await yearly();
     const form = await formFor("monthly");
     stripe.loseAnswer("POST /v1/subscription_schedules", 1);
-    expect((await visit(await press("/account/switch", form))).text).toContain(LATER);
+    expect((await visit(await press("/account/switch", form))).text).toContain(saved("monthly"));
     expect(stripe.schedules).toHaveLength(1);
   });
 
@@ -644,7 +645,7 @@ describe("an old tab, whose switch has been undone since", () => {
     expect(page.text).toContain(UNKNOWN);
     expect(page.main).toContain(link(to));
     // A page opened now works.
-    expect((await visit(await confirm(to))).text).toContain(to === "yearly" ? now(to) : LATER);
+    expect((await visit(await confirm(to))).text).toContain(to === "yearly" ? now(to) : saved(to));
   });
 });
 

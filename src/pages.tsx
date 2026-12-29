@@ -198,9 +198,9 @@ export const PremiumList = () => (
   <ul>
     <li>Everything in Free</li>
     <li>{PLANS_PER_USER_PER_DAY} AI plans a day</li>
-    <li>Google Maps directions</li>
-    <li>Optimised routes</li>
-    <li>Offline trips</li>
+    <li>{PREMIUM_FEATURES.maps.name}</li>
+    <li>{PREMIUM_FEATURES.route.name}</li>
+    <li>{PREMIUM_FEATURES.offline.name}</li>
   </ul>
 );
 
@@ -227,7 +227,7 @@ export const PricingPage = ({ site }: { site: Site }) => (
 /** Explains the locked feature that someone came from. */
 export const FeaturePitch = ({ feature }: { feature: Feature }) => (
   <p class="lead">
-    {feature !== "plans" && <><strong>{PREMIUM_FEATURES[feature].name}</strong> is part of Premium. </>}{PREMIUM_FEATURES[feature].pitch}
+    {feature !== "plans" && <><strong>{PREMIUM_FEATURES[feature].name}</strong> are part of Premium. </>}{PREMIUM_FEATURES[feature].pitch}
   </p>
 );
 
@@ -239,7 +239,7 @@ export const ComingSoonPage = ({ site, feature, trip }: { site: Site; feature?: 
       {feature && <FeaturePitch feature={feature} />}
       <p>
         Premium will be {price("monthly")} a month or {price("yearly")} a year, starting with a {TRIAL_DAYS}-day free
-        trial. You'll get {PLANS_PER_USER_PER_DAY} AI plans a day, Google Maps directions, optimised routes and offline trips.
+        trial. You'll get {PLANS_PER_USER_PER_DAY} AI plans a day, directions in Google Maps, optimised routes and offline trips.
       </p>
       <p class="actions">
         {trip
@@ -408,7 +408,7 @@ export const PlaceholderPage = ({ site, trip, title, children }: {
   <Layout site={site} title={`${title} | Llama`}>
     <h1>{title}</h1>
     <p class="lead">{children}</p>
-    <p class="placeholder">This is a placeholder. The feature isn't built in this prototype.</p>
+    <p class="placeholder">This feature isn't built yet.</p>
     <p><a class="button" href={`/trips/${trip.id}`}>Back to {trip.place}</a></p>
   </Layout>
 );

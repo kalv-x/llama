@@ -41,13 +41,15 @@ const isRed = ({ main }: Page) => main.includes('<section class="membership owin
 /** They can look after what they have, and nothing is for sale. */
 function expectSubscriber(page: Page) {
   const { main, text } = page;
-  expect(headings(page)).toEqual([headings(page)[0], "Payment card", "Receipts"]);
-  expect(page.part("membership")).toMatch(/^Premium [A-Z]/);
+  // The first is about their membership.
+  const [first, ...others] = headings(page);
+  expect(page.part("membership")).toContain(`Premium ${first}`);
+  expect(others).toEqual(["Payment card", "Receipts"]);
   expect(main.split(CHANGE_CARD)).toHaveLength(2);
   expect(main).toContain("Change card</button>");
   expect(mainButtons(page).length).toBeLessThanOrEqual(1);
   for (const offer of ["/premium/checkout", 'href="/premium', 'type="radio"', "<select"]) expect(main).not.toContain(offer);
-  expect(text).not.toMatch(/free plan|Subscribe|null|undefined|NaN/);
+  expect(text).not.toMatch(/free plan|Subscribe|Save \d|null|undefined|NaN/);
 }
 
 /** They have nothing to manage, and one way to get Premium. */
@@ -227,6 +229,39 @@ describe("what a subscriber sees", () => {
     await subscriber({ cancel_at: IN_A_WEEK });
     stripe.fail("/v1/invoices", 500);
     expect(await membership()).toBe("Premium Premium ends on 5 January Keep Premium");
+    // Straight after cancelling, Stripe has just said that nothing is left to charge.
+    expect(await membership("/account?change=cancelled")).toBe("Premium Premium ends on 5 January You won't be charged again. Keep Premium");
+  });
+
+  it.each(["/account", "/account?change=cancelled"])("cancelled, with an older bill that they still owe (%s)", async (path) => {
+    const { id, customer } = await subscriber({ cancel_at: IN_A_WEEK });
+    stripe.addInvoice({ customer, subscription: id, status: "open", amount_due: 5900 });
+    stripe.addInvoice({ customer, subscription: id, amount_paid: 5900 });
+    expect(await membership(path)).toBe("Premium Premium ends on 5 January Keep Premium");
+    const page = await visit(path);
+    expect(page.part("account-card")).toContain("You owe A$59. Change your card to pay it.");
+    expect(page.text).not.toContain("won't be charged");
+  });
+
+  it.each([
+    ["unpaid", {}, false], ["paused", {}, false], ["paused", { cancel_at_period_end: true }, true], ["canceled", {}, true],
+  ])("cancelled, with another subscription that is %s (%o)", async (status, o, promised) => {
+    const { customer } = await subscriber({ cancel_at: IN_A_WEEK });
+    stripe.addSubscription({ customer, status, periodEnd: NEXT_YEAR, ...o });
+    expect(await membership()).toBe(`Premium Premium ends on 5 January ${promised ? "You won't be charged again. " : ""}Keep Premium`);
+  });
+
+  it("asks Stripe again once it's cancelled, and shows it as it was saved if that fails", async () => {
+    await subscriber({ cancel_at: IN_A_WEEK });
+    stripe.fail("/v1/subscriptions", 500);
+    // Whether anything else could charge them isn't known then.
+    expect(await membership()).toBe("Premium Premium ends on 5 January Keep Premium");
+    expect(logs.text()).toContain("StripeAPIError 500");
+    await resetDb();
+    ({ user, cookie } = await signIn());
+    stripe = fakeStripe();
+    Object.assign(await subscriber({ cancel_at: IN_A_WEEK }), { cancel_at: null });
+    expect(await membership()).toBe("Premium Yearly plan Your next payment is A$59 on 5 January 2028. Switch to monthly");
   });
 
   it("switching to monthly", async () => {
@@ -310,12 +345,13 @@ describe("what a subscriber sees", () => {
     });
 
     it.each([
-      ["past_due", "Change your card to keep Premium."], ["unpaid", "Premium is off. Change your card to get it back."],
+      ["past_due", "Change your card to keep Premium. We can't check what you owe right now, so you won't be charged when you change it."],
+      // Nothing about a new card, because one that isn't charged doesn't bring it back.
+      ["unpaid", "Premium is off. We can't check what you owe right now. Try again in a minute."],
     ])("when what they owe can't be read (%s)", async (status, expected) => {
       bill(await subscriber({ status }));
       stripe.fail("/v1/invoices", 500);
-      expect(await failed()).toBe(`Premium We couldn't take your payment ${expected}`
-        + " We can't check what you owe right now, so you won't be charged when you change it. Change card");
+      expect(await failed()).toBe(`Premium We couldn't take your payment ${expected} Change card`);
     });
   });
 
@@ -357,7 +393,6 @@ describe("what a subscriber sees", () => {
       ["active", { amount: null }, `Yearly plan ${dateOnly} Switch to monthly`],
       ["active", { currency: null }, `Yearly plan ${dateOnly} Switch to monthly`],
       ["active", { current_period_end: null }, "Yearly plan Your next payment is A$59. We can't show the date right now. Switch to monthly"],
-      ["active", { ...nothing, cancel_at: NEXT_YEAR * 1000 }, "Premium ends on 5 January 2028 You won't be charged again. Keep Premium"],
       ["active", { ...nothing, next_change_at: NEXT_YEAR * 1000 },
         "You're on Premium Your plan will change on 5 January 2028. We can't show your next payment right now. Keep my plan"],
       ["active", { next_change_at: NEXT_YEAR * 1000 }, "Yearly plan Your plan will change on 5 January 2028. Your next payment is that day. Keep yearly"],
@@ -377,6 +412,13 @@ describe("what a subscriber sees", () => {
     });
   });
 
+  it("when Premium ends, even if the plan isn't known", async () => {
+    await subscriber({ cancel_at: IN_A_WEEK });
+    stripe.prices.length = 0;
+    expect(await membership()).toBe("Premium Premium ends on 5 January You won't be charged again. Keep Premium");
+    expect((await getBilling(env, user.id))!.plan).toBeNull();
+  });
+
   describe("the next payment's amount", () => {
     const withBalance = async (balance: number | null, o: Record<string, unknown> = {}) => {
       const subscription = await subscriber(o);
@@ -388,8 +430,10 @@ describe("what a subscriber sees", () => {
       ["credit", -1000, {}, "Your next payment is A$49 on 5 January 2028. That's A$59 for the yearly plan, less your A$10 credit. Switch"],
       ["credit during a trial", -1000, { status: "trialing", periodEnd: IN_A_WEEK },
         "Your first payment is A$49 on 5 January. That's A$59 for the yearly plan, less your A$10 credit. Switch"],
-      ["credit that covers all of it", -8000, {}, "Your next payment is A$0 on 5 January 2028. Your A$80 credit covers it. Switch"],
-      ["credit for exactly that", -5900, {}, "Your next payment is A$0 on 5 January 2028. Your A$59 credit covers it. Switch"],
+      ["credit that covers all of it", -8000, {}, "Yearly plan You won't pay anything on 5 January 2028, because your A$80 credit covers it. Switch"],
+      ["credit for exactly that", -5900, {}, "Yearly plan You won't pay anything on 5 January 2028, because your A$59 credit covers it. Switch"],
+      ["credit that covers the first payment", -8000, { status: "trialing", periodEnd: IN_A_WEEK },
+        "free trial You won't pay anything on 5 January, because your A$80 credit covers it. Switch"],
       ["something they owe from before", 500, {},
         "Your next payment is A$64 on 5 January 2028. That's A$59 for the yearly plan, plus A$5 you owe from before. Switch"],
     ])("is what will really be charged: %s", async (_, balance, o, expected) => {
@@ -418,7 +462,7 @@ describe("what a subscriber sees", () => {
     it("isn't there if an open bill could use their credit first", async () => {
       const { id, customer } = await withBalance(-1000);
       stripe.addInvoice({ customer, subscription: id, status: "open", amount_due: 5900 });
-      const later = "You can switch plan once your latest payment goes through.";
+      const later = "You can switch plan once you've paid what you owe.";
       expect(await membership()).toBe(`Premium Yearly plan Your next payment is on 5 January 2028. ${later}`);
       Object.assign(stripe.customers[0], { balance: 0 });
       expect(await membership()).toBe(`Premium Yearly plan Your next payment is A$59 on 5 January 2028. ${later}`);
@@ -440,6 +484,19 @@ describe("what a subscriber sees", () => {
         + " Your next payment is A$2 that day. That's A$12 for the monthly plan, less your A$10 credit. Keep yearly");
     });
 
+    it("still gives the next plan's price if credit covers the first of it", async () => {
+      switching(stripe, await withBalance(-8000), "monthly", NEXT_YEAR);
+      expect(await membership("/account?updated=1")).toBe("Premium Yearly plan You'll move to the monthly plan on 5 January 2028,"
+        + " for A$12 a month. You won't pay anything that day, because your A$80 credit covers it. Keep yearly");
+    });
+
+    it("says that credit covers it even if the date isn't known", async () => {
+      await withBalance(-8000);
+      await editBilling({ current_period_end: null });
+      expect(await membership())
+        .toBe("Premium Yearly plan Your A$80 credit covers your next payment. We can't show the date right now. Switch to monthly");
+    });
+
     it("gives the next plan's price instead, if the payment isn't known", async () => {
       switching(stripe, await subscriber(), "monthly", NEXT_YEAR);
       stripe.fail("/v1/invoices", 500);
@@ -456,12 +513,19 @@ describe("what a subscriber sees", () => {
       ["Stripe still calls it a trial", { status: "trialing" }, `Yearly plan ${due} You can switch plan once it goes through.`],
       ["it's cancelled since", { cancel_at_period_end: true }, `Premium ends on 5 January 2028 ${due} Keep Premium`],
       ["an earlier payment failed too", { status: "past_due" },
-        `We couldn't take your payment Change your card to keep Premium. You won't be charged when you change it. ${due} Change card`],
+        `We couldn't take your payment Change your card to keep Premium. ${due} Change card`],
     ])("says that it's due now: %s", async (_, o, expected) => {
       stripe.addDraft(await subscriber(o), 5900);
       const page = await visit("/account");
       expectSubscriber(page);
       expect(page.part("membership")).toBe(`Premium ${expected}`);
+    });
+
+    it("doesn't say that paying it is enough to switch plan if an older bill is unpaid too", async () => {
+      const subscription = await subscriber();
+      stripe.addInvoice({ customer: subscription.customer, subscription: subscription.id, status: "open", amount_due: 1200 });
+      stripe.addDraft(subscription, 5900);
+      expect(await membership()).toBe(`Premium Yearly plan ${due} You can switch plan once you've paid what you owe.`);
     });
 
     it("says so with a switch waiting", async () => {
