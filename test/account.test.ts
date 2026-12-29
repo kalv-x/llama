@@ -334,7 +334,7 @@ describe("what a subscriber sees", () => {
 
     it.each([
       ["past_due", "Change your card to keep Premium. You won't be charged when you change it."],
-      ["unpaid", "Premium is off. Change your card to get it back. You won't be charged when you change it."],
+      ["unpaid", "Premium is off, and there's no bill to pay. To get it back, cancel Premium below, then subscribe again."],
     ])("with no bill to pay (%s)", async (status, expected) => {
       for (const cancel_at of [null, IN_A_WEEK]) {
         await resetDb();

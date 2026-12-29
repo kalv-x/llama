@@ -85,10 +85,14 @@ const Changed = ({ result, billing }: { result: Said; billing: Billing | null })
 function howToFix({ status, plan }: Billing, details: MembershipDetails | null | undefined): string {
   const hasPremium = givesPremium(status), owed = details?.owed;
   if (!owed) {
-    // Without a charge, a new card may not bring Premium back.
-    if (!details && !hasPremium) return "Premium is off. We can't check what you owe right now. Try again in a minute.";
+    if (!hasPremium) {
+      // Without a bill to pay, a new card doesn't bring Premium back.
+      return !details ? "Premium is off. We can't check what you owe right now. Try again in a minute."
+        : details.dueNow ? "Premium is off. Change your card before your next payment is taken."
+        : "Premium is off, and there's no bill to pay. To get it back, cancel Premium below, then subscribe again.";
+    }
     return [
-      hasPremium ? "Change your card to keep Premium." : "Premium is off. Change your card to get it back.",
+      "Change your card to keep Premium.",
       !details ? "We can't check what you owe right now, so you won't be charged when you change it."
         // The new card may be charged within the hour.
         : details.dueNow ? "" : "You won't be charged when you change it.",
