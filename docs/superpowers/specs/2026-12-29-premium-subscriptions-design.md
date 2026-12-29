@@ -146,7 +146,7 @@ Stripe holds the prices, found by the lookup keys `premium_monthly` and `premium
 
 ### When something fails
 
-- **Stripe can't be reached at checkout:** return to `/premium` with "We couldn't open the payment page. You haven't been charged."
+- **Stripe can't be reached at checkout:** return to `/premium` with "We couldn't open the payment page. Try again in a minute." It doesn't promise they haven't been charged, because an earlier payment may have gone through.
 - **The welcome page can't sync:** say the payment went through and Premium will appear shortly. The webhook finishes the job.
 - **The webhook can't sync:** return an error so Stripe retries, which it does for up to three days.
 - **A webhook is for an unknown customer:** log it and return success.

@@ -337,7 +337,7 @@ CREATE INDEX billing_by_period ON billing (status, current_period_end);
   - `finishCheckout(env: Env, user: User, sessionId: string): Promise<"done" | "later" | "open" | "unknown">`
   - Routes `POST /premium/checkout` (fields `plan`, `country`, `trip`) and `GET /premium/welcome?session_id=&trip=`, both needing sign-in
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 it("asks Stripe for exactly what the page showed", async () => {
@@ -370,9 +370,9 @@ it("asks Stripe for exactly what the page showed", async () => {
   - Welcome: if the sync fails, status 200 with "Premium will appear shortly".
   - The content security policy's `form-action` lists `https://checkout.stripe.com` and `https://billing.stripe.com`.
 
-- [ ] **Step 2: Run** `npm test -- checkout`. Expected: FAIL.
+- [x] **Step 2: Run** `npm test -- checkout`. Expected: FAIL.
 
-- [ ] **Step 3: Implement `startCheckout` in this order.** The order prevents double payment:
+- [x] **Step 3: Implement `startCheckout` in this order.** The order prevents double payment:
   1. `ensureCustomer`, then `syncCustomer`. Live subscription: return `subscribed`.
   2. `findPrice`. Null or a different amount: log and return `failed`.
   3. Expire the customer's open sessions. If one can't be expired, sync again: live returns `subscribed`, otherwise `checking`, because it may have just been paid.
@@ -381,8 +381,8 @@ it("asks Stripe for exactly what the page showed", async () => {
 
   `success_url` is `<origin>/premium/welcome?session_id={CHECKOUT_SESSION_ID}` plus `&trip=` when there is one; keep the braces unencoded. `cancel_url` is `<origin>/premium`. `finishCheckout` checks both `client_reference_id` and the stored customer.
 
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Commit** as `feat: sell Premium through Stripe Checkout`.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Commit** as `feat: sell Premium through Stripe Checkout`.
 
 ---
 
@@ -429,7 +429,7 @@ it("asks Stripe for exactly what the page showed", async () => {
   - `cf-ipcountry: FR` shows "Premium is available in Australia, New Zealand and Singapore for now" with a link for each, and no checkout form.
   - Signed out: the button leads to sign-in and returns to `/premium` with the country, feature and trip kept.
   - From a locked feature: the explanation still shows, and the checkout form carries the trip.
-  - `?problem=checkout` shows "We couldn't open the payment page. You haven't been charged." `?problem=checking` shows "We're still checking an earlier payment. Wait a minute, then reload this page." `?problem=portal` shows "We couldn't open the billing page. Try again in a minute."
+  - `?problem=checkout` shows "We couldn't open the payment page. Try again in a minute." It doesn't say they haven't been charged, because an earlier payment may have gone through. `?problem=checking` syncs first, like `?updated=1`. If they now have Premium the page shows that; otherwise the offer still shows, with "We're still checking an earlier payment. Wait a minute, then try again." `?problem=portal` shows "We couldn't open the billing page. Try again in a minute."
   - Signed-in people see a "Premium" link in the header when sales are on.
   - **Sales off:** `/premium` and `/pricing` still say "coming soon", there's no header link, and the checkout, welcome and manage routes return 404.
 
