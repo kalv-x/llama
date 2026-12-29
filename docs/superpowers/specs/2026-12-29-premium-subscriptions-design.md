@@ -145,9 +145,12 @@ Each of these was tried in the owner's sandbox on 29 December 2026.
 | Cancel | End it at the end of the paid period or trial. "Keep Premium" undoes it |
 | Cancel while a switch is waiting | Remove the schedule first, because Stripe refuses otherwise |
 | Cancel when a payment has failed | End it straight away, so the card isn't tried again |
+| Cancel just after a trial ends or a plan renews | Stripe waits about an hour before charging. Until the new bill is paid, end it straight away, because ending with the period would still charge them |
+| Cancel with more than one subscription | End all of them, so "You won't be charged again" is true |
 | Change card | Collect the card in the pop-up without charging, then use it for this subscription. If a payment is owed, pay it with the new card |
 
 - **The price confirmed is the price charged.** The confirmation page fixes the moment used for the calculation, and the same moment is sent with the change. If the amount no longer matches, or the page is over an hour old, Llama shows the new amount and asks again.
+- **What the cancel page promises is what happens.** If the answer has changed since the page opened, Llama shows the page again. If Stripe can't confirm a change, Llama says so rather than "Nothing has changed".
 - **A declined card changes nothing.** The person keeps their current plan and is told to try another card.
 - **If their bank must approve a payment,** Stripe's page for that one bill opens. This is the only time a member leaves Llama.
 - Switching uses today's price in the currency they already pay in. Nobody can change currency while they have a membership.
