@@ -238,6 +238,13 @@ export function fakeStripe(): FakeStripe {
     }
 
     if (route === "POST billing_portal/sessions") {
+      const cancel = p.flow_data?.type === "subscription_cancel" ? p.flow_data.subscription_cancel.subscription : null;
+      if (cancel) {
+        const subscription = byId(fake.subscriptions, cancel, "subscription");
+        if (subscription.customer !== p.customer || ["canceled", "incomplete_expired"].includes(subscription.status)) {
+          throw new StripeFailure(400, "This subscription can't be canceled by this customer.");
+        }
+      }
       const id = newId("bps");
       return add(fake.portalSessions, {
         id, object: "billing_portal.session", url: `https://billing.stripe.com/p/session/${id}`,

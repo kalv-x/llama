@@ -3,7 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
 import { checkCode, cleanEmail, endSession, sendCode, type User, userFromToken } from "./auth";
 import { getBilling, givesPremium } from "./billing";
-import { finishCheckout, startCheckout } from "./checkout";
+import { finishCheckout, latestBilling, openPortal, startCheckout } from "./checkout";
 import { DAY, type Env, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
@@ -69,6 +69,8 @@ app.get("/pricing", (c) => page(c, <PricingPage site={site(c)} />));
 app.get("/premium", async (c) => {
   const user = c.get("user"), id = c.req.query("trip"), feature = c.req.query("feature");
   const trip = user && id ? await getTrip(c.env, user.id, id) : null;
+  // Back from Stripe's portal, where they may have just changed something.
+  if (c.req.query("updated") === "1" && user && salesOn(c.env)) await ifReadable(latestBilling(c.env, user));
   return page(c, <PremiumPage site={site(c)} trip={trip ?? undefined} feature={isFeature(feature) ? feature : undefined} />);
 });
 
@@ -149,6 +151,16 @@ app.post("/premium/checkout", whenSelling, signedIn, async (c) => {
   if ("url" in started) return c.redirect(started.url, 303);
   const back = { subscribed: "/premium", checking: "/premium?problem=checking", failed: "/premium?problem=checkout" };
   return c.redirect(back[started.problem], 303);
+});
+
+app.post("/premium/manage", whenSelling, signedIn, async (c) => {
+  const cancel = (await field(c, "cancel")) === "1";
+  try {
+    const url = await openPortal(c.env, c.get("user")!, { origin: new URL(c.req.url).origin, cancel });
+    return c.redirect(url ?? "/premium", 303);
+  } catch {
+    return c.redirect("/premium?problem=portal", 303);
+  }
 });
 
 app.get("/premium/welcome", whenSelling, signedIn, async (c) => {
