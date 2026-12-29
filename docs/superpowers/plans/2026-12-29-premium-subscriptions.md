@@ -240,7 +240,7 @@ it("finds the amount in the customer's currency", async () => {
   - `type Synced = { billing: Billing; startedAt: number | null }` (`startedAt` is when the subscription was created)
   - `syncCustomer(env: Env, customerId: string): Promise<Synced | null>` (null: no such customer here; throws if Stripe fails)
 
-- [ ] **Step 1: Write the migration**
+- [x] **Step 1: Write the migration**
 
 ```sql
 -- One row per person, made before their first Checkout. Stripe is the source of everything about the subscription.
@@ -267,7 +267,7 @@ CREATE TABLE billing (
 CREATE INDEX billing_by_period ON billing (status, current_period_end);
 ```
 
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 2: Write the failing tests**
   - `it.each` over `trialing`, `active`, `past_due` expects `hasPremium` true; over `incomplete`, `incomplete_expired`, `unpaid`, `paused`, `canceled` and no row expects false.
   - "saves what Stripe reports": an NZ yearly subscription gives `plan: "yearly"`, `amount: 7500`, `currency: "nzd"`, and `currentPeriodEnd` in milliseconds. The fake's `price.unit_amount` is 5900, so this fails if the default currency is used.
   - "syncing twice changes nothing" and "an older sync can't overwrite a newer one": with `updated_at` later than the start of the sync, the row stays as it was.
@@ -278,9 +278,9 @@ CREATE INDEX billing_by_period ON billing (status, current_period_end);
   - "records a waiting switch": a schedule whose next phase is monthly gives `nextPlan: "monthly"`, `nextAmount: 1200` and `nextChangeAt`; once the schedule is released all three are null.
   - "makes one Stripe customer for two clicks at once": `Promise.all` of two `ensureCustomer` calls returns the same ID, and both requests carry the same idempotency key.
 
-- [ ] **Step 3: Run** `npm test -- billing`. Expected: FAIL, `src/billing.ts` not found.
+- [x] **Step 3: Run** `npm test -- billing`. Expected: FAIL, `src/billing.ts` not found.
 
-- [ ] **Step 4: Implement.** Decisions the tests don't show:
+- [x] **Step 4: Implement.** Decisions the tests don't show:
   - List subscriptions with `customer`, `status: "all"`, `limit: 100`, `expand: ["data.schedule"]`.
   - Choose, in this order: the stored subscription if it gives Premium; the newest that gives Premium; the stored one if it's live; the newest live one; the newest by `created`. Ignore `incomplete_expired`.
   - The period end is on `items.data[0]`. The subscription's price shows its default currency, and Stripe limits `expand` to four levels, so fetch the price separately with `expand: ["currency_options"]` and read `currency_options[subscription.currency]`.
@@ -288,8 +288,8 @@ CREATE INDEX billing_by_period ON billing (status, current_period_end);
   - `ensureCustomer` uses idempotency key `llama-customer-<user id>-<UTC hour>` (Stripe replays even an error for a repeated key, so a fixed one could block someone for a day), sends the email and `metadata.user_id`, keeps any customer already stored, and updates `country`.
   - `hasPremium(env, user)` becomes `givesPremium((await getBilling(env, user.id))?.status ?? null)`.
 
-- [ ] **Step 5: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 6: Commit** as `feat: keep each person's subscription in sync with Stripe`.
+- [x] **Step 5: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 6: Commit** as `feat: keep each person's subscription in sync with Stripe`.
 
 ---
 
@@ -316,7 +316,7 @@ CREATE INDEX billing_by_period ON billing (status, current_period_end);
 
 - [ ] **Step 2: Run** `npm test -- webhook`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.** `WEBHOOK_EVENTS` is `checkout.session.completed`; `customer.subscription.created`, `.updated`, `.deleted`; `invoice.paid`; `invoice.payment_failed`; and `subscription_schedule.created`, `.updated`, `.released`, `.canceled`, `.completed`, `.aborted`. Use `constructEventAsync` with `Stripe.createSubtleCryptoProvider()` on `await c.req.text()`. Take only the customer ID from the event. Match the exact path and method when skipping the origin check, and skip the session lookup too. The fake client's retries slow down failure tests, so let `stripeFor` accept a retry count.
+- [ ] **Step 3: Implement.** `WEBHOOK_EVENTS` is `checkout.session.completed`; `customer.subscription.created`, `.updated`, `.deleted`, `.paused`, `.resumed`; `invoice.paid`; `invoice.payment_failed`; and `subscription_schedule.created`, `.updated`, `.released`, `.canceled`, `.completed`, `.aborted`. Use `constructEventAsync` with `Stripe.createSubtleCryptoProvider()` on `await c.req.text()`. Take only the customer ID from the event. Match the exact path and method when skipping the origin check, and skip the session lookup too. The fake client's retries slow down failure tests, so let `stripeFor` accept a retry count.
 
 - [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
 - [ ] **Step 5: Commit** as `feat: update Premium from Stripe webhooks`.
