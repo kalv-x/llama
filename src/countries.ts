@@ -10,9 +10,9 @@ export function money(amount: number, currency: string): string {
   return symbol + (amount / 100).toFixed(2).replace(/\.00$/, "");
 }
 
-/** What the yearly plan works out to each month, rounded to a whole dollar. */
-export const perMonth = (c: CountryCode) =>
-  money(Math.round(COUNTRIES[c].yearly / 12 / 100) * 100, COUNTRIES[c].currency);
+/** What a yearly amount works out to each month, rounded to a whole dollar. */
+export const aMonth = (yearly: number, currency: string) => money(Math.round(yearly / 12 / 100) * 100, currency);
+export const perMonth = (c: CountryCode) => aMonth(COUNTRIES[c].yearly, COUNTRIES[c].currency);
 
 /** The percentage saved by paying yearly instead of twelve months. */
 export const saving = (c: CountryCode) => Math.round((1 - COUNTRIES[c].yearly / (COUNTRIES[c].monthly * 12)) * 100);

@@ -9,8 +9,11 @@ import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import { catchLogs, get, ORIGIN, post, resetDb, signIn, stopClock } from "./helpers";
 
 const SESSIONS = "/v1/checkout/sessions";
-const PROBLEM = "/premium?problem=checkout";
-const CHECKING = "/premium?problem=checking";
+/** Where someone is sent back to when `choose(form)` can't open a payment page, with what they had chosen. */
+const back = (problem: string, { country = "AU", plan = "yearly" }: { country?: string; plan?: string } = {}) =>
+  `/premium?country=${country}&plan=${plan}&problem=${problem}`;
+const PROBLEM = back("checkout");
+const CHECKING = back("checking");
 
 let stripe: FakeStripe;
 let user: User;
@@ -82,7 +85,8 @@ describe("starting checkout", () => {
       "allowed_payment_method_types[0]": "card", "allowed_payment_method_types[1]": "link",
       "adaptive_pricing[enabled]": "false", "subscription_data[trial_period_days]": "7",
       "subscription_data[billing_mode][type]": "flexible", "subscription_data[metadata][user_id]": user.id,
-      success_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}`, cancel_url: `${ORIGIN}/premium`,
+      success_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${ORIGIN}/premium?country=AU&plan=yearly`,
     });
     expect(await row()).toMatchObject({ country: "AU", stripeCustomerId: stripe.customers[0].id });
     expect(logs.text()).toBe("");
@@ -108,6 +112,8 @@ describe("starting checkout", () => {
     for (const trip of [mine, theirs, "nonsense&x=1", ""]) await choose({ trip });
     const plain = `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}`;
     expect(created().map((c) => c.params.get("success_url"))).toEqual([`${plain}&trip=${mine}`, plain, plain, plain]);
+    const unpaid = `${ORIGIN}/premium?country=AU&plan=yearly`;
+    expect(created().map((c) => c.params.get("cancel_url"))).toEqual([`${unpaid}&trip=${mine}`, unpaid, unpaid, unpaid]);
   });
 
   it("still works if the trip can't be looked up", async () => {
@@ -185,9 +191,16 @@ describe("when checkout can't start", () => {
   it.each(Object.keys(COUNTRIES) as CountryCode[])("because Stripe's price in %s isn't the one shown", async (country) => {
     const { currency } = COUNTRIES[country];
     stripe.prices.find((p) => p.id === "price_yearly")!.currency_options[currency].unit_amount += 100;
-    expect(await choose({ country })).toBe(PROBLEM);
+    expect(await choose({ country })).toBe(back("checkout", { country }));
     expect(created()).toEqual([]);
     expectLogged("price_yearly", currency);
+  });
+
+  it("keeps a trip of theirs, and no other, for the way back", async () => {
+    stripe.fail("/v1/prices", 500);
+    const mine = await newTrip(), theirs = await newTrip((await signIn("ana@example.com")).user);
+    expect(await choose({ trip: mine })).toBe(`/premium?country=AU&plan=yearly&trip=${mine}&problem=checkout`);
+    for (const trip of [theirs, "nonsense&x=1"]) expect(await choose({ trip })).toBe(PROBLEM);
   });
 
   it("because Stripe has no such price", async () => {
@@ -273,7 +286,7 @@ describe("two clicks at once", () => {
   ] as const)("for different %s (%o, %o) only open the page that was asked for: the %s one's", async (_, a, b, newest) => {
     const { locations, kept } = await atOnce(a, b, newest);
     expect(open()).toEqual([kept]);
-    expect(locations).toEqual(newest === "first" ? [kept.url, PROBLEM] : [PROBLEM, kept.url]);
+    expect(locations).toEqual(newest === "first" ? [kept.url, back("checkout", b)] : [back("checkout", a), kept.url]);
     const asked = { plan: "yearly", country: "AU" as CountryCode, ...(newest === "first" ? a : b) };
     expect(kept).toMatchObject({ currency: COUNTRIES[asked.country].currency, metadata: { plan: asked.plan } });
     expectLogged(kept.id);
@@ -285,7 +298,7 @@ describe("two clicks at once", () => {
     await slow.answered;
     const second = await choose({ plan: "yearly" });
     slow.arrive();
-    expect(await first).toBe(PROBLEM);
+    expect(await first).toBe(back("checkout", { plan: "monthly" }));
     expect(open().map((s) => s.url)).toEqual([second]);
   });
 
@@ -431,7 +444,7 @@ describe("a session still open in another tab", () => {
     const { older, finish } = await clickAgain();
     stripe.fail(/\/expire$/, 500);
     if (says === "can't say") stripe.fail("/v1/subscriptions", 500);
-    expect(await finish()).toBe(CHECKING);
+    expect(await finish()).toBe(back("checking", { plan: "monthly" }));
     expect(created()).toHaveLength(1);
     expectLogged(older.id);
   });
@@ -439,7 +452,7 @@ describe("a session still open in another tab", () => {
   it("stops the sale if it was completed but there's no subscription yet", async () => {
     const { older, finish } = await clickAgain();
     older.status = "complete";
-    expect(await finish()).toBe(CHECKING);
+    expect(await finish()).toBe(back("checking", { plan: "monthly" }));
     expect(created()).toHaveLength(1);
   });
 });

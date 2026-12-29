@@ -1,7 +1,8 @@
 import type { Child } from "hono/jsx";
 import type { User } from "./auth";
 import { Band, Llama, Mark } from "./art";
-import { FREE_PLANS_PER_MONTH, MAX_TRIP_DAYS, PLANS_PER_USER_PER_DAY, PRICE } from "./config";
+import { COUNTRIES, type CountryCode, FREE_PLANS_PER_MONTH, MAX_TRIP_DAYS, PLANS_PER_USER_PER_DAY, type PlanName, TRIAL_DAYS } from "./config";
+import { money, perMonth } from "./countries";
 import { dateRange, dayMonth, daysLabel, eachDay, weekday } from "./dates";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
 import { DayMap, googleMapsLink, stopsOf } from "./map";
@@ -9,7 +10,7 @@ import type { Plan, Stop } from "./planner";
 import { type Feature, PREMIUM_FEATURES } from "./premium";
 import type { Trip } from "./trips";
 
-export type Site = { user: User | null; testSite: boolean };
+export type Site = { user: User | null; testSite: boolean; /** Whether Premium can be bought. */ selling: boolean };
 export type TripInput = { to: string; start: string; end: string };
 
 const tripName = (trip: Trip) => `${daysLabel(eachDay(trip.start, trip.end).length)} in ${trip.place}`;
@@ -39,6 +40,7 @@ export function Layout({ site, title, children, wide }: { site: Site; title: str
             <a href="/pricing">Pricing</a>
             {site.user ? (
               <>
+                {site.selling && <a href="/premium">Premium</a>}
                 <a href="/trips">My trips</a>
                 <form method="post" action="/logout"><button class="link" title={`Signed in as ${site.user.email}`}>Sign out</button></form>
               </>
@@ -54,7 +56,7 @@ export function Layout({ site, title, children, wide }: { site: Site; title: str
   );
 }
 
-const Problem = ({ children }: { children?: Child }) => <p class="problem" role="alert">{children}</p>;
+export const Problem = ({ children }: { children?: Child }) => <p class="problem" role="alert">{children}</p>;
 
 function TripForm({ input, method, action, today, children }: {
   input: TripInput; method: "get" | "post"; action: string; today: string; children?: Child;
@@ -132,20 +134,25 @@ export const LandingPage = ({ site, today }: { site: Site; today: string }) => (
     <section class="closing">
       <div class="wrap">
         <h2>Plan as many trips as you like, free</h2>
-        <p>Premium is for when you're on the road: better routes, Google Maps and your trip offline. It's coming soon.</p>
+        <p>Premium is for when you're on the road: better routes, Google Maps and your trip offline.{!site.selling && " It's coming soon."}</p>
         <p><a href="/pricing">See pricing</a></p>
       </div>
     </section>
   </Layout>
 );
 
-export const PricingPage = ({ site }: { site: Site }) => (
+/** The price of a plan for someone new, such as A$59. */
+const price = (country: CountryCode, plan: PlanName) => money(COUNTRIES[country][plan], COUNTRIES[country].currency);
+
+export const PricingPage = ({ site, country, premium }: {
+  site: Site; country: CountryCode; /** Where the Premium button leads. */ premium: string;
+}) => (
   <Layout site={site} title="Pricing | Llama">
     <h1>Pricing</h1>
     <div class="plans">
       <section class="plan-free">
         <h2>Free</h2>
-        <p class="price">A$0</p>
+        <p class="price">{money(0, COUNTRIES[country].currency)}</p>
         <ul>
           <li>Unlimited trips</li>
           <li>{FREE_PLANS_PER_MONTH} AI plans a month</li>
@@ -157,8 +164,9 @@ export const PricingPage = ({ site }: { site: Site }) => (
       </section>
       <section class="plan-premium">
         <h2>Premium</h2>
-        <p class="price">{PRICE.monthly} <span>a month</span></p>
-        <p class="or">or {PRICE.yearly} a year, which works out at about {PRICE.yearlyPerMonth} a month</p>
+        <p class="price">{price(country, "monthly")} <span>a month</span></p>
+        <p class="or">or {price(country, "yearly")} a year, which works out at about {perMonth(country)} a month</p>
+        {site.selling && <p class="or">New to Premium? Your first {TRIAL_DAYS} days are free.</p>}
         <ul>
           <li>Everything in Free</li>
           <li>Unlimited AI plans, within fair use</li>
@@ -166,20 +174,28 @@ export const PricingPage = ({ site }: { site: Site }) => (
           <li>Export to Google Maps</li>
           <li>Your trips offline</li>
         </ul>
-        <p class="soon">Coming soon, with a {PRICE.trialDays}-day free trial. You can't sign up for Premium yet.</p>
+        {site.selling
+          ? <a class="button" href={premium}>Get Premium</a>
+          : <p class="soon">Coming soon, with a {TRIAL_DAYS}-day free trial. You can't sign up for Premium yet.</p>}
       </section>
     </div>
     <p>Fair use means up to {PLANS_PER_USER_PER_DAY} AI plans a day.</p>
   </Layout>
 );
 
-export const PremiumPage = ({ site, feature, trip }: { site: Site; feature?: Feature; trip?: Trip }) => (
+/** Explains the locked feature that someone came from. */
+export const FeaturePitch = ({ feature }: { feature: Feature }) => (
+  <p class="lead"><strong>{PREMIUM_FEATURES[feature].name}</strong> is part of Premium. {PREMIUM_FEATURES[feature].pitch}</p>
+);
+
+/** What /premium shows while Premium isn't sold. */
+export const ComingSoonPage = ({ site, feature, trip }: { site: Site; feature?: Feature; trip?: Trip }) => (
   <Layout site={site} title="Premium is coming soon | Llama">
     <div class="soon-page">
       <h1>Premium is coming soon</h1>
-      {feature && <p class="lead"><strong>{PREMIUM_FEATURES[feature].name}</strong> is part of Premium. {PREMIUM_FEATURES[feature].pitch}</p>}
+      {feature && <FeaturePitch feature={feature} />}
       <p>
-        Premium will be {PRICE.monthly} a month or {PRICE.yearly} a year, starting with a {PRICE.trialDays}-day free
+        Premium will be {price("AU", "monthly")} a month or {price("AU", "yearly")} a year, starting with a {TRIAL_DAYS}-day free
         trial. You'll get optimised routes, Google Maps export, offline trips and unlimited AI plans.
       </p>
       <p class="actions">

@@ -53,7 +53,5 @@ export const COUNTRIES: Record<CountryCode, {
   SG: { name: "Singapore", currency: "sgd", symbol: "S$", monthly: 1000, yearly: 5000, timeZone: "Asia/Singapore" },
 };
 
-export const PRICE = { monthly: "A$12", yearly: "A$59", yearlyPerMonth: "A$5", trialDays: 7 };
-
 export const isDev = (env: Env) => env.DEV_MODE === "true";
 export const showsCodes = (env: Env) => env.SHOW_CODES === "true" || (isDev(env) && !env.RESEND_API_KEY);

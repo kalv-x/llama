@@ -1,0 +1,689 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`pages while Premium isn't sold > / is as it was, signed in or not > signed in 1`] = `
+"<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Llama: day-by-day trip plans</title>
+<meta name="description" content="Say where you&#39;re going and when. Llama writes a day-by-day trip plan you can edit."/>
+<meta name="theme-color" content="#f9be1a"/>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>
+<link rel="preload" href="/fonts/gabarito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin=""/>
+<link rel="stylesheet" href="/styles.css"/>
+<script src="/app.js" defer="">
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="logo" href="/">
+<svg class="mark" viewBox="0 0 8 7" aria-hidden="true" shape-rendering="crispEdges">
+</svg>Llama</a>
+<nav aria-label="Main">
+<a href="/pricing">Pricing</a>
+<a href="/trips">My trips</a>
+<form method="post" action="/logout">
+<button class="link" title="Signed in as mia@example.com">Sign out</button>
+</form>
+</nav>
+</header>
+<main id="main" class="">
+<section class="hero">
+<div class="wrap">
+<h1>Say where and when. Llama plans the days.</h1>
+<p class="lead">Get a plan for every morning, afternoon and evening, then change anything you like.</p>
+<form class="trip-form" method="get" action="/new" data-trip-form="true" data-max-days="14">
+<label class="where">Where are you going?<input name="to" value="" required="" maxlength="100" placeholder="Kyoto" autocomplete="off"/>
+</label>
+<label>First day<input type="date" name="start" value="" min="2026-12-28" required=""/>
+</label>
+<label>Last day<input type="date" name="end" value="" min="2026-12-28" required=""/>
+</label>
+<button class="button">Plan my trip</button>
+</form>
+</div>
+<svg class="band " aria-hidden="true" shape-rendering="crispEdges">
+</svg>
+</section>
+<section class="wrap example">
+<h2>Three days in Kyoto, as an example</h2>
+<ol class="days">
+<li class="day">
+<div class="when">
+<span>Friday</span> <span class="date">2 April</span>
+</div>
+<div class="what">
+<h3>Gates, then the market</h3>
+<dl>
+<div class="part">
+<dt>Morning</dt>
+<dd>
+<strong>Fushimi Inari</strong> Climb through the red gates early, before the lower paths fill up.</dd>
+</div>
+<div class="part">
+<dt>Afternoon</dt>
+<dd>
+<strong>Nishiki Market</strong> A narrow covered street of food stalls. Go hungry and graze.</dd>
+</div>
+<div class="part">
+<dt>Evening</dt>
+<dd>
+<strong>Gion</strong> Walk the old wooden streets to Yasaka Shrine once the lanterns are on.</dd>
+</div>
+</dl>
+</div>
+<figure class="map">
+<svg viewBox="0 0 240 150" aria-hidden="true">
+</svg>
+<figcaption>Placeholder map</figcaption>
+</figure>
+</li>
+<li class="day">
+<div class="when">
+<span>Saturday</span> <span class="date">3 April</span>
+</div>
+<div class="what">
+<h3>Out west to Arashiyama</h3>
+<dl>
+<div class="part">
+<dt>Morning</dt>
+<dd>
+<strong>Bamboo grove</strong> Start here, then step into the garden at Tenryu-ji next door.</dd>
+</div>
+<div class="part">
+<dt>Afternoon</dt>
+<dd>
+<strong>Togetsukyo Bridge</strong> Follow the river and stop for lunch looking at the hills.</dd>
+</div>
+<div class="part">
+<dt>Evening</dt>
+<dd>
+<strong>Pontocho</strong> Back in town, pick a small place for dinner along this lantern-lit alley.</dd>
+</div>
+</dl>
+</div>
+<figure class="map">
+<svg viewBox="0 0 240 150" aria-hidden="true">
+</svg>
+<figcaption>Placeholder map</figcaption>
+</figure>
+</li>
+<li class="day">
+<div class="when">
+<span>Sunday</span> <span class="date">4 April</span>
+</div>
+<div class="what">
+<h3>A slow last day</h3>
+<dl>
+<div class="part">
+<dt>Morning</dt>
+<dd>
+<strong>Philosopher&#39;s Path</strong> A canal walk lined with cherry trees, from Ginkaku-ji heading south.</dd>
+</div>
+<div class="part">
+<dt>Afternoon</dt>
+<dd>
+<strong>Nanzen-ji</strong> Temple grounds with a brick aqueduct running through the middle.</dd>
+</div>
+<div class="part">
+<dt>Evening</dt>
+<dd>
+<strong>Kyoto Station</strong> Ride the escalators to the roof for a last look over the city.</dd>
+</div>
+</dl>
+</div>
+<figure class="map">
+<svg viewBox="0 0 240 150" aria-hidden="true">
+</svg>
+<figcaption>Placeholder map</figcaption>
+</figure>
+</li>
+</ol>
+</section>
+<section class="closing">
+<div class="wrap">
+<h2>Plan as many trips as you like, free</h2>
+<p>Premium is for when you&#39;re on the road: better routes, Google Maps and your trip offline. It&#39;s coming soon.</p>
+<p>
+<a href="/pricing">See pricing</a>
+</p>
+</div>
+</section>
+</main>
+<footer class="foot">
+<p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+</footer>
+</body>
+</html>"
+`;
+
+exports[`pages while Premium isn't sold > / is as it was, signed in or not > signed out 1`] = `
+"<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Llama: day-by-day trip plans</title>
+<meta name="description" content="Say where you&#39;re going and when. Llama writes a day-by-day trip plan you can edit."/>
+<meta name="theme-color" content="#f9be1a"/>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>
+<link rel="preload" href="/fonts/gabarito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin=""/>
+<link rel="stylesheet" href="/styles.css"/>
+<script src="/app.js" defer="">
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="logo" href="/">
+<svg class="mark" viewBox="0 0 8 7" aria-hidden="true" shape-rendering="crispEdges">
+</svg>Llama</a>
+<nav aria-label="Main">
+<a href="/pricing">Pricing</a>
+<a href="/login">Sign in</a>
+</nav>
+</header>
+<main id="main" class="">
+<section class="hero">
+<div class="wrap">
+<h1>Say where and when. Llama plans the days.</h1>
+<p class="lead">Get a plan for every morning, afternoon and evening, then change anything you like.</p>
+<form class="trip-form" method="get" action="/new" data-trip-form="true" data-max-days="14">
+<label class="where">Where are you going?<input name="to" value="" required="" maxlength="100" placeholder="Kyoto" autocomplete="off"/>
+</label>
+<label>First day<input type="date" name="start" value="" min="2026-12-28" required=""/>
+</label>
+<label>Last day<input type="date" name="end" value="" min="2026-12-28" required=""/>
+</label>
+<button class="button">Plan my trip</button>
+</form>
+</div>
+<svg class="band " aria-hidden="true" shape-rendering="crispEdges">
+</svg>
+</section>
+<section class="wrap example">
+<h2>Three days in Kyoto, as an example</h2>
+<ol class="days">
+<li class="day">
+<div class="when">
+<span>Friday</span> <span class="date">2 April</span>
+</div>
+<div class="what">
+<h3>Gates, then the market</h3>
+<dl>
+<div class="part">
+<dt>Morning</dt>
+<dd>
+<strong>Fushimi Inari</strong> Climb through the red gates early, before the lower paths fill up.</dd>
+</div>
+<div class="part">
+<dt>Afternoon</dt>
+<dd>
+<strong>Nishiki Market</strong> A narrow covered street of food stalls. Go hungry and graze.</dd>
+</div>
+<div class="part">
+<dt>Evening</dt>
+<dd>
+<strong>Gion</strong> Walk the old wooden streets to Yasaka Shrine once the lanterns are on.</dd>
+</div>
+</dl>
+</div>
+<figure class="map">
+<svg viewBox="0 0 240 150" aria-hidden="true">
+</svg>
+<figcaption>Placeholder map</figcaption>
+</figure>
+</li>
+<li class="day">
+<div class="when">
+<span>Saturday</span> <span class="date">3 April</span>
+</div>
+<div class="what">
+<h3>Out west to Arashiyama</h3>
+<dl>
+<div class="part">
+<dt>Morning</dt>
+<dd>
+<strong>Bamboo grove</strong> Start here, then step into the garden at Tenryu-ji next door.</dd>
+</div>
+<div class="part">
+<dt>Afternoon</dt>
+<dd>
+<strong>Togetsukyo Bridge</strong> Follow the river and stop for lunch looking at the hills.</dd>
+</div>
+<div class="part">
+<dt>Evening</dt>
+<dd>
+<strong>Pontocho</strong> Back in town, pick a small place for dinner along this lantern-lit alley.</dd>
+</div>
+</dl>
+</div>
+<figure class="map">
+<svg viewBox="0 0 240 150" aria-hidden="true">
+</svg>
+<figcaption>Placeholder map</figcaption>
+</figure>
+</li>
+<li class="day">
+<div class="when">
+<span>Sunday</span> <span class="date">4 April</span>
+</div>
+<div class="what">
+<h3>A slow last day</h3>
+<dl>
+<div class="part">
+<dt>Morning</dt>
+<dd>
+<strong>Philosopher&#39;s Path</strong> A canal walk lined with cherry trees, from Ginkaku-ji heading south.</dd>
+</div>
+<div class="part">
+<dt>Afternoon</dt>
+<dd>
+<strong>Nanzen-ji</strong> Temple grounds with a brick aqueduct running through the middle.</dd>
+</div>
+<div class="part">
+<dt>Evening</dt>
+<dd>
+<strong>Kyoto Station</strong> Ride the escalators to the roof for a last look over the city.</dd>
+</div>
+</dl>
+</div>
+<figure class="map">
+<svg viewBox="0 0 240 150" aria-hidden="true">
+</svg>
+<figcaption>Placeholder map</figcaption>
+</figure>
+</li>
+</ol>
+</section>
+<section class="closing">
+<div class="wrap">
+<h2>Plan as many trips as you like, free</h2>
+<p>Premium is for when you&#39;re on the road: better routes, Google Maps and your trip offline. It&#39;s coming soon.</p>
+<p>
+<a href="/pricing">See pricing</a>
+</p>
+</div>
+</section>
+</main>
+<footer class="foot">
+<p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+</footer>
+</body>
+</html>"
+`;
+
+exports[`pages while Premium isn't sold > /premium is as it was, signed in or not > signed in 1`] = `
+"<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Premium is coming soon | Llama</title>
+<meta name="description" content="Say where you&#39;re going and when. Llama writes a day-by-day trip plan you can edit."/>
+<meta name="theme-color" content="#f9be1a"/>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>
+<link rel="preload" href="/fonts/gabarito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin=""/>
+<link rel="stylesheet" href="/styles.css"/>
+<script src="/app.js" defer="">
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="logo" href="/">
+<svg class="mark" viewBox="0 0 8 7" aria-hidden="true" shape-rendering="crispEdges">
+</svg>Llama</a>
+<nav aria-label="Main">
+<a href="/pricing">Pricing</a>
+<a href="/trips">My trips</a>
+<form method="post" action="/logout">
+<button class="link" title="Signed in as mia@example.com">Sign out</button>
+</form>
+</nav>
+</header>
+<main id="main" class="page">
+<div class="soon-page">
+<h1>Premium is coming soon</h1>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get optimised routes, Google Maps export, offline trips and unlimited AI plans.</p>
+<p class="actions">
+<a class="button" href="/trips">My trips</a>
+<a href="/pricing">Compare Free and Premium</a>
+</p>
+</div>
+<svg class="band " aria-hidden="true" shape-rendering="crispEdges">
+</svg>
+</main>
+<footer class="foot">
+<p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+</footer>
+</body>
+</html>"
+`;
+
+exports[`pages while Premium isn't sold > /premium is as it was, signed in or not > signed out 1`] = `
+"<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Premium is coming soon | Llama</title>
+<meta name="description" content="Say where you&#39;re going and when. Llama writes a day-by-day trip plan you can edit."/>
+<meta name="theme-color" content="#f9be1a"/>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>
+<link rel="preload" href="/fonts/gabarito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin=""/>
+<link rel="stylesheet" href="/styles.css"/>
+<script src="/app.js" defer="">
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="logo" href="/">
+<svg class="mark" viewBox="0 0 8 7" aria-hidden="true" shape-rendering="crispEdges">
+</svg>Llama</a>
+<nav aria-label="Main">
+<a href="/pricing">Pricing</a>
+<a href="/login">Sign in</a>
+</nav>
+</header>
+<main id="main" class="page">
+<div class="soon-page">
+<h1>Premium is coming soon</h1>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get optimised routes, Google Maps export, offline trips and unlimited AI plans.</p>
+<p class="actions">
+<a class="button" href="/new">Plan a trip</a>
+<a href="/pricing">Compare Free and Premium</a>
+</p>
+</div>
+<svg class="band " aria-hidden="true" shape-rendering="crispEdges">
+</svg>
+</main>
+<footer class="foot">
+<p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+</footer>
+</body>
+</html>"
+`;
+
+exports[`pages while Premium isn't sold > /premium?feature=route is as it was, signed in or not > signed in 1`] = `
+"<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Premium is coming soon | Llama</title>
+<meta name="description" content="Say where you&#39;re going and when. Llama writes a day-by-day trip plan you can edit."/>
+<meta name="theme-color" content="#f9be1a"/>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>
+<link rel="preload" href="/fonts/gabarito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin=""/>
+<link rel="stylesheet" href="/styles.css"/>
+<script src="/app.js" defer="">
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="logo" href="/">
+<svg class="mark" viewBox="0 0 8 7" aria-hidden="true" shape-rendering="crispEdges">
+</svg>Llama</a>
+<nav aria-label="Main">
+<a href="/pricing">Pricing</a>
+<a href="/trips">My trips</a>
+<form method="post" action="/logout">
+<button class="link" title="Signed in as mia@example.com">Sign out</button>
+</form>
+</nav>
+</header>
+<main id="main" class="page">
+<div class="soon-page">
+<h1>Premium is coming soon</h1>
+<p class="lead">
+<strong>Optimise route</strong> is part of Premium. Put each day&#39;s stops in the order that means the least travelling.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get optimised routes, Google Maps export, offline trips and unlimited AI plans.</p>
+<p class="actions">
+<a class="button" href="/trips">My trips</a>
+<a href="/pricing">Compare Free and Premium</a>
+</p>
+</div>
+<svg class="band " aria-hidden="true" shape-rendering="crispEdges">
+</svg>
+</main>
+<footer class="foot">
+<p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+</footer>
+</body>
+</html>"
+`;
+
+exports[`pages while Premium isn't sold > /premium?feature=route is as it was, signed in or not > signed out 1`] = `
+"<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Premium is coming soon | Llama</title>
+<meta name="description" content="Say where you&#39;re going and when. Llama writes a day-by-day trip plan you can edit."/>
+<meta name="theme-color" content="#f9be1a"/>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>
+<link rel="preload" href="/fonts/gabarito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin=""/>
+<link rel="stylesheet" href="/styles.css"/>
+<script src="/app.js" defer="">
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="logo" href="/">
+<svg class="mark" viewBox="0 0 8 7" aria-hidden="true" shape-rendering="crispEdges">
+</svg>Llama</a>
+<nav aria-label="Main">
+<a href="/pricing">Pricing</a>
+<a href="/login">Sign in</a>
+</nav>
+</header>
+<main id="main" class="page">
+<div class="soon-page">
+<h1>Premium is coming soon</h1>
+<p class="lead">
+<strong>Optimise route</strong> is part of Premium. Put each day&#39;s stops in the order that means the least travelling.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get optimised routes, Google Maps export, offline trips and unlimited AI plans.</p>
+<p class="actions">
+<a class="button" href="/new">Plan a trip</a>
+<a href="/pricing">Compare Free and Premium</a>
+</p>
+</div>
+<svg class="band " aria-hidden="true" shape-rendering="crispEdges">
+</svg>
+</main>
+<footer class="foot">
+<p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+</footer>
+</body>
+</html>"
+`;
+
+exports[`pages while Premium isn't sold > /pricing is as it was, signed in or not > signed in 1`] = `
+"<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Pricing | Llama</title>
+<meta name="description" content="Say where you&#39;re going and when. Llama writes a day-by-day trip plan you can edit."/>
+<meta name="theme-color" content="#f9be1a"/>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>
+<link rel="preload" href="/fonts/gabarito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin=""/>
+<link rel="stylesheet" href="/styles.css"/>
+<script src="/app.js" defer="">
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="logo" href="/">
+<svg class="mark" viewBox="0 0 8 7" aria-hidden="true" shape-rendering="crispEdges">
+</svg>Llama</a>
+<nav aria-label="Main">
+<a href="/pricing">Pricing</a>
+<a href="/trips">My trips</a>
+<form method="post" action="/logout">
+<button class="link" title="Signed in as mia@example.com">Sign out</button>
+</form>
+</nav>
+</header>
+<main id="main" class="page">
+<h1>Pricing</h1>
+<div class="plans">
+<section class="plan-free">
+<h2>Free</h2>
+<p class="price">A$0</p>
+<ul>
+<li>Unlimited trips</li>
+<li>5 AI plans a month</li>
+<li>Edit every day, or plan it all yourself</li>
+<li>See each day on a map</li>
+<li>Invite friends</li>
+</ul>
+<a class="button" href="/new">Plan a trip</a>
+</section>
+<section class="plan-premium">
+<h2>Premium</h2>
+<p class="price">A$12 <span>a month</span>
+</p>
+<p class="or">or A$59 a year, which works out at about A$5 a month</p>
+<ul>
+<li>Everything in Free</li>
+<li>Unlimited AI plans, within fair use</li>
+<li>Optimised routes for each day</li>
+<li>Export to Google Maps</li>
+<li>Your trips offline</li>
+</ul>
+<p class="soon">Coming soon, with a 7-day free trial. You can&#39;t sign up for Premium yet.</p>
+</section>
+</div>
+<p>Fair use means up to 10 AI plans a day.</p>
+</main>
+<footer class="foot">
+<p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+</footer>
+</body>
+</html>"
+`;
+
+exports[`pages while Premium isn't sold > /pricing is as it was, signed in or not > signed out 1`] = `
+"<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Pricing | Llama</title>
+<meta name="description" content="Say where you&#39;re going and when. Llama writes a day-by-day trip plan you can edit."/>
+<meta name="theme-color" content="#f9be1a"/>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>
+<link rel="preload" href="/fonts/gabarito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin=""/>
+<link rel="stylesheet" href="/styles.css"/>
+<script src="/app.js" defer="">
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="logo" href="/">
+<svg class="mark" viewBox="0 0 8 7" aria-hidden="true" shape-rendering="crispEdges">
+</svg>Llama</a>
+<nav aria-label="Main">
+<a href="/pricing">Pricing</a>
+<a href="/login">Sign in</a>
+</nav>
+</header>
+<main id="main" class="page">
+<h1>Pricing</h1>
+<div class="plans">
+<section class="plan-free">
+<h2>Free</h2>
+<p class="price">A$0</p>
+<ul>
+<li>Unlimited trips</li>
+<li>5 AI plans a month</li>
+<li>Edit every day, or plan it all yourself</li>
+<li>See each day on a map</li>
+<li>Invite friends</li>
+</ul>
+<a class="button" href="/new">Plan a trip</a>
+</section>
+<section class="plan-premium">
+<h2>Premium</h2>
+<p class="price">A$12 <span>a month</span>
+</p>
+<p class="or">or A$59 a year, which works out at about A$5 a month</p>
+<ul>
+<li>Everything in Free</li>
+<li>Unlimited AI plans, within fair use</li>
+<li>Optimised routes for each day</li>
+<li>Export to Google Maps</li>
+<li>Your trips offline</li>
+</ul>
+<p class="soon">Coming soon, with a 7-day free trial. You can&#39;t sign up for Premium yet.</p>
+</section>
+</div>
+<p>Fair use means up to 10 AI plans a day.</p>
+</main>
+<footer class="foot">
+<p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+</footer>
+</body>
+</html>"
+`;
+
+exports[`pages while Premium isn't sold > the Premium page from a trip is as it was 1`] = `
+"<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Premium is coming soon | Llama</title>
+<meta name="description" content="Say where you&#39;re going and when. Llama writes a day-by-day trip plan you can edit."/>
+<meta name="theme-color" content="#f9be1a"/>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>
+<link rel="preload" href="/fonts/gabarito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin=""/>
+<link rel="stylesheet" href="/styles.css"/>
+<script src="/app.js" defer="">
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="logo" href="/">
+<svg class="mark" viewBox="0 0 8 7" aria-hidden="true" shape-rendering="crispEdges">
+</svg>Llama</a>
+<nav aria-label="Main">
+<a href="/pricing">Pricing</a>
+<a href="/trips">My trips</a>
+<form method="post" action="/logout">
+<button class="link" title="Signed in as mia@example.com">Sign out</button>
+</form>
+</nav>
+</header>
+<main id="main" class="page">
+<div class="soon-page">
+<h1>Premium is coming soon</h1>
+<p class="lead">
+<strong>Open in Google Maps</strong> is part of Premium. Send each day&#39;s stops to Google Maps, ready for directions.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get optimised routes, Google Maps export, offline trips and unlimited AI plans.</p>
+<p class="actions">
+<a class="button" href="/trips/TRIP_ID">Back to Kyoto</a>
+<a href="/pricing">Compare Free and Premium</a>
+</p>
+</div>
+<svg class="band " aria-hidden="true" shape-rendering="crispEdges">
+</svg>
+</main>
+<footer class="foot">
+<p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+</footer>
+</body>
+</html>"
+`;

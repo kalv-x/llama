@@ -5,16 +5,16 @@ import { checkCode, cleanEmail, endSession, sendCode, type User, userFromToken }
 import { getBilling, givesPremium } from "./billing";
 import { finishCheckout, latestBilling, openPortal, startCheckout } from "./checkout";
 import { DAY, type Env, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
-import { isCountry, isPlan } from "./countries";
+import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
 import {
-  CodePage, EditDayPage, LandingPage, LoginPage, MessagePage, NewTripPage, PlaceholderPage, PremiumPage, PricingPage,
+  CodePage, ComingSoonPage, EditDayPage, LandingPage, LoginPage, MessagePage, NewTripPage, PlaceholderPage, PricingPage,
   type Site, type TripInput, TripPage, TripsPage,
 } from "./pages";
 import { blankPlan, makePlan } from "./planner";
-import { hasPremium, isFeature, PREMIUM_FEATURES } from "./premium";
-import { WelcomePage } from "./premium-pages";
+import { hasPremium, isFeature, PREMIUM_FEATURES, premiumPath } from "./premium";
+import { PremiumPage, WelcomePage } from "./premium-pages";
 import { errorForLog, salesOn } from "./stripe";
 import { addTrip, claimPlan, deleteTrip, getTrip, listTrips, plansLeft, plansReset, refundPlan, saveDay, type Trip } from "./trips";
 import { handleWebhook } from "./webhook";
@@ -48,7 +48,7 @@ app.use(async (c, next) => {
   await next();
 });
 
-const site = (c: Ctx): Site => ({ user: c.get("user"), testSite: showsCodes(c.env) });
+const site = (c: Ctx): Site => ({ user: c.get("user"), testSite: showsCodes(c.env), selling: salesOn(c.env) });
 // Yesterday in UTC, so that "today" is accepted in every time zone.
 const earliest = () => isoDate(Date.now() - DAY);
 
@@ -64,14 +64,34 @@ const page = (c: Ctx, content: unknown, status: 200 | 400 | 404 | 422 | 429 | 50
   c.html(`<!DOCTYPE html>${content}`, status);
 
 app.get("/", (c) => page(c, <LandingPage site={site(c)} today={earliest()} />));
-app.get("/pricing", (c) => page(c, <PricingPage site={site(c)} />));
+
+/** The country to show prices for, or null where Premium isn't sold. */
+const countryFor = (c: Ctx) => visitorCountry(c.req.query("country"), c.req.header("cf-ipcountry"));
+
+app.get("/pricing", (c) => {
+  const chosen = c.req.query("country");
+  const premium = premiumPath({ country: isCountry(chosen) ? chosen : undefined });
+  return page(c, <PricingPage site={site(c)} country={(salesOn(c.env) && countryFor(c)) || "AU"} premium={premium} />);
+});
 
 app.get("/premium", async (c) => {
-  const user = c.get("user"), id = c.req.query("trip"), feature = c.req.query("feature");
-  const trip = user && id ? await getTrip(c.env, user.id, id) : null;
-  // Back from Stripe's portal, where they may have just changed something.
-  if (c.req.query("updated") === "1" && user && salesOn(c.env)) await ifReadable(latestBilling(c.env, user));
-  return page(c, <PremiumPage site={site(c)} trip={trip ?? undefined} feature={isFeature(feature) ? feature : undefined} />);
+  const user = c.get("user"), id = c.req.query("trip");
+  const trip = (user && id ? await getTrip(c.env, user.id, id) : null) ?? undefined;
+  const asked = c.req.query("feature"), feature = isFeature(asked) ? asked : undefined;
+  if (!salesOn(c.env)) return page(c, <ComingSoonPage site={site(c)} trip={trip} feature={feature} />);
+
+  const plan = c.req.query("plan"), problem = c.req.query("problem");
+  // Back from Stripe's portal, where they may have just changed something, or waiting for an earlier payment.
+  const ask = c.req.query("updated") === "1" || problem === "checking";
+  // If this can't be read the page fails, because a subscriber mustn't be shown an offer.
+  const billing = user && await (ask ? latestBilling(c.env, user) : getBilling(c.env, user.id));
+  return page(c, (
+    <PremiumPage
+      site={site(c)} billing={billing} trip={trip} problem={problem} country={countryFor(c)}
+      // Whose trip it is can only be checked once they have signed in, so until then it's just carried along.
+      choices={{ plan: isPlan(plan) ? plan : undefined, feature, trip: user ? trip?.id : id }}
+    />
+  ));
 });
 
 app.post("/stripe/webhook", async (c) => handleWebhook(c.env, await c.req.text(), c.req.header("stripe-signature")));
@@ -149,8 +169,9 @@ app.post("/premium/checkout", whenSelling, signedIn, async (c) => {
     plan, country, origin: new URL(c.req.url).origin, tripId: trip?.id,
   });
   if ("url" in started) return c.redirect(started.url, 303);
-  const back = { subscribed: "/premium", checking: "/premium?problem=checking", failed: "/premium?problem=checkout" };
-  return c.redirect(back[started.problem], 303);
+  if (started.problem === "subscribed") return c.redirect("/premium", 303);
+  const problem = started.problem === "checking" ? "checking" : "checkout";
+  return c.redirect(premiumPath({ country, plan, trip: trip?.id, problem }), 303);
 });
 
 app.post("/premium/manage", whenSelling, signedIn, async (c) => {
@@ -159,7 +180,7 @@ app.post("/premium/manage", whenSelling, signedIn, async (c) => {
     const url = await openPortal(c.env, c.get("user")!, { origin: new URL(c.req.url).origin, cancel });
     return c.redirect(url ?? "/premium", 303);
   } catch {
-    return c.redirect("/premium?problem=portal", 303);
+    return c.redirect(premiumPath({ problem: "portal" }), 303);
   }
 });
 
@@ -292,7 +313,7 @@ app.notFound((c) => page(c, (
 
 app.onError((error, c) => {
   console.error(error);
-  const known = { user: c.get("user") ?? null, testSite: showsCodes(c.env) };
+  const known = { user: c.get("user") ?? null, testSite: showsCodes(c.env), selling: salesOn(c.env) };
   return page(c, <MessagePage site={known} title="Something went wrong">Go back and try again.</MessagePage>, 500);
 });
 

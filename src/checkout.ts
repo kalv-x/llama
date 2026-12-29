@@ -2,6 +2,7 @@ import type Stripe from "stripe";
 import type { User } from "./auth";
 import { type Billing, ensureCustomer, getBilling, isLive, type Synced, syncCustomer } from "./billing";
 import { COUNTRIES, type CountryCode, type Env, LOOKUP_KEYS, type PlanName, TRIAL_DAYS } from "./config";
+import { premiumPath } from "./premium";
 import { errorForLog, findPrice, portalConfig, stripeFor } from "./stripe";
 
 /** Someone is waiting for the page, so Stripe gets one quick retry. */
@@ -61,7 +62,7 @@ export async function startCheckout(
       },
       // Stripe fills in the braces, so they must stay as they are.
       success_url: `${o.origin}/premium/welcome?session_id={CHECKOUT_SESSION_ID}${o.tripId ? `&trip=${o.tripId}` : ""}`,
-      cancel_url: `${o.origin}/premium`,
+      cancel_url: o.origin + premiumPath({ country: o.country, plan: o.plan, trip: o.tripId }),
     });
 
     // Another click may have made one too. Both keep the newest, so they agree.

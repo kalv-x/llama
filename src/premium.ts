@@ -1,6 +1,6 @@
 import type { User } from "./auth";
 import { getBilling, givesPremium } from "./billing";
-import type { Env } from "./config";
+import type { CountryCode, Env, PlanName } from "./config";
 
 /** Whether this person has Premium, going by what Stripe last said about their subscription. */
 export async function hasPremium(env: Env, user: User): Promise<boolean> {
@@ -16,3 +16,11 @@ export const PREMIUM_FEATURES = {
 } as const;
 export type Feature = keyof typeof PREMIUM_FEATURES;
 export const isFeature = (value: string | undefined): value is Feature => !!value && Object.hasOwn(PREMIUM_FEATURES, value);
+
+/** The Premium page's address, with whatever someone has chosen so far, so that nothing is lost on the way back. */
+export function premiumPath(choices: {
+  country?: CountryCode; plan?: PlanName; feature?: Feature; trip?: string; problem?: "checkout" | "checking" | "portal";
+}): string {
+  const query = new URLSearchParams(Object.entries(choices).filter(([, value]) => value)).toString();
+  return query ? `/premium?${query}` : "/premium";
+}
