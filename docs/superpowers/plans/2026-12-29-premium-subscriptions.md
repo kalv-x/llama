@@ -379,7 +379,7 @@ it("asks Stripe for exactly what the page showed", async () => {
   4. Create the session, with `client_reference_id` set to the user ID.
   5. List open sessions again. Keep the newest (`created`, then `id`), expire the rest, and return the kept one's URL. Two simultaneous requests then agree on the same session. If the kept one is for another plan or currency, return `failed`, so nobody lands on a price they didn't choose.
 
-  `success_url` is `<origin>/premium/welcome?session_id={CHECKOUT_SESSION_ID}` plus `&trip=` when there is one; keep the braces unencoded. `cancel_url` is `<origin>/premium`. `finishCheckout` checks both `client_reference_id` and the stored customer.
+  `success_url` is `<origin>/premium/welcome?session_id={CHECKOUT_SESSION_ID}` plus `&trip=` when there is one; keep the braces unencoded. `cancel_url` is `<origin>/premium` (Task 8 adds the chosen country, plan and trip). `finishCheckout` checks both `client_reference_id` and the stored customer.
 
 - [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
 - [x] **Step 5: Commit** as `feat: sell Premium through Stripe Checkout`.
@@ -396,17 +396,17 @@ it("asks Stripe for exactly what the page showed", async () => {
 - Consumes: `portalConfig`, `getBilling`, `syncCustomer`
 - Produces: `openPortal(env: Env, user: User, o: { origin: string; cancel: boolean }): Promise<string | null>` (null: no customer); route `POST /premium/manage` (field `cancel`, `"1"` to cancel)
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - Manage opens a portal session with the `manage` configuration and `return_url` of `<origin>/premium?updated=1`, then redirects with 303.
   - `cancel: "1"` with status `past_due`, `unpaid` or `paused` sends `flow_data[type]=subscription_cancel`, the stored subscription ID, and the `cancel_now` configuration. *(Review Focus 3)*
   - `cancel: "1"` with status `active` or `trialing` uses the `manage` configuration, so cancelling waits for the period to end.
   - No customer redirects to `/premium`. Stripe failing redirects to `/premium?problem=portal`. Signed out redirects to sign in.
   - `GET /premium?updated=1` syncs first: with the row saying active and Stripe saying it's cancelling, the row now has `cancelAt`. If that sync fails, the page still loads. `GET /premium` alone makes no Stripe call. *(Review Focus 1)*
 
-- [ ] **Step 2: Run** `npm test -- portal`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Cancelling must be immediate when a payment has failed, because Stripe stops collecting unpaid invoices only once the subscription has ended.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Commit** as `feat: manage and cancel Premium`.
+- [x] **Step 2: Run** `npm test -- portal`. Expected: FAIL.
+- [x] **Step 3: Implement.** Cancelling must be immediate when a payment has failed, because Stripe stops collecting unpaid invoices only once the subscription has ended.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Commit** as `feat: manage and cancel Premium`.
 
 ---
 
@@ -430,6 +430,7 @@ it("asks Stripe for exactly what the page showed", async () => {
   - Signed out: the button leads to sign-in and returns to `/premium` with the country, feature and trip kept.
   - From a locked feature: the explanation still shows, and the checkout form carries the trip.
   - `?problem=checkout` shows "We couldn't open the payment page. Try again in a minute." It doesn't say they haven't been charged, because an earlier payment may have gone through. `?problem=checking` syncs first, like `?updated=1`. If they now have Premium the page shows that; otherwise the offer still shows, with "We're still checking an earlier payment. Wait a minute, then try again." `?problem=portal` shows "We couldn't open the billing page. Try again in a minute."
+  - Leaving Checkout, or a `?problem=` redirect, comes back with the chosen country, plan and trip: a traveller in Singapore who chose Australia yearly sees A$59 again, with yearly selected.
   - Signed-in people see a "Premium" link in the header when sales are on.
   - **Sales off:** `/premium` and `/pricing` still say "coming soon", there's no header link, and the checkout, welcome and manage routes return 404.
 
