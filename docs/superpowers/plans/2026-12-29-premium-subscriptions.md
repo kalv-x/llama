@@ -15,6 +15,7 @@
 - Prices in minor units: AU `aud` 1200 / 5900, NZ `nzd` 1500 / 7500, SG `sgd` 1000 / 5000 (monthly / yearly). Trial: 7 days, card required, once per account.
 - Stripe API version `2026-12-16.endive`, the one `stripe` 23.4.0 uses. Pin the package exactly (no `^`).
 - Lookup keys `premium_monthly`, `premium_yearly`. Tax code `txcd_10103000`. Prices tax-inclusive, `aud` as default currency.
+- Every Checkout Session sets `subscription_data.billing_mode.type` to `flexible`.
 - Every form works without JavaScript. No inline scripts or styles (the content security policy blocks them).
 - Database times are milliseconds since 1970. Stripe's are seconds: convert at the edge, in `billing.ts` only.
 - Payment status, amounts and dates come from Stripe, never from an event's contents or `src/config.ts`.
@@ -210,7 +211,7 @@ it("finds the amount in the customer's currency", async () => {
 
 - [x] **Step 5: Write `scripts/stripe-setup.ts`,** run with `node --env-file=.dev.vars scripts/stripe-setup.ts` (Node 22.18 or newer runs TypeScript directly). It imports `COUNTRIES`, so Stripe and the site start with the same amounts. Running it twice must create nothing new. It creates:
   - product "Llama Premium" with the tax code, and two recurring prices with the lookup keys and `currency_options` for `nzd` and `sgd`
-  - portal configuration `llama_portal=manage`: payment method update, invoice history, cancel `at_period_end`, and switching between the two prices with `proration_behavior: "always_invoice"`, `schedule_at_period_end.conditions: [{ type: "shortening_interval" }]` and `trial_update_behavior: "continue_trial"`
+  - portal configuration `llama_portal=manage`: payment method update, invoice history, cancel `at_period_end`, and switching between the two prices with `proration_behavior: "always_invoice"`, `billing_cycle_anchor: "now"`, `schedule_at_period_end.conditions: [{ type: "shortening_interval" }]` and `trial_update_behavior: "continue_trial"`
   - portal configuration `llama_portal=cancel_now`: cancel with `mode: "immediately"`, `proration_behavior: "none"`
 
 - [x] **Step 6: Write `scripts/check-test-clock.ts`.** It creates a test clock and a customer on it, then prints a Checkout URL for a yearly plan with a 7-day trial.
@@ -340,7 +341,7 @@ CREATE INDEX billing_by_period ON billing (status, current_period_end);
 
 ```ts
 it("asks Stripe for exactly what the page showed", async () => {
-  const stripe = fakeStripe(), { cookie } = await signIn();
+  const stripe = fakeStripe(), { user, cookie } = await signIn();
   const response = await post("/premium/checkout", { plan: "yearly", country: "AU" }, { cookie, headers: { "cf-ipcountry": "SG" } });
   expect(response.status).toBe(303);
   expect(response.headers.get("location")).toMatch(/^https:\/\/checkout\.stripe\.com\//);
@@ -349,6 +350,7 @@ it("asks Stripe for exactly what the page showed", async () => {
     mode: "subscription", currency: "aud", billing_address_collection: "required", payment_method_collection: "always",
     "allowed_payment_method_types[0]": "card", "allowed_payment_method_types[1]": "link",
     "adaptive_pricing[enabled]": "false", "subscription_data[trial_period_days]": "7",
+    "subscription_data[billing_mode][type]": "flexible", "subscription_data[metadata][user_id]": user.id,
   });
 });
 ```
@@ -363,6 +365,8 @@ it("asks Stripe for exactly what the page showed", async () => {
   - An open session from another tab is expired first. If it was paid in the meantime (expiring fails and a sync finds a subscription), no new session is created. *(Review Focus 2)*
   - Welcome: a finished session syncs, then redirects to the trip. With no trip, a deleted trip or someone else's trip, it shows the welcome page with status 200. *(Review Focus 4)*
   - Welcome: another person's session, or an invalid ID, gives 404 and syncs nothing. An unfinished session redirects to `/premium`.
+  - The webhook arriving before the person returns, and the welcome page loaded twice, both give the same single row and the same page.
+  - `POST /premium/checkout` repeated after the purchase has finished redirects to `/premium` with no new session.
   - Welcome: if the sync fails, status 200 with "Premium will appear shortly".
   - The content security policy's `form-action` lists `https://checkout.stripe.com` and `https://billing.stripe.com`.
 
@@ -521,7 +525,7 @@ it("asks Stripe for exactly what the page showed", async () => {
 - [ ] **Step 2: Run** `npm test -- dev`. Expected: FAIL.
 - [ ] **Step 3: Implement** the routes and one plain page with both forms.
 - [ ] **Step 4: Fix the release order.** `deploy` updates the database, then publishes. `deploy:first` publishes, then updates the database, for the very first release only. Add `stripe:listen`, which forwards exactly `WEBHOOK_EVENTS` to `localhost:8787/stripe/webhook`. Add `SITE_URL` to `wrangler.jsonc`.
-- [ ] **Step 5: Update the README:** the features table, `deploy:first`, the new files, and "Sell Premium" steps for the sandbox and then live. Cover the setup script, webhook address, events and API version, then each Dashboard-only setting in "Stripe setup": payment methods, retries, emails (linking to `/premium`), card statement name, branding, Adaptive Pricing off, and the one-subscription limit redirecting to `/premium`. Add the owner's launch checklist from "Before charging real customers". Note that deleting a test clock deletes its customer, so use a new email address afterwards.
+- [ ] **Step 5: Update the README:** the features table, `deploy:first`, the new files, and "Sell Premium" steps for the sandbox and then live. Cover the setup script, webhook address, events and API version, then each Dashboard-only setting in "Stripe setup": payment methods, retries, emails (linking to `/premium`), card statement name, branding, Adaptive Pricing off, and the one-subscription limit redirecting to `/premium`. For live, add tax threshold monitoring (head office address and product tax category; it doesn't cover Australia, the home country) and automatic card updates. Add the owner's launch checklist from "Before charging real customers". Note that deleting a test clock deletes its customer, so use a new email address afterwards.
 - [ ] **Step 6: Run** `npm test && npm run check`. Expected: PASS.
 - [ ] **Step 7: Commit** as `docs: explain Stripe setup and releases`.
 
@@ -533,6 +537,7 @@ Needs the owner's Stripe sandbox. Follow the new README from the start, so this 
 
 - [ ] **Through Checkout:** the first list in the spec's "Testing". Include the traveller check with `test+location_SG@example.com`, and confirm bank debits aren't offered.
 - [ ] **With test clocks:** the second list, running the email job from `/dev` at matching times.
+- [ ] **Switch monthly to yearly** part way through a month: a full year starts that day at the full yearly price, less credit for the unused month. Repeat during a trial and confirm the trial continues and nothing is charged. If `billing_cycle_anchor: "now"` ends the trial, stop and tell the owner.
 - [ ] **Cancel while a payment is failing:** move the clock forward another 3 weeks and confirm no further charge was attempted.
 - [ ] **One-subscription limit:** confirm whether Stripe's own setting blocks a second subscription during a trial.
 - [ ] **Stripe's trial reminder:** check whether it arrives from the sandbox. If not, describe it in the demo.

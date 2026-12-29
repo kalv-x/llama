@@ -1,6 +1,6 @@
 # Premium subscriptions for Llama
 
-Status: **approved by the owner**, 29 December 2026. Not built yet. An earlier draft was checked by a separate reviewer. This version was then checked against Stripe's [SaaS subscriptions guide](https://docs.stripe.com/get-started/use-cases/saas-subscriptions).
+Status: **approved by the owner**, 29 December 2026. Not built yet. An earlier draft was checked by a separate reviewer. This version was then checked against Stripe's [SaaS subscriptions guide](https://docs.stripe.com/get-started/use-cases/saas-subscriptions), and against Stripe's implementation planner.
 
 Decided by the owner: hosted Checkout; keep every feature on the sales pages; keep A$59 a year; launch in Australia, New Zealand and Singapore, at NZ$15 or NZ$75 and S$10 or S$50; only cards, Apple Pay, Google Pay and Link at launch; Adaptive Pricing off for launch; a reminder 1 day before a trial ends; both Stripe's and Llama's sign-up emails on for the demo.
 
@@ -86,7 +86,7 @@ The example shows Australia. Changing country reloads the page with that country
 
 ## How it works
 
-1. `POST /premium/checkout` receives the plan and the country, creates a Stripe customer if this person has none, creates a Checkout Session in that country's currency and redirects to it.
+1. `POST /premium/checkout` receives the plan and the country, creates a Stripe customer if this person has none, creates a Checkout Session in that country's currency and redirects to it. The subscription carries the person's Llama user ID, so it can be traced if records ever disagree.
 2. Stripe returns them to `/premium/welcome` with the session ID. Llama checks that the session belongs to the signed-in person, syncs the subscription, then shows the trip they came from or a short welcome.
 3. `POST /stripe/webhook` hears about later changes and runs the same sync.
 4. `POST /premium/manage` opens the Stripe customer portal, or its cancellation page, and returns to `/premium`.
@@ -221,7 +221,7 @@ For the owner's accountant to confirm. Unlike the UK and EU, all three countries
 | New Zealand | [NZ$60,000](https://www.ird.govt.nz/gst/gst-for-overseas-businesses/supplying-remote-services-into-new-zealand) of sales to customers there |
 | Singapore | [S$1 million worldwide and S$100,000](https://www.iras.gov.sg/taxes/goods-services-tax-(gst)/gst-and-digital-economy/overseas-businesses) to consumers there |
 
-So launch uses standard Checkout, without Managed Payments. Track sales by country, and review tax well before reaching any threshold. New Zealand is likely to matter first of the two overseas countries.
+So launch uses standard Checkout, without Managed Payments. Track sales by country, and review tax well before reaching any threshold. Stripe's free [threshold monitoring](https://docs.stripe.com/tax/monitoring) emails the owner as sales near a limit, but doesn't cover the home country, so track Australia's separately. New Zealand is likely to matter first of the two overseas countries.
 
 ## AI plan limits
 
@@ -238,7 +238,8 @@ The README gets step-by-step instructions, for the sandbox and then live:
 - **Product:** one "Llama Premium" product, with a software-as-a-service tax code for personal use (`txcd_10103000`), which Managed Payments accepts. Two prices, monthly and yearly, each with A$, NZ$ and S$ amounts and A$ as the default currency, tax-inclusive, with the lookup keys above.
 - **Webhook:** `checkout.session.completed`; `customer.subscription.created`, `.updated` and `.deleted`; `invoice.paid` and `invoice.payment_failed`, which Stripe's guide lists as the minimum along with `checkout.session.completed`; and the `subscription_schedule` events, which report plan switches waiting to happen. All of them run the same sync.
 - **API version:** fix one version in the code and on the webhook. Since `2025-03-31.basil`, `current_period_end` is on the [subscription item](https://docs.stripe.com/changelog/basil/2025-03-31/deprecate-subscription-current-period-start-and-end), not the subscription.
-- **Portal:** update card, see invoices, cancel at the end of the period (straight away if a payment has failed, which needs a second portal configuration), and switch plan. Monthly to yearly applies now with credit for unused time; yearly to monthly applies at the end of the year. By default, switching during a trial ends the trial and charges straight away. Set `trial_update_behavior` to `continue_trial` so it doesn't.
+- **Billing mode:** `flexible`, set explicitly on each Checkout Session, so a change in Stripe's default can't change how people are charged.
+- **Portal:** update card, see invoices, cancel at the end of the period (straight away if a payment has failed, which needs a second portal configuration), and switch plan. Monthly to yearly applies now: a full new year starts that day, with credit for unused time. This needs `billing_cycle_anchor` set to `now`, because Stripe's flexible billing otherwise [keeps the old billing date](https://docs.stripe.com/billing/subscriptions/billing-mode/compare); yearly to monthly applies at the end of the year. By default, switching during a trial ends the trial and charges straight away. Set `trial_update_behavior` to `continue_trial` so it doesn't.
 - **Failed payments:** use Smart Retries, with up to 8 tries in 2 weeks (Stripe's default for new accounts), then cancel.
 - **Emails from Stripe:** receipts, failed payments and [payments that need the customer's approval](https://docs.stripe.com/billing/revenue-recovery/customer-emails) on. Trial reminders on for the demo only. Upcoming renewals off (see "Emails").
 - **Name on card statements:** 10 characters or fewer, such as LLAMA, so Stripe can add its "trial over" wording to the first charge.
@@ -269,12 +270,13 @@ Automated tests cover the Premium rule for each status, sync (repeated, out of o
 By hand in the sandbox, in two groups:
 
 - **Through Checkout, in real time:** buy each plan from each country, resubscribe without a trial, close Checkout without paying, try to subscribe twice (including during a trial), and buy once with Link. Also buy from Australia as a customer Stripe places in Singapore, using an email like `test+location_SG@example.com`, and check that Checkout still shows A$.
-- **With test clocks, to move time forward:** let a trial convert, renew, fail a payment and recover, fail until cancelled, cancel while a payment is failing, cancel normally, switch both ways, switch during a trial, and have a renewal that needs the customer's approval. Stripe doesn't send approval emails from a sandbox, so approve that one on the invoice's Stripe page.
+- **With test clocks, to move time forward:** let a trial convert, renew, fail a payment and recover, fail until cancelled, cancel while a payment is failing, cancel normally, switch both ways (monthly to yearly part way through a month must start a full year that day), switch during a trial without ending it, and have a renewal that needs the customer's approval. Stripe doesn't send approval emails from a sandbox, so approve that one on the invoice's Stripe page.
 
 ## Before charging real customers (owner)
 
 - **Recommended:** finish optimised routes and offline trips, or label them "coming soon" on the sales pages. The same goes for "Invite friends" and the day map in the Free list. Charging for features that don't exist yet risks refunds, disputes and misleading-advertising complaints. This doesn't hold up building or sandbox testing.
 - A verified Stripe account with two-step authentication, and a bank account for payouts.
+- In Stripe: tax threshold monitoring on, which needs the head office address, and automatic card updates on.
 - **Decide what a refund or dispute does to Premium.** Until then, someone who is refunded or disputes a charge keeps Premium unless the owner also cancels their subscription. Ending it automatically means also listening for `charge.refunded` and `charge.dispute.created`.
 - An accountant's advice on GST in all three countries.
 - The text for terms, a privacy policy and a refund policy. Llama has none of these today. The build adds the pages and footer links, and Checkout must not go live with them empty.
