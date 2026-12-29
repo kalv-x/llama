@@ -8,7 +8,7 @@ A trip planner. People sign in with their email, say where they're going and whe
 |---|---|---|
 | Unlimited trips, editing, blank trips | Free | Yes |
 | 5 AI plans a month | Free | Yes |
-| Unlimited AI plans (up to 10 a day) | Premium | Yes |
+| 10 AI plans a day | Premium | Yes |
 | Open a day in Google Maps | Premium | Yes |
 | Map of each day, inviting friends | Free | Placeholder |
 | Optimised routes, offline trips | Premium | Placeholder |

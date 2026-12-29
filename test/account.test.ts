@@ -9,9 +9,9 @@ import {
 } from "./helpers";
 
 const CHANGE_CARD = 'action="/account/card"';
-const CANCEL = '<a class="button quiet" href="/account/cancel">Cancel Premium</a>';
+const CANCEL = '<a href="/account/cancel">Cancel Premium</a>';
 const FAILED = "We couldn't take your payment. Change your card to keep Premium.";
-const LOST = "We couldn't take your payment. Change your card to get Premium back.";
+const LOST = "We couldn't take your payment, so Premium is off. Change your card to get it back.";
 
 let stripe: FakeStripe;
 let user: User;
@@ -31,8 +31,14 @@ const visit = (path: string, o: Parameters<typeof readPage>[1] = {}) => readPage
 /** Someone with a subscription that the database has heard about. */
 const subscriber = (o?: Record<string, unknown>, country?: CountryCode) => subscribe(stripe, user, o, country);
 
+/** The names of the panels, and the tag on the first one. */
+const panels = ({ main }: Page) => [...main.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]);
+const tag = ({ main }: Page) => main.match(/<span class="status[^"]*">([^<]*)<\/span>/)?.[1];
+
 /** They can look after what they have, and nothing is for sale. */
-function expectSubscriber({ main, text }: Page) {
+function expectSubscriber(page: Page) {
+  const { main, text } = page;
+  expect(panels(page)).toEqual(["Premium", "Card", "Receipts"]);
   expect(main).toContain(CHANGE_CARD);
   expect(main).toContain("Change card</button>");
   for (const offer of ["/premium/checkout", 'href="/premium', 'type="radio"', "<select"]) expect(main).not.toContain(offer);
@@ -40,7 +46,10 @@ function expectSubscriber({ main, text }: Page) {
 }
 
 /** They have nothing to manage, and one way to get Premium. */
-function expectNone({ main, text }: Page) {
+function expectNone(page: Page) {
+  const { main, text } = page;
+  expect(panels(page)).toEqual(["Premium", "Card", "Receipts"]);
+  expect(text).toContain("Card No card in use.");
   expect(main).not.toContain(CHANGE_CARD);
   expect(main).toContain('<a class="button" href="/premium">Get Premium</a>');
   expect(text).not.toMatch(/\$\d|null|undefined|NaN/);
@@ -51,7 +60,9 @@ describe("the Account page", () => {
     const page = await visit("/account");
     expect(page.html).toContain("<title>Account | Llama</title>");
     expect(page.main).toContain("<h1>Account</h1>");
-    expect(page.text).toContain("mia@example.com");
+    expect(page.text).toContain("M Account mia@example.com");
+    expect(page.main).toContain('<span class="avatar" aria-hidden="true">M</span>');
+    expect(page.main).toMatch(/<form method="post" action="\/logout"><button[^>]*>Sign out<\/button><\/form>/);
   });
 
   it("signs people in first, then brings them back", async () => {
@@ -88,7 +99,7 @@ describe("the Account page", () => {
     expect(stripe.calls.filter((c) => c.path === "/v1/subscriptions")).toEqual([]);
     const page = await visit("/account?updated=1");
     expectSubscriber(page);
-    expect(page.text).toContain("You're on the yearly plan");
+    expect(page.text).toContain("Plan Yearly");
     expect((await getBilling(env, user.id))!.status).toBe("active");
   });
 
@@ -105,6 +116,8 @@ describe("someone without a subscription", () => {
     const page = await visit("/account");
     expectNone(page);
     expect(page.text).toContain("You're on the free plan.");
+    expect(page.text).toContain("Receipts No receipts yet.");
+    expect(tag(page)).toBe("Not active");
   });
 
   it.each([null, "incomplete"])("is on the free plan if one never began (%s)", async (status) => {
@@ -113,6 +126,8 @@ describe("someone without a subscription", () => {
     const page = await visit("/account");
     expectNone(page);
     expect(page.text).toContain("You're on the free plan.");
+    expect(page.text).toContain("Receipts No receipts yet.");
+    expect(tag(page)).toBe("Not active");
   });
 
   it("is told when Premium ended, where they live", async () => {
@@ -121,13 +136,14 @@ describe("someone without a subscription", () => {
     await subscriber({ status: "canceled", cancel_at: IN_A_WEEK, ended_at }, "NZ");
     const page = await visit("/account");
     expectNone(page);
-    expect(page.text).toContain("Premium ended 28 December.");
+    expect(page.text).toContain("Premium ended 28 December");
+    expect(tag(page)).toBe("Ended");
     expect(page.text).not.toContain("free plan");
   });
 
   it("is told the year too if that was long ago", async () => {
     await subscriber({ status: "canceled", ended_at: Date.UTC(2025, 0, 5) / 1000 });
-    expect((await visit("/account")).text).toContain("Premium ended 5 January 2025.");
+    expect((await visit("/account")).text).toContain("Premium ended 5 January 2025");
   });
 
   it.each([null, IN_A_WEEK * 1000])("is told that Premium ended without a date if it isn't known (%s)", async (cancel_at) => {
@@ -136,7 +152,9 @@ describe("someone without a subscription", () => {
     await editBilling({ cancel_at });
     const page = await visit("/account");
     expectNone(page);
-    expect(page.text).toContain("Premium ended.");
+    expect(tag(page)).toBe("Ended");
+    expect(page.text).toContain("You're on the free plan.");
+    expect(page.text).not.toContain("5 January");
   });
 });
 
@@ -145,7 +163,8 @@ describe("what a subscriber sees", () => {
     await subscriber({ status: "trialing", periodEnd: IN_A_WEEK });
     const page = await visit("/account");
     expectSubscriber(page);
-    expect(page.text).toContain("Your trial ends 5 January, then A$59 a year.");
+    expect(tag(page)).toBe("Free trial");
+    expect(page.text).toContain("Plan Yearly A$59 a year First payment 5 January Switch to monthly");
     expect(page.main).toContain(CANCEL);
   });
 
@@ -153,24 +172,25 @@ describe("what a subscriber sees", () => {
     await subscriber();
     const page = await visit("/account");
     expectSubscriber(page);
-    expect(page.text).toContain("You're on the yearly plan, A$59 a year. It renews on 5 January 2028.");
-    expect(page.text).toContain("about A$5 a month");
+    expect(tag(page)).toBe("Active");
+    expect(page.text).toContain("Plan Yearly A$59 a year Next payment 5 January 2028 Switch to monthly");
+    expect(page.text).not.toContain("a month");
     expect(page.main).toContain(CANCEL);
   });
 
   it("active, monthly", async () => {
     await subscriber({ plan: "monthly", currency: "nzd", periodEnd: IN_A_WEEK }, "NZ");
     const page = await visit("/account");
-    expect(page.text).toContain("You're on the monthly plan, NZ$15 a month. It renews on 5 January.");
-    expect(page.text).not.toContain("about");
+    expect(page.text).toContain("Plan Monthly NZ$15 a month Next payment 5 January Yearly saves you NZ$105 a year.");
   });
 
   it.each([["active", NEXT_YEAR], ["trialing", IN_A_WEEK]])("cancelled but still running (%s)", async (status, periodEnd) => {
     await subscriber({ status, periodEnd, cancel_at: IN_A_WEEK });
     const page = await visit("/account");
     expectSubscriber(page);
-    expect(page.text).toContain("Premium ends 5 January.");
-    expect(page.text).not.toMatch(/renews|A\$/);
+    expect(tag(page)).toBe("Cancelled");
+    expect(page.text).toContain("Plan Yearly Premium ends 5 January Keep Premium");
+    expect(page.text).not.toMatch(/payment|A\$/);
     expect(page.main).not.toContain("Cancel Premium");
   });
 
@@ -179,8 +199,9 @@ describe("what a subscriber sees", () => {
     switching(stripe, subscription, "monthly", IN_A_WEEK);
     const page = await visit("/account?updated=1");
     expectSubscriber(page);
-    expect(page.text).toContain("Yearly until 5 January, then A$12 a month.");
-    expect(page.text).not.toMatch(/renews|trial/);
+    expect(tag(page)).toBe("Active");
+    expect(page.text).toContain("Plan Yearly Next plan Monthly A$12 a month from 5 January Keep yearly");
+    expect(page.text).not.toMatch(/payment|trial|A\$59/);
     expect(page.main).toContain(CANCEL);
   });
 
@@ -188,7 +209,8 @@ describe("what a subscriber sees", () => {
     const subscription = await subscriber({ status: "trialing", periodEnd: IN_A_WEEK });
     switching(stripe, subscription, "monthly", IN_A_WEEK);
     const page = await visit("/account?updated=1");
-    expect(page.text).toContain("Yearly until 5 January, then A$12 a month. Your free trial runs until 5 January.");
+    expect(tag(page)).toBe("Free trial");
+    expect(page.text).toContain("Plan Yearly Next plan Monthly A$12 a month from 5 January Keep yearly");
     expect(page.text).not.toContain("A$59");
   });
 
@@ -196,7 +218,16 @@ describe("what a subscriber sees", () => {
     const subscription = await subscriber({ status: "trialing", periodEnd: IN_A_WEEK });
     switching(stripe, subscription, "monthly", NEXT_YEAR);
     const page = await visit("/account?updated=1");
-    expect(page.text).toContain("Yearly until 5 January 2028, then A$12 a month. Your trial ends 5 January, then A$59 a year.");
+    expect(tag(page)).toBe("Free trial");
+    expect(page.text).toContain("Plan Yearly A$59 a year First payment 5 January Next plan Monthly A$12 a month from 5 January 2028");
+  });
+
+  it("switching before the trial ends", async () => {
+    const subscription = await subscriber({ status: "trialing", periodEnd: IN_A_WEEK });
+    switching(stripe, subscription, "monthly", IN_A_WEEK - 86_400);
+    const page = await visit("/account?updated=1");
+    expect(page.text).toContain("Plan Yearly First payment 5 January Next plan Monthly A$12 a month from 4 January");
+    expect(page.text).not.toContain("A$59");
   });
 
   it.each(["past_due", "unpaid", "paused"])("a payment has failed (%s)", async (status) => {
@@ -207,7 +238,9 @@ describe("what a subscriber sees", () => {
       const page = await visit("/account");
       expectSubscriber(page);
       // Only someone whose payment is being retried still has Premium to keep.
-      expect(page.text).toContain(status === "past_due" ? FAILED : LOST);
+      expect(page.main).toContain(`<p class="problem" role="alert">${status === "past_due" ? FAILED : LOST}</p>`);
+      expect(page.text).toContain("You won't be charged when you change your card.");
+      expect(tag(page)).toBe("Payment failed");
       expect(page.main).toContain(CANCEL);
     }
   });
@@ -217,16 +250,15 @@ describe("what a subscriber sees", () => {
     await editBilling({ amount: 4900 });
     const { text } = await visit("/account");
     expect(text).toContain("A$49 a year");
-    expect(text).toContain("about A$4 a month");
     expect(text).not.toContain("A$59");
   });
 
   it("dates where they live and the currency they pay, wherever they are", async () => {
     const late = Date.UTC(2027, 0, 4, 14) / 1000;
     await subscriber({ status: "trialing", currency: "sgd", periodEnd: late }, "SG");
-    expect((await visit("/account", from("AU"))).text).toContain("Your trial ends 4 January, then S$50 a year.");
+    expect((await visit("/account", from("AU"))).text).toContain("S$50 a year First payment 4 January");
     await editBilling({ country: "AU" });
-    expect((await visit("/account", from("SG"))).text).toContain("Your trial ends 5 January, then S$50 a year.");
+    expect((await visit("/account", from("SG"))).text).toContain("S$50 a year First payment 5 January");
   });
 
   it("nothing for sale, whatever the address says", async () => {
@@ -240,22 +272,23 @@ describe("what a subscriber sees", () => {
     const nothing = { plan: null, amount: null, currency: null, current_period_end: null };
 
     it.each<[string, Record<string, string | number | null>, string]>([
-      ["trialing", nothing, "You're on a free trial."],
-      ["trialing", { current_period_end: null }, "You're on a free trial, then A$59 a year."],
-      ["trialing", { plan: null }, "Your trial ends 5 January 2028."],
-      ["trialing", { amount: null }, "Your trial ends 5 January 2028, then the yearly plan starts."],
-      ["trialing", { currency: null }, "Your trial ends 5 January 2028, then the yearly plan starts."],
-      ["active", nothing, "You have Premium."],
-      ["active", { plan: null }, "You have Premium. It renews on 5 January 2028."],
-      ["active", { amount: null }, "You're on the yearly plan. It renews on 5 January 2028."],
-      ["active", { currency: null }, "You're on the yearly plan. It renews on 5 January 2028."],
-      ["active", { current_period_end: null }, "You're on the yearly plan, A$59 a year."],
-      ["active", { ...nothing, cancel_at: NEXT_YEAR * 1000 }, "Premium ends 5 January 2028."],
-      ["active", { ...nothing, next_change_at: NEXT_YEAR * 1000 }, "Your current plan runs until 5 January 2028, then a new plan starts."],
-      ["active", { next_change_at: NEXT_YEAR * 1000 }, "Yearly until 5 January 2028, then a new plan starts."],
-      ["active", { next_change_at: NEXT_YEAR * 1000, next_plan: "monthly" }, "Yearly until 5 January 2028, then the monthly plan starts."],
+      ["trialing", nothing, "Plan Not known First payment Not known"],
+      ["trialing", { current_period_end: null }, "Plan Yearly A$59 a year First payment Not known"],
+      ["trialing", { plan: null }, "Plan Not known First payment 5 January 2028"],
+      ["trialing", { amount: null }, "Plan Yearly First payment 5 January 2028"],
+      ["trialing", { currency: null }, "Plan Yearly First payment 5 January 2028"],
+      ["active", nothing, "Plan Not known Next payment Not known"],
+      ["active", { plan: null }, "Plan Not known Next payment 5 January 2028"],
+      ["active", { amount: null }, "Plan Yearly Next payment 5 January 2028"],
+      ["active", { currency: null }, "Plan Yearly Next payment 5 January 2028"],
+      ["active", { current_period_end: null }, "Plan Yearly A$59 a year Next payment Not known"],
+      ["active", { ...nothing, cancel_at: NEXT_YEAR * 1000 }, "Plan Not known Premium ends 5 January 2028"],
+      ["active", { ...nothing, next_change_at: NEXT_YEAR * 1000 }, "Plan Not known Next plan Not known From 5 January 2028 Keep my plan"],
+      ["active", { next_change_at: NEXT_YEAR * 1000 }, "Plan Yearly Next plan Not known From 5 January 2028"],
+      ["active", { next_change_at: NEXT_YEAR * 1000, next_plan: "monthly" }, "Plan Yearly Next plan Monthly From 5 January 2028"],
+      ["active", { next_plan: "monthly", next_amount: 1200 }, "Plan Yearly Next plan Monthly A$12 a month Keep yearly"],
       ["active", { ...nothing, next_change_at: NEXT_YEAR * 1000, next_plan: "monthly", next_amount: 1200 },
-        "Your current plan runs until 5 January 2028, then the monthly plan starts."],
+        "Plan Not known Next plan Monthly From 5 January 2028"],
       ["past_due", nothing, FAILED],
     ])("(%s, %o) says what is", async (status, changes, expected) => {
       await subscriber({ status });
@@ -265,5 +298,47 @@ describe("what a subscriber sees", () => {
       expect(page.text).toContain(expected);
       if (changes.amount === null || changes.plan === null || changes.currency === null) expect(page.text).not.toMatch(/\$\d/);
     });
+  });
+
+  describe("the next payment's amount", () => {
+    const withBalance = async (balance: number | null, o: Record<string, unknown> = {}) => {
+      const subscription = await subscriber(o);
+      Object.assign(stripe.customers[0], { balance });
+      return subscription;
+    };
+
+    it.each<[string, number, Record<string, unknown>, string]>([
+      ["credit", -1000, {}, "Next payment 5 January 2028 A$49 after credit"],
+      ["credit during a trial", -1000, { status: "trialing", periodEnd: IN_A_WEEK }, "First payment 5 January A$49 after credit"],
+      ["credit that covers all of it", -8000, {}, "Next payment 5 January 2028 A$0 after credit"],
+      ["something they owe from before", 500, {}, "Next payment 5 January 2028 A$64, with A$5 you owe"],
+    ])("is there if it isn't the plan's price: %s", async (_, balance, o, expected) => {
+      await withBalance(balance, o);
+      expect((await visit("/account")).text).toContain(expected);
+    });
+
+    it("isn't there if it's the same, or can't be known", async () => {
+      const subscription = await withBalance(0);
+      const plain = "Next payment 5 January 2028 Switch to monthly";
+      expect((await visit("/account")).text).toContain(plain);
+      // Credit in a currency they no longer pay in.
+      Object.assign(stripe.customers[0], { balance: -1000, currency: "nzd" });
+      expect((await visit("/account")).text).toContain(plain);
+      // A bill that is about to be charged takes the credit first.
+      Object.assign(stripe.customers[0], { currency: "aud" });
+      stripe.addDraft(subscription, 5900);
+      expect((await visit("/account")).text).not.toContain("credit");
+      stripe.fail("/v1/invoices", 500);
+      expect((await visit("/account")).text).not.toContain("credit");
+    });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["trialing", { periodEnd: IN_A_WEEK }], ["active", {}], ["active", { plan: "monthly" }], ["active", { cancel_at: IN_A_WEEK }], ["past_due", {}],
+  ])("says no amount twice (%s, %o)", async (status, o) => {
+    const subscription = await subscriber({ status, ...o });
+    if (status === "past_due") stripe.addInvoice({ customer: subscription.customer, subscription: subscription.id, status: "open", amount_due: 5900 });
+    const amounts = (await visit("/account")).text.match(/A\$[\d.]+/g) ?? [];
+    expect(amounts).toEqual([...new Set(amounts)]);
   });
 });

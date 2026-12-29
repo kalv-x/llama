@@ -108,6 +108,9 @@ export function fakeStripe(): FakeStripe {
       const created = rest.created ?? now();
       const id = rest.id ?? newId("sub");
       const trialEnd = status === "trialing" ? periodEnd ?? created + TRIAL_DAYS * 86_400 : null;
+      // Stripe gives a customer the currency of the first thing they buy, and keeps it.
+      const buyer = fake.customers.find((c) => c.id === customer);
+      if (buyer) buyer.currency ??= currency;
       const subscription: Obj = {
         id, object: "subscription", customer, status, currency, created, metadata: {},
         cancel_at: null, cancel_at_period_end: false, ended_at: null, schedule: null, default_payment_method: null, latest_invoice: null, billing_mode: { type: "flexible" },
@@ -126,10 +129,13 @@ export function fakeStripe(): FakeStripe {
     },
     addInvoice({ paid_at = now(), subscription, ...rest }) {
       const id = rest.id ?? newId("in");
-      if (subscription) byId(fake.subscriptions, subscription, "subscription").latest_invoice = id;
+      const whose = subscription && byId(fake.subscriptions, subscription, "subscription");
+      if (whose) whose.latest_invoice = id;
+      const amount = rest.amount_due ?? rest.amount_paid ?? 0;
       return add(fake.invoices, {
         id, object: "invoice", status: "paid", currency: "aud", created: paid_at, status_transitions: { paid_at },
-        amount_due: rest.amount_paid ?? 0, total: rest.amount_due ?? rest.amount_paid ?? 0, amount_paid: 0, auto_advance: false,
+        amount_due: rest.amount_paid ?? 0, total: amount, amount_paid: 0, auto_advance: false,
+        lines: { object: "list", has_more: false, data: whose ? [lineOf(whose, amount)] : [] },
         parent: subscription ? { type: "subscription_details", subscription_details: { subscription } } : null,
         invoice_pdf: `https://pay.stripe.com/invoice/acct_fake/${id}/pdf`,
         hosted_invoice_url: `https://invoice.stripe.com/i/acct_fake/${id}`, ...rest,
@@ -147,7 +153,7 @@ export function fakeStripe(): FakeStripe {
     enterCard(session, last4 = "4444") {
       if (session.mode !== "setup" || session.status !== "open") throw new Error("Only an open session in setup mode takes a card");
       const card = add(fake.paymentMethods, {
-        id: newId("pm"), object: "payment_method", type: "card", customer: session.customer, card: { brand: "mastercard", last4 },
+        id: newId("pm"), object: "payment_method", type: "card", customer: session.customer, card: { brand: "mastercard", last4, exp_month: 12, exp_year: 2030 },
       });
       const intent = add(fake.setupIntents, {
         id: newId("seti"), object: "setup_intent", status: "succeeded", customer: session.customer, payment_method: card.id,
@@ -170,6 +176,11 @@ export function fakeStripe(): FakeStripe {
     const answered = new Promise<void>((resolve) => void (answer = resolve));
     holds.push({ route, answer, arrival, early });
     return { answered, arrive };
+  }
+
+  /** What an invoice says it's for: the time that this amount pays for. */
+  function lineOf({ items: { data: [item] } }: Obj, amount: number): Obj {
+    return { object: "line_item", amount, period: { start: item.current_period_start, end: item.current_period_end } };
   }
 
   /** Stripe leaves currency_options out unless it is asked to expand it. */
@@ -276,6 +287,10 @@ export function fakeStripe(): FakeStripe {
       const amount_due = Math.max(owed, 0);
       fake.addInvoice({
         customer: customer.id, subscription: subscription.id, currency: subscription.currency, total, amount_due, amount_paid: amount_due,
+        lines: { object: "list", has_more: false, data: [
+          // The credit for the rest of the old period, then the new one.
+          ...(prorated ? [{ ...lineOf(subscription, used - paid), period: { start: now(), end } }] : []), lineOf(subscription, amount),
+        ] },
       });
     }
     item.price = withoutOptions(price);
@@ -295,7 +310,7 @@ export function fakeStripe(): FakeStripe {
     if (route === "POST customers") {
       return add(fake.customers, {
         id: newId("cus"), object: "customer", created: now(), email: p.email ?? null,
-        name: p.name ?? null, metadata: p.metadata ?? {}, test_clock: p.test_clock ?? null,
+        name: p.name ?? null, metadata: p.metadata ?? {}, test_clock: p.test_clock ?? null, balance: 0, currency: null,
         invoice_settings: { default_payment_method: null },
       });
     }

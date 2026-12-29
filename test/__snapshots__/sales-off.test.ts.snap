@@ -347,7 +347,7 @@ exports[`pages while Premium isn't sold > /premium is as it was, signed in or no
 <main id="main" class="page">
 <div class="soon-page">
 <h1>Premium is coming soon</h1>
-<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get optimised routes, Google Maps export, offline trips and unlimited AI plans.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, Google Maps directions, optimised routes and offline trips.</p>
 <p class="actions">
 <a class="button" href="/trips">My trips</a>
 <a href="/pricing">Compare Free and Premium</a>
@@ -392,7 +392,7 @@ exports[`pages while Premium isn't sold > /premium is as it was, signed in or no
 <main id="main" class="page">
 <div class="soon-page">
 <h1>Premium is coming soon</h1>
-<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get optimised routes, Google Maps export, offline trips and unlimited AI plans.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, Google Maps directions, optimised routes and offline trips.</p>
 <p class="actions">
 <a class="button" href="/new">Plan a trip</a>
 <a href="/pricing">Compare Free and Premium</a>
@@ -442,7 +442,7 @@ exports[`pages while Premium isn't sold > /premium?feature=route is as it was, s
 <h1>Premium is coming soon</h1>
 <p class="lead">
 <strong>Optimise route</strong> is part of Premium. Put each day&#39;s stops in the order that means the least travelling.</p>
-<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get optimised routes, Google Maps export, offline trips and unlimited AI plans.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, Google Maps directions, optimised routes and offline trips.</p>
 <p class="actions">
 <a class="button" href="/trips">My trips</a>
 <a href="/pricing">Compare Free and Premium</a>
@@ -489,7 +489,7 @@ exports[`pages while Premium isn't sold > /premium?feature=route is as it was, s
 <h1>Premium is coming soon</h1>
 <p class="lead">
 <strong>Optimise route</strong> is part of Premium. Put each day&#39;s stops in the order that means the least travelling.</p>
-<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get optimised routes, Google Maps export, offline trips and unlimited AI plans.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, Google Maps directions, optimised routes and offline trips.</p>
 <p class="actions">
 <a class="button" href="/new">Plan a trip</a>
 <a href="/pricing">Compare Free and Premium</a>
@@ -553,18 +553,17 @@ exports[`pages while Premium isn't sold > /pricing is as it was, signed in or no
 <h2>Premium</h2>
 <p class="price">A$12 <span>a month</span>
 </p>
-<p class="or">or A$59 a year, which works out at about A$5 a month</p>
+<p class="or">or A$59 a year</p>
 <ul>
 <li>Everything in Free</li>
-<li>Unlimited AI plans, within fair use</li>
-<li>Optimised routes for each day</li>
-<li>Export to Google Maps</li>
-<li>Your trips offline</li>
+<li>10 AI plans a day</li>
+<li>Google Maps directions</li>
+<li>Optimised routes</li>
+<li>Offline trips</li>
 </ul>
-<p class="soon">Coming soon, with a 7-day free trial. You can&#39;t sign up for Premium yet.</p>
+<p class="soon">Coming soon, with a 7-day free trial.</p>
 </section>
 </div>
-<p>Fair use means up to 10 AI plans a day.</p>
 </main>
 <footer class="foot">
 <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
@@ -618,18 +617,17 @@ exports[`pages while Premium isn't sold > /pricing is as it was, signed in or no
 <h2>Premium</h2>
 <p class="price">A$12 <span>a month</span>
 </p>
-<p class="or">or A$59 a year, which works out at about A$5 a month</p>
+<p class="or">or A$59 a year</p>
 <ul>
 <li>Everything in Free</li>
-<li>Unlimited AI plans, within fair use</li>
-<li>Optimised routes for each day</li>
-<li>Export to Google Maps</li>
-<li>Your trips offline</li>
+<li>10 AI plans a day</li>
+<li>Google Maps directions</li>
+<li>Optimised routes</li>
+<li>Offline trips</li>
 </ul>
-<p class="soon">Coming soon, with a 7-day free trial. You can&#39;t sign up for Premium yet.</p>
+<p class="soon">Coming soon, with a 7-day free trial.</p>
 </section>
 </div>
-<p>Fair use means up to 10 AI plans a day.</p>
 </main>
 <footer class="foot">
 <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
@@ -672,7 +670,7 @@ exports[`pages while Premium isn't sold > the Premium page from a trip is as it 
 <h1>Premium is coming soon</h1>
 <p class="lead">
 <strong>Open in Google Maps</strong> is part of Premium. Send each day&#39;s stops to Google Maps, ready for directions.</p>
-<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get optimised routes, Google Maps export, offline trips and unlimited AI plans.</p>
+<p>Premium will be A$12 a month or A$59 a year, starting with a 7-day free trial. You&#39;ll get 10 AI plans a day, Google Maps directions, optimised routes and offline trips.</p>
 <p class="actions">
 <a class="button" href="/trips/TRIP_ID">Back to Kyoto</a>
 <a href="/pricing">Compare Free and Premium</a>

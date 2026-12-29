@@ -11,19 +11,19 @@ import {
 } from "./helpers";
 
 const LIST = "/v1/subscriptions";
-const CANCEL_LINK = '<a class="button quiet" href="/account/cancel">Cancel Premium</a>';
-const KEEP_FORM = '<form method="post" action="/account/keep"><button class="button">Keep Premium</button></form>';
-const CANCELLED = "Premium is cancelled. You won't be charged again.";
-const KEPT = "Your cancellation has been undone.";
+const CANCEL_LINK = '<a href="/account/cancel">Cancel Premium</a>';
+const KEEP_FORM = '<form method="post" action="/account/keep"><button class="button small">Keep Premium</button></form>';
+const CANCELLED = "Premium cancelled. You won't be charged again.";
+const KEPT = "You're keeping Premium.";
 const UNCHANGED = "There was nothing to change.";
-const FAILED = "We couldn't make that change. Nothing has changed.";
-const SWITCH_REMOVED = "We couldn't cancel Premium, but your change of plan has been called off. Try again in a minute.";
-const UNKNOWN = "We couldn't check whether that change went through. Check again in a minute.";
-const PARTLY = "Not everything is cancelled yet, so you could still be charged.";
-const SHOWN_AGAIN = "What cancelling does has changed since you opened this page. Check it below, then try again.";
+const FAILED = "That didn't work, so nothing has changed.";
+const SWITCH_REMOVED = "We couldn't cancel Premium, but your plan change was called off. Try again in a minute.";
+const UNKNOWN = "We couldn't check if that went through. Check again in a minute.";
+const PARTLY = "Not everything is cancelled, so you could still be charged.";
+const SHOWN_AGAIN = "What happens when you cancel has changed. Check it below, then try again.";
 const NOT_TAKEN = "Your next payment hasn't been taken yet, so Premium ends today and you won't be charged.";
 const NO_STATE = "We can't show your membership right now. Check again in a minute.";
-const NO_DETAILS = "We can't show your card and receipts right now. Try again in a minute.";
+const NO_CARD = "We can't show your card right now.", NO_RECEIPTS = "We can't show your receipts right now.";
 
 let stripe: FakeStripe;
 let user: User;
@@ -72,8 +72,8 @@ function expectLogged(...parts: string[]) {
 
 describe("cancelling", () => {
   it.each([
-    ["active", NEXT_YEAR, "Premium ends 5 January 2028."],
-    ["trialing", IN_A_WEEK, "Premium ends 5 January."],
+    ["active", NEXT_YEAR, "Premium ends 5 January 2028"],
+    ["trialing", IN_A_WEEK, "Premium ends 5 January"],
   ])("(%s) ends it with the period, and says so without a webhook", async (status, periodEnd, ends) => {
     const { id } = await subscriber({ status, periodEnd });
     const back = await cancel();
@@ -95,7 +95,7 @@ describe("cancelling", () => {
     expect((await row()).status).toBe("canceled");
     const page = await visit(back);
     expect(page.text).toContain(CANCELLED);
-    expect(page.text).toContain("Premium ended 29 December.");
+    expect(page.text).toContain("Premium ended 29 December");
     expect(page.main).toContain("Get Premium</a>");
   });
 
@@ -127,7 +127,7 @@ describe("cancelling", () => {
     const page = await visit(await cancel());
     expect(changes()).toEqual([]);
     expect(page.text).toContain(UNCHANGED);
-    expect(page.text).toContain("Premium ends 5 January 2028.");
+    expect(page.text).toContain("Premium ends 5 January 2028");
   });
 
   it.each(["active", "past_due"])("works when the button is pressed twice at once (%s)", async (status) => {
@@ -196,7 +196,7 @@ describe("cancelling", () => {
       stripe.fail(/release$/, 500);
       const page = await visit(await cancel());
       expect(page.text).toContain(FAILED);
-      expect(page.text).toContain("Yearly until 5 January 2028, then A$12 a month.");
+      expect(page.text).toContain("Plan Yearly Next plan Monthly A$12 a month from 5 January 2028");
       expect(subscription.cancel_at_period_end).toBe(false);
     });
 
@@ -206,8 +206,8 @@ describe("cancelling", () => {
       stripe.fail(`POST ${LIST}/${subscription.id}`, 400);
       const page = await visit(await cancel());
       expect(page.main).toContain(`<p class="problem" role="alert">${SWITCH_REMOVED}</p>`);
-      expect(page.text).not.toContain("Nothing has changed");
-      expect(page.text).toContain("You're on the yearly plan, A$59 a year. It renews on 5 January 2028.");
+      expect(page.text).not.toMatch(/nothing has changed/i);
+      expect(page.text).toContain("Plan Yearly A$59 a year Next payment 5 January 2028");
       expect(page.main).toContain(CANCEL_LINK);
     });
   });
@@ -219,12 +219,12 @@ describe("the page that confirms cancelling", () => {
 
   it.each<[string, Record<string, unknown>, CountryCode, string[]]>([
     ["a trial", { status: "trialing", periodEnd: IN_A_WEEK }, "AU",
-      ["You'll keep Premium until your trial ends on 5 January. You won't be charged."]],
+      ["You'll keep Premium until 5 January. You won't be charged. Your trips"]],
     ["a paid period, in their currency", { currency: "nzd", plan: "monthly", periodEnd: IN_A_WEEK }, "NZ",
-      ["Your monthly plan, NZ$15 a month, won't renew. You'll keep Premium until 5 January, and you won't be charged again."]],
+      ["Cancel Premium? You'll keep Premium until 5 January. You won't be charged again. Your trips stay in your account. Cancel Premium Keep Premium"]],
     // Already 5 January in Auckland, but not in Singapore.
-    ["where they live (NZ)", { periodEnd: Date.UTC(2027, 0, 4, 14) / 1000 }, "NZ", ["until 5 January,"]],
-    ["where they live (SG)", { periodEnd: Date.UTC(2027, 0, 4, 14) / 1000 }, "SG", ["until 4 January,"]],
+    ["where they live (NZ)", { periodEnd: Date.UTC(2027, 0, 4, 14) / 1000 }, "NZ", ["until 5 January."]],
+    ["where they live (SG)", { periodEnd: Date.UTC(2027, 0, 4, 14) / 1000 }, "SG", ["until 4 January."]],
     ["a failed payment", { status: "past_due" }, "AU",
       ["We couldn't take your last payment, so Premium ends today. We won't try your card again."]],
     ...["unpaid", "paused"].map((status) => [`someone who has already lost Premium (${status})`, { status }, "AU",
@@ -243,7 +243,7 @@ describe("the page that confirms cancelling", () => {
 
   it("says that a waiting change of plan won't happen", async () => {
     switching(stripe, await subscriber(), "monthly", NEXT_YEAR);
-    expect((await visit("/account/cancel")).text).toContain("Your change to the monthly plan won't happen either.");
+    expect((await visit("/account/cancel")).text).toContain("You won't move to the monthly plan.");
   });
 
   it("goes by what Stripe says now", async () => {
@@ -290,8 +290,8 @@ describe("just after a new bill is made, before it's charged", () => {
     stripe.chargeDrafts();
     const after = await visit(back);
     expect(after.text).toContain(CANCELLED);
-    expect(after.text).toContain("Premium ended 29 December.");
-    expect(after.text).not.toContain("Download receipt");
+    expect(after.text).toContain("Premium ended 29 December");
+    expect(after.text).not.toContain("Download");
   });
 
   it("treats an open bill the same way", async () => {
@@ -377,13 +377,13 @@ describe("with two live subscriptions", () => {
   it("cancels both, each in its own way, after saying so", async () => {
     const [a, b] = await two({}, { status: "past_due" });
     const page = await visit("/account/cancel");
-    expect(page.text).toContain("You'll keep Premium until 5 January 2028, and you won't be charged again.");
+    expect(page.text).toContain("You'll keep Premium until 5 January 2028. You won't be charged again.");
     expect(page.text).toContain("You also have another subscription. It ends today, and you won't be charged for it again.");
     const back = await cancel(page.hidden("<form").shown);
     expect(changes()).toEqual([`POST subscriptions/${a.id} cancel_at_period_end=true`, `DELETE subscriptions/${b.id}`]);
     const after = await visit(back);
     expect(after.text).toContain(CANCELLED);
-    expect(after.text).toContain("Premium ends 5 January 2028.");
+    expect(after.text).toContain("Premium ends 5 January 2028");
   });
 
   it.each([0, 1])("doesn't promise anything if one fails, and offers the rest (%s)", async (failing) => {
@@ -399,12 +399,12 @@ describe("with two live subscriptions", () => {
 
     // A later plain visit shows the one that is still charging, not the one that was cancelled.
     const later = await visit("/account");
-    expect(later.text).toContain(`It renews on 5 January${failing === 0 ? " 2028" : ""}.`);
+    expect(later.text).toContain(`Next payment 5 January${failing === 0 ? " 2028" : ""} Switch`);
     expect(later.text).not.toContain("Premium ends");
     expect(later.main).toContain(CANCEL_LINK);
 
     const rest = await visit("/account/cancel");
-    expect(rest.text).toContain(`You'll keep Premium until 5 January${failing === 0 ? " 2028" : ""}, and`);
+    expect(rest.text).toContain(`You'll keep Premium until 5 January${failing === 0 ? " 2028" : ""}. You`);
     expect(rest.text).not.toContain("another subscription");
     expect((await visit(await cancel(rest.hidden("<form").shown))).text).toContain(CANCELLED);
     expect(both.every((s) => s.cancel_at_period_end)).toBe(true);
@@ -415,7 +415,7 @@ describe("with two live subscriptions", () => {
     for (const change of ["cancelled", "not-cancelled", "cancel-unknown"]) {
       const page = await visit(`/account?change=${change}`);
       expect(page.text).not.toContain(CANCELLED);
-      expect(page.text).toContain("It renews on 5 January.");
+      expect(page.text).toContain("Next payment 5 January Switch");
       expect(page.main).toContain(CANCEL_LINK);
     }
   });
@@ -423,7 +423,7 @@ describe("with two live subscriptions", () => {
   it("offers to cancel the rest if the other one doesn't give Premium, so isn't the one shown", async () => {
     const [, unpaid] = await two({ cancel_at_period_end: true }, { status: "unpaid" });
     const page = await visit("/account?change=cancelled");
-    expect(page.text).toContain("Premium ends 5 January 2028.");
+    expect(page.text).toContain("Premium ends 5 January 2028");
     expect(page.text).toContain(PARTLY);
     expect(page.text).not.toContain(CANCELLED);
     const rest = await visit("/account/cancel");
@@ -450,7 +450,7 @@ describe("keeping Premium", () => {
     expect(changes()).toEqual([`POST subscriptions/${id} ${sent}`]);
     const page = await visit(back);
     expect(page.text).toContain(KEPT);
-    expect(page.text).toContain("It renews on 5 January 2028.");
+    expect(page.text).toContain("Next payment 5 January 2028");
     expect(page.main).toContain(CANCEL_LINK);
   });
 
@@ -464,7 +464,7 @@ describe("keeping Premium", () => {
     const page = await visit(await keep());
     expect(changes()).toEqual([]);
     expect(page.text).toContain(UNCHANGED);
-    expect(page.text).toContain("Premium ended 29 December.");
+    expect(page.text).toContain("Premium ended 29 December");
   });
 
   it("has nothing to undo if it ends at that very moment", async () => {
@@ -524,14 +524,14 @@ describe("when Stripe fails", () => {
     const page = await visit(back);
     expect(page.main).toContain(`<p class="problem" role="alert">${UNKNOWN}</p>`);
     expect(page.text).toContain(NO_STATE);
-    expect(page.text).not.toMatch(/Nothing has changed|renews|Premium ends/);
+    expect(page.text).not.toMatch(/nothing has changed|Next payment|Premium ends/i);
   });
 
   it.each<[string, Record<string, unknown>, string, string]>([
-    ["cancel-unknown", { cancel_at_period_end: true }, CANCELLED, "Premium ends 5 January 2028."],
-    ["cancel-unknown", {}, "We couldn't cancel Premium. This is what you have now.", "It renews on"],
-    ["keep-unknown", {}, KEPT, "It renews on"],
-    ["keep-unknown", { cancel_at_period_end: true }, FAILED, "Premium ends 5 January 2028."],
+    ["cancel-unknown", { cancel_at_period_end: true }, CANCELLED, "Premium ends 5 January 2028"],
+    ["cancel-unknown", {}, "We couldn't cancel Premium. Try again in a minute.", "Next payment 5 January 2028"],
+    ["keep-unknown", {}, KEPT, "Next payment 5 January 2028"],
+    ["keep-unknown", { cancel_at_period_end: true }, FAILED, "Premium ends 5 January 2028"],
   ])("a later sync settles it (%s, %o)", async (change, o, sentence, state) => {
     await subscriber(o);
     const page = await visit(`/account?change=${change}`);
@@ -553,7 +553,7 @@ describe("when Stripe fails", () => {
     asked.arrive();
     const page = await visit(await pressed);
     expect(page.text).toContain(SWITCH_REMOVED);
-    expect(page.text).not.toContain("Nothing has changed");
+    expect(page.text).not.toMatch(/nothing has changed/i);
   });
 
   it.each([["cancel", cancel, {}, CANCELLED], ["keep", keep, { cancel_at_period_end: true }, KEPT]] as const)(
@@ -564,7 +564,7 @@ describe("when Stripe fails", () => {
       const page = await visit(back);
       expect(page.text).toContain(sentence);
       expect(page.text).toContain(NO_STATE);
-      expect(page.text).not.toMatch(/renews|Premium ends/);
+      expect(page.text).not.toMatch(/Next payment|Premium ends/);
       expect(page.main).not.toMatch(/\/account\/(cancel|keep)/);
     });
 
@@ -585,7 +585,7 @@ describe("what the page says after a change", () => {
   it("nothing if it's no longer so, such as from an old address", async () => {
     await subscriber();
     expect((await visit("/account?change=cancelled")).text).not.toContain("cancelled");
-    expect((await visit("/account?change=kept")).text).toContain("You're on the yearly plan");
+    expect((await visit("/account?change=kept")).text).toContain("Plan Yearly");
     const ana = await signIn("ana@example.com");
     for (const change of ["cancelled", "kept"]) {
       expect((await readPage(`/account?change=${change}`, { cookie: ana.cookie })).main).not.toContain('role="status"');
@@ -601,7 +601,7 @@ describe("the row beside it", () => {
     const page = await visit("/account?change=switch-removed");
     expect(page.text).toContain(SWITCH_REMOVED);
     expect(page.text).toContain(NO_STATE);
-    expect(page.text).not.toContain("then A$12");
+    expect(page.text).not.toContain("A$12");
   });
 });
 
@@ -671,36 +671,64 @@ describe("who can use these pages", () => {
 
 describe("the card and receipts", () => {
   const VISA = { id: "pm_visa", type: "card", card: { brand: "visa", last4: "4242", exp_month: 12, exp_year: 2030 } };
-  const AMEX = { id: "pm_amex", type: "card", card: { brand: "amex", last4: "0005" } };
+  const AMEX = { id: "pm_amex", type: "card", card: { brand: "amex", last4: "0005", exp_month: 3, exp_year: 2028 } };
   const LINK = { id: "pm_link", type: "link", link: { email: "mia@example.com" } };
   const seconds = (...date: [number, number, number, number?]) => Date.UTC(...date) / 1000;
   const customer = () => stripe.customers.at(-1)!;
 
   beforeEach(() => void stripe.paymentMethods.push(VISA, AMEX, LINK));
 
-  it.each<[string, string | null, string | null, string | null]>([
-    ["the subscription's own", "pm_visa", "pm_amex", "Visa ending 4242"],
-    ["else the customer's", null, "pm_amex", "American Express ending 0005"],
-    ["Link", "pm_link", "pm_visa", "Link"],
+  /** The Card panel, down to its button. */
+  const cardPanel = (main: string) => main.match(/<h2>Card<\/h2><\/div>(.*?)<\/section>/s)![1];
+  const VISA_CARD = { brand: "visa", name: "Visa", last4: "4242", expires: "12/30" };
+  const AMEX_CARD = { brand: "amex", name: "American Express", last4: "0005", expires: "03/28" };
+  const LINK_CARD = { brand: "link", name: "Link", last4: null, expires: null };
+
+  it.each([
+    ["the subscription's own", "pm_visa", "pm_amex", VISA_CARD],
+    ["else the customer's", null, "pm_amex", AMEX_CARD],
+    ["Link", "pm_link", "pm_visa", LINK_CARD],
     ["none", null, null, null],
   ])("shows the card: %s", async (_, own, theirs, expected) => {
     const subscription = await subscriber({ default_payment_method: own });
     customer().invoice_settings.default_payment_method = theirs;
-    expect((await membershipDetails(env, await row()))!.card).toBe(expected);
-    const page = await visit("/account");
-    if (expected) expect(page.main).toContain(`<h2>Card</h2><p>${expected}</p>`);
-    else expect(page.text).toContain("Card Change card");
-    expect(page.text).not.toMatch(/2030|pm_/);
+    expect((await membershipDetails(env, await row()))!.card).toEqual(expected);
+    const { main, text } = await visit("/account");
+    if (expected?.last4) {
+      expect(cardPanel(main)).toContain(`role="img" aria-label="${expected.name}"`);
+      expect(text).toContain(`Card •••• ending in ${expected.last4} Expires ${expected.expires} Change card`);
+    } else expect(text).toContain(expected ? "Card Link Change card" : "Card No card found. Change card");
+    expect(main).not.toContain("pm_");
     expect(subscription.default_payment_method).toBe(own);
   });
 
-  it("calls an unknown brand just a card, and Link's own cards Link", async () => {
+  it("shows a plain card for an unknown brand, and Link for Link's own cards", async () => {
     await subscriber({ default_payment_method: "pm_new" });
-    const method = { id: "pm_new", type: "card", card: { brand: "unknown", last4: "1111" } };
+    const method = { id: "pm_new", type: "card", card: { brand: "unknown", last4: "1111", exp_month: 1, exp_year: 2031 } };
     stripe.paymentMethods.push(method);
-    expect((await membershipDetails(env, await row()))!.card).toBe("Card ending 1111");
+    expect((await membershipDetails(env, await row()))!.card).toEqual({ brand: "unknown", name: "Card", last4: "1111", expires: "01/31" });
+    const { main, text } = await visit("/account");
+    expect(cardPanel(main)).toContain('role="img" aria-label="Card"');
+    expect(text).toContain("•••• ending in 1111 Expires 01/31");
     method.card.brand = "link";
-    expect((await membershipDetails(env, await row()))!.card).toBe("Link");
+    expect((await membershipDetails(env, await row()))!.card).toEqual(LINK_CARD);
+    const link = await visit("/account");
+    expect(link.text).toContain("Card Link Change card");
+    // Its name is already there in words.
+    expect(cardPanel(link.main)).not.toMatch(/1111|Expires|aria-label/);
+  });
+
+  it("has a logo of its own for every brand it knows", async () => {
+    await subscriber({ default_payment_method: "pm_new" });
+    const method = { id: "pm_new", type: "card", card: { brand: "", last4: "1111", exp_month: 1, exp_year: 2031 } };
+    stripe.paymentMethods.push(method);
+    const logos: string[] = [];
+    for (const brand of ["amex", "cartes_bancaires", "diners", "discover", "eftpos_au", "jcb", "mastercard", "unionpay", "visa", "toString"]) {
+      method.card.brand = brand;
+      const { main } = await visit("/account");
+      logos.push(cardPanel(main).match(/<svg.*?<\/svg>/s)![0].replace(/aria-label="[^"]*"/, ""));
+    }
+    expect(new Set(logos).size).toBe(logos.length);
   });
 
   it("lists payments in the currency paid and by the day paid where they live", async () => {
@@ -710,15 +738,34 @@ describe("the card and receipts", () => {
       id: "in_1", customer: customer().id, amount_paid: 1250, currency: "sgd",
       created: seconds(2026, 0, 3), paid_at: seconds(2026, 0, 4, 14),
     });
-    const { main } = await visit("/account");
-    expect(main).toContain('<li><a href="https://pay.stripe.com/invoice/acct_fake/in_1/pdf">'
-      + "Download receipt for 5 January 2026</a><span>S$12.50</span></li>");
+    const { main, text } = await visit("/account");
+    expect(text).toContain("Receipts Date For Amount Receipt 5 January 2026 Premium S$12.50 Download receipt for 5 January 2026");
+    expect(main).toMatch(/<a href="https:\/\/pay\.stripe\.com\/invoice\/acct_fake\/in_1\/pdf"><svg[^>]*aria-hidden="true".*?<\/svg>Download/);
+  });
+
+  const lasting = (amount: number, start: number, end: number) => ({ amount, period: { start, end } });
+  const JAN = seconds(2027, 0, 1), FEB = seconds(2027, 1, 1), MAR = seconds(2027, 2, 1), NEXT_JAN = seconds(2028, 0, 1);
+  it.each<[string, ReturnType<typeof lasting>[], string]>([
+    ["a year", [lasting(5900, JAN, NEXT_JAN)], "Yearly plan"],
+    ["a leap year", [lasting(5900, NEXT_JAN, seconds(2029, 0, 1))], "Yearly plan"],
+    ["a month", [lasting(1200, JAN, FEB)], "Monthly plan"],
+    ["the shortest month", [lasting(1200, FEB, MAR)], "Monthly plan"],
+    ["a year, less the rest of a month", [lasting(-1100, JAN, FEB), lasting(5900, JAN, NEXT_JAN)], "Yearly plan"],
+    ["both", [lasting(1200, JAN, FEB), lasting(5900, JAN, NEXT_JAN)], "Premium"],
+    ["something else", [lasting(1200, JAN, JAN)], "Premium"],
+    ["another length", [lasting(300, JAN, JAN + 7 * 86_400)], "Premium"],
+    ["nothing it lists", [], "Premium"],
+  ])("says what a payment was for: %s", async (_, data, expected) => {
+    await subscriber();
+    stripe.addInvoice({ customer: customer().id, amount_paid: 1200, lines: { object: "list", has_more: false, data } });
+    expect((await membershipDetails(env, await row()))!.receipts.map((r) => r.what)).toEqual([expected]);
+    expect((await visit("/account")).text).toContain(`29 December 2026 ${expected} A$12 Download`);
   });
 
   it("shows the year however recent the payment was", async () => {
     await subscriber();
     stripe.addInvoice({ customer: customer().id, amount_paid: 5900 });
-    expect((await visit("/account")).text).toContain("Download receipt for 29 December 2026 A$59");
+    expect((await visit("/account")).text).toContain("29 December 2026 Premium A$59 Download receipt for 29 December 2026");
   });
 
   it("lists the last 12 that took money, newest first, and nobody else's", async () => {
@@ -740,7 +787,7 @@ describe("the card and receipts", () => {
     await subscriber({ status: "trialing", periodEnd: IN_A_WEEK });
     stripe.addInvoice({ customer: customer().id, amount_paid: 0 });
     const page = await visit("/account");
-    expect(page.text).toContain("You'll find a receipt here after each payment.");
+    expect(page.text).toContain("Receipts No receipts yet.");
     expect(page.text).not.toContain("Download");
   });
 
@@ -750,13 +797,15 @@ describe("the card and receipts", () => {
     stripe.addInvoice({ customer: customer().id, amount_paid: 5900 });
     const page = await visit("/account");
     expect(page.text).toContain("Download receipt for 29 December 2026");
-    expect(page.text).not.toContain("Visa");
+    expect(page.text).toContain("Card No card in use.");
+    expect(page.main).not.toMatch(/Visa|4242/);
   });
 
   it("asks Stripe nothing for someone who has never been to pay", async () => {
     const page = await visit("/account");
     expect(stripe.calls).toEqual([]);
-    expect(page.main).not.toMatch(/Receipts|right now/);
+    expect(page.text).toContain("Card No card in use. Receipts No receipts yet.");
+    expect(page.text).not.toContain("right now");
   });
 
   it.each([
@@ -774,12 +823,19 @@ describe("the card and receipts", () => {
     await subscriber();
     stripe.fail(path, 500);
     const page = await visit("/account");
-    expect(page.text).toContain("You're on the yearly plan, A$59 a year.");
+    expect(page.text).toContain("Plan Yearly A$59 a year Next payment 5 January 2028");
     expect(page.main).toContain(CANCEL_LINK);
-    expect(page.text).toContain(NO_DETAILS);
+    expect(page.text).toContain(NO_CARD);
+    expect(page.text).toContain(NO_RECEIPTS);
     expectLogged(customer().id, "StripeAPIError 500");
     // One quick retry.
     expect(stripe.calls.filter((c) => (typeof path === "string" ? c.path === path : path.test(c.path)))).toHaveLength(2);
+  });
+
+  it("still says that no card is in use if Stripe can't be asked about someone who has left", async () => {
+    await subscriber({ status: "canceled" });
+    stripe.fail("/v1/invoices", 500);
+    expect((await visit("/account")).text).toContain(`Card No card in use. Receipts ${NO_RECEIPTS}`);
   });
 
   it("waits no more than 5 seconds", async () => {

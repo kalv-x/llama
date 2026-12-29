@@ -2,7 +2,7 @@ import type { Child } from "hono/jsx";
 import type { User } from "./auth";
 import { Band, Llama, Mark } from "./art";
 import { COUNTRIES, type Currency, FREE_PLANS_PER_MONTH, MAX_TRIP_DAYS, PLANS_PER_USER_PER_DAY, type PlanName, TRIAL_DAYS } from "./config";
-import { money, perMonth } from "./countries";
+import { money } from "./countries";
 import { dateRange, dayMonth, daysLabel, eachDay, weekday } from "./dates";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
 import { DayMap, googleMapsLink, stopsOf } from "./map";
@@ -21,7 +21,7 @@ export type TripInput = { to: string; start: string; end: string };
 
 const tripName = (trip: Trip) => `${daysLabel(eachDay(trip.start, trip.end).length)} in ${trip.place}`;
 
-const SignOut = ({ user }: { user: User }) => (
+export const SignOut = ({ user }: { user: User }) => (
   <form method="post" action="/logout"><button class="link" title={`Signed in as ${user.email}`}>Sign out</button></form>
 );
 
@@ -196,14 +196,12 @@ export const FreePlan = ({ currency }: { currency?: Currency }) => (
 export const PremiumList = () => (
   <ul>
     <li>Everything in Free</li>
-    <li>Unlimited AI plans, within fair use</li>
-    <li>Optimised routes for each day</li>
-    <li>Export to Google Maps</li>
-    <li>Your trips offline</li>
+    <li>{PLANS_PER_USER_PER_DAY} AI plans a day</li>
+    <li>Google Maps directions</li>
+    <li>Optimised routes</li>
+    <li>Offline trips</li>
   </ul>
 );
-
-export const FairUse = () => <p>Fair use means up to {PLANS_PER_USER_PER_DAY} AI plans a day.</p>;
 
 /** The price of a plan in Australia, such as A$59, for the pages that say Premium is coming soon. */
 const price = (plan: PlanName) => money(COUNTRIES.AU[plan], COUNTRIES.AU.currency);
@@ -217,12 +215,11 @@ export const PricingPage = ({ site }: { site: Site }) => (
       <section class="plan-premium">
         <h2>Premium</h2>
         <p class="price">{price("monthly")} <span>a month</span></p>
-        <p class="or">or {price("yearly")} a year, which works out at about {perMonth("AU")} a month</p>
+        <p class="or">or {price("yearly")} a year</p>
         <PremiumList />
-        <p class="soon">Coming soon, with a {TRIAL_DAYS}-day free trial. You can't sign up for Premium yet.</p>
+        <p class="soon">Coming soon, with a {TRIAL_DAYS}-day free trial.</p>
       </section>
     </div>
-    <FairUse />
   </Layout>
 );
 
@@ -239,7 +236,7 @@ export const ComingSoonPage = ({ site, feature, trip }: { site: Site; feature?: 
       {feature && <FeaturePitch feature={feature} />}
       <p>
         Premium will be {price("monthly")} a month or {price("yearly")} a year, starting with a {TRIAL_DAYS}-day free
-        trial. You'll get optimised routes, Google Maps export, offline trips and unlimited AI plans.
+        trial. You'll get {PLANS_PER_USER_PER_DAY} AI plans a day, Google Maps directions, optimised routes and offline trips.
       </p>
       <p class="actions">
         {trip

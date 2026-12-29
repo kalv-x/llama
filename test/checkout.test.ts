@@ -3,12 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../src/auth";
 import { getBilling, syncCustomer } from "../src/billing";
 import { offerTerms } from "../src/checkout";
-import { COUNTRIES, type CountryCode, type Env, type PlanName } from "../src/config";
+import { COUNTRIES, type CountryCode, type Env, FREE_PLANS_PER_MONTH, type PlanName, PLANS_PER_USER_PER_DAY } from "../src/config";
 import { isCountry } from "../src/countries";
 import { blankPlan } from "../src/planner";
 import { addTrip } from "../src/trips";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { brokenDb, catchLogs, ensureCustomer, get, ORIGIN, post, resetDb, signIn, stopClock } from "./helpers";
+import { brokenDb, catchLogs, ensureCustomer, get, ORIGIN, post, resetDb, signIn, stopClock, switching } from "./helpers";
 
 const SESSIONS = "/v1/checkout/sessions";
 /** Where someone is sent back to when `choose(form)` can't open a payment page, with what they had chosen. */
@@ -811,8 +811,8 @@ bothWays("coming back from Stripe", () => {
     const response = await get(await buy(), { cookie });
     expect(response.status).toBe(200);
     const text = await response.text();
-    expect(text).toContain("Premium is on");
-    expect(text).toContain('<a class="button" href="/trips">My trips</a>');
+    expect(text).toContain("<h1>You&#39;re on Premium</h1>");
+    expect(text).toContain('<a class="button small" href="/trips">My trips</a>');
   });
 
   it("shows the welcome page if the trip has been deleted", async () => {
@@ -820,21 +820,21 @@ bothWays("coming back from Stripe", () => {
     await post(`/trips/${trip}/delete`, {}, { cookie });
     const response = await get(path, { cookie });
     expect(response.status).toBe(200);
-    expect(await response.text()).toContain("Premium is on");
+    expect(await response.text()).toContain("<h1>You&#39;re on Premium</h1>");
   });
 
   it("shows the welcome page if the address names someone else's trip", async () => {
     const trip = await newTrip((await signIn("ana@example.com")).user);
     const response = await get(`${await buy()}&trip=${trip}`, { cookie });
     expect(response.status).toBe(200);
-    expect(await response.text()).toContain("Premium is on");
+    expect(await response.text()).toContain("<h1>You&#39;re on Premium</h1>");
   });
 
   it("shows the welcome page if the trip can't be looked up", async () => {
     const path = await buy({ trip: await newTrip() });
     const response = await get(path, { cookie, env: brokenDb("FROM trips") });
     expect(response.status).toBe(200);
-    expect(await response.text()).toContain("Premium is on");
+    expect(await response.text()).toContain("<h1>You&#39;re on Premium</h1>");
     expectLogged("D1 is down");
   });
 
@@ -844,7 +844,7 @@ bothWays("coming back from Stripe", () => {
     const before = await row();
     const pages = [await get(path, { cookie }), await get(path, { cookie })];
     const [first, second] = await Promise.all(pages.map((p) => p.text()));
-    expect(first).toContain("Premium is on");
+    expect(first).toContain("<h1>You&#39;re on Premium</h1>");
     expect(second).toBe(first);
     expect(await row()).toEqual({ ...before, updatedAt: expect.any(Number) });
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM billing").first()).toEqual({ n: 1 });
@@ -1000,39 +1000,62 @@ describe("the welcome page", () => {
     return (await response.text()).match(/<main.*<\/main>/s)![0].replace(/<[^>]+>/g, " ").replaceAll("&#39;", "'").replace(/\s+/g, " ");
   }
 
-  it.each<[CountryCode, PlanName, string, string]>([
-    ["AU", "yearly", "yearly plan, at A$59 a year.", "6 January"],
-    ["NZ", "monthly", "monthly plan, at NZ$15 a month.", "6 January"],
-    ["SG", "yearly", "yearly plan, at S$50 a year.", "5 January"],
-  ])("shows the plan, price and first charge in %s (%s)", async (country, plan, terms, date) => {
+  it.each<[CountryCode, PlanName, string]>([
+    ["AU", "yearly", "Free until 6 January, then A$59 a year."],
+    ["NZ", "monthly", "Free until 6 January, then NZ$15 a month."],
+    ["SG", "yearly", "Free until 5 January, then S$50 a year."],
+  ])("says when a trial in %s ends and what it costs then (%s)", async (country, plan, expected) => {
     const text = await welcome({ country, plan });
-    expect(text).toContain(terms);
-    expect(text).toContain(`Your free trial is on. You'll first be charged on ${date}.`);
-    expect(text).not.toContain("payment has been made");
+    expect(text).toContain(`You're on Premium ${expected} Google Maps`);
+    expect(text.match(/\$/g)).toHaveLength(1);
   });
 
-  it("says the first payment has been made if there was no trial", async () => {
+  it("says when the next payment is if there was no trial", async () => {
     const text = await welcome({}, "active");
-    expect(text).toContain("Your first payment has been made.");
+    expect(text).toContain("You're on Premium A$59 a year. Your next payment is on 30 December 2027. Google Maps");
     expect(text).not.toContain("trial");
   });
 
-  it.each<[string, string, Record<string, unknown>]>([
-    ["cancelled during the trial", "trialing", { cancel_at_period_end: true }],
-    ["cancelled after paying", "active", { cancel_at_period_end: true }],
-    ["had a payment fail", "past_due", {}],
-  ])("promises nothing about charges to someone who has since %s", async (_, status, change) => {
-    const text = await welcome({}, status, (s) => void Object.assign(s, change));
-    expect(text).toContain("Premium is on");
-    expect(text).not.toMatch(/charged|payment/);
+  it("says what they can use now and what is still to come, and leads only to what works", async () => {
+    await choose();
+    pay(stripe.sessions[0]);
+    const main = (await (await get(returnPath(stripe.sessions[0]), { cookie })).text()).match(/<main.*<\/main>/s)![0];
+    const tiles = main.match(/<article.*?<\/article>/gs)!;
+    expect(tiles.map((tile) => tile.replace(/<svg.*?<\/svg>/gs, "").replace(/<[^>]+>/g, " ").replaceAll("&#39;", "'").replace(/\s+/g, " ").trim())).toEqual([
+      "Google Maps Open any day of a trip in Google Maps to get directions. My trips",
+      `${PLANS_PER_USER_PER_DAY} AI plans a day Up from ${FREE_PLANS_PER_MONTH} a month on Free. Plan a trip`,
+      "Optimised routes Coming soon Each day's stops in the quickest order.",
+      "Offline trips Coming soon Your trip on your phone, without signal.",
+    ]);
+    expect(tiles.map((tile) => tile.match(/href="([^"]*)"/)?.[1])).toEqual(["/trips", "/new", undefined, undefined]);
+    expect(main).toContain('You can switch plan or cancel in <a href="/account">your account</a>.');
+    // Every drawing is only decoration.
+    for (const [svg] of main.matchAll(/<svg[^>]*>/g)) expect(svg).toContain('aria-hidden="true"');
+    expect(main).not.toMatch(/ style="|<script| on\w+="/);
   });
 
-  it.each<[string, () => void, string]>([
-    ["price", () => void delete stripe.prices.find((p) => p.id === "price_yearly")!.currency_options.aud, "You have the yearly plan."],
-    ["plan", () => void (stripe.prices.find((p) => p.id === "price_yearly")!.recurring.interval = "week"), "Your free trial is on."],
-  ])("leaves out a %s it doesn't know", async (_, forget, expected) => {
-    const text = await welcome({}, "trialing", forget);
+  it.each<[string, string, Record<string, unknown>, string]>([
+    ["cancelled during the trial", "trialing", { cancel_at_period_end: true }, "Premium ends on 6 January."],
+    ["cancelled after paying", "active", { cancel_at_period_end: true }, "Premium ends on 30 December 2027."],
+    ["had a payment fail", "past_due", {}, "You're on Premium Google Maps"],
+  ])("promises nothing about charges to someone who has since %s", async (_, status, change, expected) => {
+    const text = await welcome({}, status, (s) => void Object.assign(s, change));
     expect(text).toContain(expected);
+    expect(text).not.toMatch(/charged|next payment|A\$|switch plan/);
+  });
+
+  it.each([["trialing", "Free until 6 January."], ["active", "Your next payment is on 30 December 2027."]])(
+    "names no price if another plan comes next (%s)", async (status, expected) => {
+      const text = await welcome({}, status, (s) => void switching(stripe, s, "monthly", s.items.data[0].current_period_end));
+      expect(text).toContain(`You're on Premium ${expected} Google Maps`);
+    });
+
+  it.each<[string, () => void]>([
+    ["price", () => void delete stripe.prices.find((p) => p.id === "price_yearly")!.currency_options.aud],
+    ["plan", () => void (stripe.prices.find((p) => p.id === "price_yearly")!.recurring.interval = "week")],
+  ])("leaves out a %s it doesn't know", async (_, forget) => {
+    const text = await welcome({}, "trialing", forget);
+    expect(text).toContain("You're on Premium Free until 6 January. Google Maps");
     expect(text).not.toMatch(/null|undefined|NaN|A\$/);
   });
 });

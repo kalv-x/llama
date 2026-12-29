@@ -13,16 +13,14 @@ export function money(amount: number, currency: string): string {
   return symbol + (amount / 100).toFixed(2).replace(/\.00$/, "");
 }
 
+export const PLAN_NAMES: Record<PlanName, string> = { yearly: "Yearly", monthly: "Monthly" };
+
 /** How often each plan is charged. */
 export const PERIOD: Record<PlanName, string> = { monthly: "month", yearly: "year" };
 
 /** A price such as "A$59 a year". Null unless all of it is known, so that a wrong one is never shown. */
 export const priceOf = (plan: PlanName | null, amount: number | null, currency: string | null): string | null =>
   (plan && amount !== null && currency ? `${money(amount, currency)} a ${PERIOD[plan]}` : null);
-
-/** What a yearly amount works out to each month, rounded to a whole dollar. */
-export const aMonth = (yearly: number, currency: string) => money(Math.round(yearly / 12 / 100) * 100, currency);
-export const perMonth = (c: CountryCode) => aMonth(COUNTRIES[c].yearly, COUNTRIES[c].currency);
 
 /** The percentage saved by paying yearly instead of twelve months. */
 export const saving = (c: CountryCode) => Math.round((1 - COUNTRIES[c].yearly / (COUNTRIES[c].monthly * 12)) * 100);

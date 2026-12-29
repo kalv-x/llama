@@ -24,7 +24,7 @@ export const FREE_PLANS_PER_MONTH = 5;
 /** Longest trip Llama will plan, in days. */
 export const MAX_TRIP_DAYS = 14;
 
-/** Every AI plan costs money, so there are daily caps too. The per-person one is Premium's fair use limit. */
+/** Every AI plan costs money, so there are daily caps too. The per-person one is what Premium offers. */
 export const PLANS_PER_USER_PER_DAY = 10;
 export const PLANS_PER_DAY = 200;
 

@@ -12,19 +12,24 @@ import {
 
 const LIST = "/v1/subscriptions", PREVIEW = "/v1/invoices/create_preview";
 const IN_A_MONTH = Date.UTC(2027, 0, 29) / 1000;
-const DUE = "You can switch plan once your latest payment has gone through.";
-const SEVERAL = "You have more than one subscription, so you can't switch plan. Cancel Premium first, then choose the plan you want.";
-const DECLINED = "Your card was declined, so nothing has changed. To try another card, choose Change card, then switch again.";
-const APPROVE = "Your bank needs to approve this payment, which we can't do here yet. Nothing has changed.";
-const FAILED = "We couldn't make that change. Nothing has changed.";
-const UNKNOWN = "We couldn't check whether that change went through. Check again in a minute.";
-const SET_TO_END = "Premium is set to end, so you can't switch plan. Choose Keep Premium first, then switch.";
+const DUE = "You can switch plan once your latest payment goes through.";
+const SEVERAL = "You have more than one subscription, so you can't switch plan. Cancel Premium first, then choose a plan.";
+const DECLINED = "Your card was declined, so nothing has changed. Change your card, then switch again.";
+const APPROVE = "Your bank needs to approve this payment, and we can't do that here yet. Nothing has changed.";
+const FAILED = "That didn't work, so nothing has changed.";
+const UNKNOWN = "We couldn't check if that went through. Check again in a minute.";
+const SET_TO_END = "You've cancelled Premium, so you can't switch plan. Choose Keep Premium first.";
 const UNCHANGED = "There was nothing to change.";
-const SHOWN_AGAIN = "The details have been updated since you opened this page, so nothing was changed. Check them below, then try again.";
+const SHOWN_AGAIN = "The details below have changed, so we didn't switch your plan. Check them, then try again.";
 const NO_STATE = "We can't show your membership right now. Check again in a minute.";
-const saved = (plan: PlanName) => `Your change to the ${plan} plan is saved.`;
-const link = (to: PlanName) => `<a class="button quiet" href="/account/switch?to=${to}">Switch to ${to}</a>`;
-const KEEP_YEARLY = '<form method="post" action="/account/keep-yearly"><button class="button quiet">Keep yearly</button></form>';
+/** What is said once a switch has happened at once, and what is said if the page can't show it. */
+const now = (plan: PlanName) => `You're on the ${plan} plan.`;
+const saved = (plan: PlanName) => `Your switch to the ${plan} plan is saved.`;
+const LATER = "You'll move to the monthly plan on 5 January 2028.";
+/** A row on the page that says what is paid. */
+const line = (name: string, amount: string) => `<dt>${name}</dt><dd>${amount}</dd>`;
+const link = (to: PlanName) => `<a class="button quiet small" href="/account/switch?to=${to}">Switch to ${to}</a>`;
+const KEEP_YEARLY = '<form method="post" action="/account/keep-yearly"><button class="button quiet small">Keep yearly</button></form>';
 
 let stripe: FakeStripe;
 let user: User;
@@ -92,9 +97,9 @@ describe("monthly to yearly", () => {
     const { id, items } = await monthly();
     const page = await visit("/account/switch?to=yearly");
     expect(page.html).toContain("<title>Switch to yearly | Llama</title>");
-    expect(page.text).toContain("You'll pay NZ$60 today: NZ$75 for a year from today, less NZ$15 for the rest of this month.");
-    expect(page.text).toContain("Your yearly plan starts straight away. If you switch today, your next charge is NZ$75 on 29 December 2027.");
-    expect(page.main).toContain('<button class="button">Pay NZ$60 and switch</button>');
+    expect(page.main).toContain("<h1>Switch to yearly</h1>");
+    expect(page.text).toContain("Yearly plan NZ$75 Unused days on your monthly plan −NZ$15 Pay today NZ$60 Your next payment is NZ$75 on 29 December 2027. Pay NZ$60 Keep monthly");
+    expect(page.main).toContain('<button class="button">Pay NZ$60</button>');
     expect(page.hidden("<form")).toEqual({ to: "yearly", at: String(NOW), dueNow: "6000", amount: "7500" });
     expect(sent()).toEqual([]);
 
@@ -104,9 +109,9 @@ describe("monthly to yearly", () => {
     expect(sent()[0].idempotencyKey).toBe(`llama-switch-${id}-yearly-${NOW}`);
     expect(charges()).toEqual([6000]);
     const after = await visit(back);
-    expect(after.main).toContain(`<p class="notice" role="status">${saved("yearly")}</p>`);
-    expect(after.text).toContain("You're on the yearly plan, NZ$75 a year. It renews on 29 December 2027.");
-    expect(after.text).toContain("Download receipt for 29 December 2026 NZ$60");
+    expect(after.main).toContain(`<p class="notice" role="status">${now("yearly")}</p>`);
+    expect(after.text).toContain("Plan Yearly NZ$75 a year Next payment 29 December 2027");
+    expect(after.text).toContain("29 December 2026 Yearly plan NZ$60 Download");
     expect(logs.text()).toBe("");
   });
 
@@ -115,7 +120,7 @@ describe("monthly to yearly", () => {
     async function halfway() {
       await monthly({ created: NOW / 1000 - 15.5 * 86_400, periodEnd: NOW / 1000 + 15.5 * 86_400 });
       const page = await visit("/account/switch?to=yearly");
-      expect(page.text).toContain("You'll pay NZ$67.50 today: NZ$75 for a year from today, less NZ$7.50 for the rest of this month.");
+      expect(page.text).toContain("Yearly plan NZ$75 Unused days on your monthly plan −NZ$7.50 Pay today NZ$67.50");
       return page.hidden("<form");
     }
 
@@ -133,7 +138,7 @@ describe("monthly to yearly", () => {
       expect(sent()).toEqual([]);
       const page = await visit(back);
       expect(page.text).toContain(SHOWN_AGAIN);
-      expect(page.text).toContain("You'll pay NZ$67.51 today");
+      expect(page.text).toContain("Pay today NZ$67.51");
       expect(await press("/account/switch", page.hidden("<form"))).toBe("/account?change=switched-yearly");
       expect(charges()).toEqual([6751]);
     });
@@ -146,6 +151,21 @@ describe("monthly to yearly", () => {
       expect(logs.text()).toBe("");
     });
   });
+
+  it.each([[1500, 0], [1500, -1000], [1500, -9000], [1500, -20_000], [8000, 0], [8000, -1000], [7500, 0]])(
+    "has rows that add up to what is charged (paid %s, balance %s)", async (paid, balance) => {
+      const subscription = await monthly();
+      subscription.items.data[0].price = oldPrice("monthly", paid);
+      stripe.customers.at(-1)!.balance = balance;
+      const page = await visit("/account/switch?to=yearly");
+      const rows = [...page.main.matchAll(/<dd>(−?)NZ\$([\d.]+)<\/dd>/g)].map(([, minus, amount]) => Number(amount) * (minus ? -100 : 100));
+      const total = rows.pop();
+      expect(rows.reduce((sum, amount) => sum + amount, 0)).toBe(total);
+      expect(String(total)).toBe(page.hidden("<form").dueNow);
+      expect(page.main).toContain(line("Yearly plan", "NZ$75"));
+      expect(page.main).toContain(`<button class="button">${total ? `Pay NZ$${total / 100}` : "Switch to yearly"}</button>`);
+      expect(page.main.includes("<dt>Account credit</dt>")).toBe(balance < 0 && paid < 7500);
+    });
 
   it("previews with the same details as the change", async () => {
     await monthly();
@@ -182,7 +202,7 @@ describe("monthly to yearly", () => {
     const subscription = await monthly();
     const schedule = switching(stripe, subscription, "monthly", IN_A_MONTH);
     schedule.phases.pop();
-    expect((await visit(await confirm("yearly"))).text).toContain(saved("yearly"));
+    expect((await visit(await confirm("yearly"))).text).toContain(now("yearly"));
     expect(changes()[0]).toBe(`POST subscription_schedules/${schedule.id}/release`);
     expect(charges()).toEqual([6000]);
   });
@@ -194,7 +214,7 @@ describe("monthly to yearly", () => {
       await monthly();
       customer().balance = -1000;
       const page = await visit("/account/switch?to=yearly");
-      expect(page.text).toContain("You'll pay NZ$50 today: NZ$75 for a year from today, less NZ$15 for the rest of this month and NZ$10 of other credit.");
+      expect(page.text).toContain("Yearly plan NZ$75 Unused days on your monthly plan −NZ$15 Account credit −NZ$10 Pay today NZ$50 Your next payment is NZ$75");
       await press("/account/switch", page.hidden("<form"));
       expect(charges()).toEqual([5000]);
     });
@@ -203,12 +223,11 @@ describe("monthly to yearly", () => {
       await monthly();
       customer().balance = -9000;
       const page = await visit("/account/switch?to=yearly");
-      expect(page.text).toContain("Nothing is charged today: NZ$75 for a year from today, less NZ$15 for the rest of this month and NZ$60 of other credit.");
+      expect(page.text).toContain("Yearly plan NZ$75 Unused days on your monthly plan −NZ$15 Account credit −NZ$60 Pay today NZ$0");
       // NZ$90 less the NZ$60 used today.
-      expect(page.text).toContain("If you switch today, your next charge is NZ$45 on 29 December 2027: NZ$75 less NZ$30 of credit left over.");
-      expect(page.text).not.toMatch(/-|NZ\$0/);
+      expect(page.text).toContain("Your next payment is NZ$45 on 29 December 2027, after the NZ$30 of credit you'll have left.");
       expect(page.main).toContain('<button class="button">Switch to yearly</button>');
-      expect((await visit(await press("/account/switch", page.hidden("<form")))).text).toContain(saved("yearly"));
+      expect((await visit(await press("/account/switch", page.hidden("<form")))).text).toContain(now("yearly"));
       expect(charges()).toEqual([]);
       expect(logs.text()).toBe("");
     });
@@ -218,16 +237,16 @@ describe("monthly to yearly", () => {
       customer().balance = -20_000;
       const page = await visit("/account/switch?to=yearly");
       expect(page.text).toContain("You'll have NZ$140 of credit left, which covers the next year too.");
-      expect(page.text).not.toMatch(/next charge|-|NZ\$0/);
+      expect(page.text).not.toContain("next payment");
     });
 
     it("never shows a negative charge", async () => {
       const subscription = await monthly();
       subscription.items.data[0].price = oldPrice("monthly", 8000);
       const page = await visit("/account/switch?to=yearly");
-      expect(page.text).toContain("Nothing is charged today: NZ$75 for a year from today, less NZ$80 for the rest of this month.");
-      expect(page.text).toContain("If you switch today, your next charge is NZ$70 on 29 December 2027: NZ$75 less NZ$5 of credit left over.");
-      expect(page.text).not.toContain("-");
+      // What is left over is a row too, so that they still add up.
+      expect(page.text).toContain("Yearly plan NZ$75 Unused days on your monthly plan −NZ$80 Kept as account credit NZ$5 Pay today NZ$0");
+      expect(page.text).toContain("Your next payment is NZ$70 on 29 December 2027, after the NZ$5 of credit you'll have left.");
       expect(page.hidden("<form").dueNow).toBe("0");
     });
 
@@ -242,12 +261,11 @@ describe("monthly to yearly", () => {
 
 describe("during a trial", () => {
   it.each<[PlanName, PlanName, string, number]>([
-    ["monthly", "yearly", "NZ$75", 7500], ["yearly", "monthly", "NZ$15", 1500],
+    ["monthly", "yearly", "NZ$75 a year", 7500], ["yearly", "monthly", "NZ$15 a month", 1500],
   ])("%s to %s changes at once, charges nothing and keeps the trial", async (plan, to, price, amount) => {
     const subscription = await yearly({ plan, status: "trialing", periodEnd: IN_A_WEEK });
     const page = await visit(`/account/switch?to=${to}`);
-    expect(page.text).toContain(`Nothing is charged today. Your first charge is ${price} on 5 January, when your trial ends.`);
-    expect(page.text).toContain(`You'll change to the ${to} plan now, and keep the rest of your trial.`);
+    expect(page.text).toContain(`Switch to ${to} You'll pay ${price} when your trial ends on 5 January. Switch to ${to} Keep ${plan}`);
     expect(page.main).toContain(`<button class="button">Switch to ${to}</button>`);
     expect(page.hidden("<form")).toEqual({ to, at: String(NOW), dueNow: "0", amount: String(amount) });
     const back = await press("/account/switch", page.hidden("<form"));
@@ -256,8 +274,8 @@ describe("during a trial", () => {
     expect(stripe.calls.some((c) => c.path === PREVIEW)).toBe(false);
     expect(subscription).toMatchObject({ status: "trialing", trial_end: IN_A_WEEK });
     const after = await visit(back);
-    expect(after.text).toContain(saved(to));
-    expect(after.text).toContain(`Your trial ends 5 January, then ${price} a ${to === "yearly" ? "year" : "month"}.`);
+    expect(after.text).toContain(now(to));
+    expect(after.text).toContain(`Plan ${to === "yearly" ? "Yearly" : "Monthly"} ${price} First payment 5 January`);
     expect(charges()).toEqual([]);
   });
 
@@ -276,9 +294,8 @@ describe("yearly to monthly", () => {
   it("waits for the end of the year", async () => {
     const subscription = await yearly();
     const page = await visit("/account/switch?to=monthly");
-    expect(page.text).toContain("You'll stay on the yearly plan until 5 January 2028, then pay NZ$15 a month.");
-    expect(page.text).toContain("Nothing is charged today. Your first monthly charge is NZ$15 on 5 January 2028.");
-    expect(page.main).toContain('<button class="button">Switch on 5 January 2028</button>');
+    expect(page.text).toContain("Your yearly plan runs until 5 January 2028. After that, you'll pay NZ$15 a month. Switch to monthly Keep yearly");
+    expect(page.main).toContain('<button class="button">Switch to monthly</button>');
     const back = await press("/account/switch", page.hidden("<form"));
     const [schedule] = stripe.schedules;
     expect(changes()).toEqual([
@@ -289,8 +306,8 @@ describe("yearly to monthly", () => {
         + "&phases[1][duration][interval]=month&phases[1][duration][interval_count]=1",
     ]);
     const after = await visit(back);
-    expect(after.text).toContain(saved("monthly"));
-    expect(after.text).toContain("Yearly until 5 January 2028, then NZ$15 a month.");
+    expect(after.text).toContain(LATER);
+    expect(after.text).toContain("Plan Yearly Next plan Monthly NZ$15 a month from 5 January 2028");
     expect(after.main).toContain(KEEP_YEARLY);
     expect(after.main).not.toContain("/account/switch");
     expect(charges()).toEqual([]);
@@ -315,7 +332,7 @@ describe("yearly to monthly", () => {
     expect(await press("/account/switch", form)).toBe("/account?change=not-switched-monthly");
     expect(subscription.schedule).not.toBeNull();
     vi.setSystemTime(NOW + 60_000);
-    expect((await visit(await confirm("monthly"))).text).toContain(saved("monthly"));
+    expect((await visit(await confirm("monthly"))).text).toContain(LATER);
     expect(stripe.schedules).toHaveLength(1);
   });
 
@@ -323,7 +340,7 @@ describe("yearly to monthly", () => {
     await yearly();
     const form = await formFor("monthly");
     stripe.loseAnswer("POST /v1/subscription_schedules", 1);
-    expect((await visit(await press("/account/switch", form))).text).toContain(saved("monthly"));
+    expect((await visit(await press("/account/switch", form))).text).toContain(LATER);
     expect(stripe.schedules).toHaveLength(1);
   });
 
@@ -356,7 +373,7 @@ describe("yearly to monthly", () => {
     read.arrive();
     expect(await second).toBe("/account?change=switched-monthly");
     expect(subscription.schedule).toBe(id);
-    expect((await visit("/account?updated=1")).text).toContain("Yearly until 5 January 2028, then NZ$15 a month.");
+    expect((await visit("/account?updated=1")).text).toContain("Plan Yearly Next plan Monthly NZ$15 a month from 5 January 2028");
   });
 
   it("doesn't undo a cancellation pressed at the same moment", async () => {
@@ -377,7 +394,7 @@ describe("yearly to monthly", () => {
     expect(subscription).toMatchObject({ cancel_at: NEXT_YEAR, schedule: null });
     const page = await visit(back);
     expect(page.text).toContain(SET_TO_END);
-    expect(page.text).toContain("Premium ends 5 January 2028.");
+    expect(page.text).toContain("Premium ends 5 January 2028");
   });
 
   it("isn't switched if the schedule would end on another day than the one shown", async () => {
@@ -401,8 +418,8 @@ describe("keeping yearly", () => {
     const page = await visit(await press("/account/keep-yearly"));
     expect(changes()).toEqual([`POST subscription_schedules/${stripe.schedules[0].id}/release`]);
     expect(subscription.schedule).toBeNull();
-    expect(page.text).toContain("Your change of plan has been called off.");
-    expect(page.text).toContain("You're on the yearly plan, NZ$75 a year. It renews on 5 January 2028.");
+    expect(page.main).toContain('<p class="notice" role="status">You\'re staying on the yearly plan.</p>');
+    expect(page.text).toContain("Plan Yearly NZ$75 a year Next payment 5 January 2028");
     expect(page.main).toContain(link("monthly"));
   });
 
@@ -464,8 +481,8 @@ describe("if what they were shown is no longer so", () => {
     expect(sent()).toEqual([]);
     const page = await visit(back);
     expect(page.main).toContain(`<p class="problem" role="alert">${SHOWN_AGAIN}</p>`);
-    expect(page.text).toContain("You'll pay NZ$");
-    expect((await visit(await press("/account/switch", page.hidden("<form")))).text).toContain(saved("yearly"));
+    expect(page.text).toContain("Pay today NZ$");
+    expect((await visit(await press("/account/switch", page.hidden("<form")))).text).toContain(now("yearly"));
     expect(charges()).toHaveLength(1);
   });
 
@@ -501,7 +518,7 @@ describe("if what they were shown is no longer so", () => {
     stripe.customers.at(-1)!.balance = -1000;
     const page = await visit(await press("/account/switch", form));
     expect(page.text).toContain(SHOWN_AGAIN);
-    expect(page.text).toContain("You'll pay NZ$50 today");
+    expect(page.text).toContain("Pay today NZ$50");
     expect(charges()).toEqual([]);
   });
 });
@@ -524,7 +541,7 @@ describe("when the payment doesn't work", () => {
     const page = await visit(back);
     expect(page.main).toContain('<p class="problem" role="alert">');
     expect(page.text).toContain(sentence);
-    expect(page.text).toContain("You're on the monthly plan, NZ$15 a month.");
+    expect(page.text).toContain("Plan Monthly NZ$15 a month");
     expect(planOf(subscription)).toBe("price_monthly");
     expect(await row()).toMatchObject({ plan: "monthly", currentPeriodEnd: before.currentPeriodEnd });
     expect(stripe.invoices).toEqual([]);
@@ -614,7 +631,7 @@ describe("an old tab, whose switch has been undone since", () => {
     expect(page.text).toContain(UNKNOWN);
     expect(page.main).toContain(link(to));
     // A page opened now works.
-    expect((await visit(await confirm(to))).text).toContain(saved(to));
+    expect((await visit(await confirm(to))).text).toContain(to === "yearly" ? now(to) : LATER);
   });
 });
 
@@ -690,7 +707,7 @@ describe("which price", () => {
     const subscription = await subscriber({ plan: "monthly", currency: "sgd", periodEnd: IN_A_MONTH }, "SG");
     subscription.items.data[0].price = oldPrice("monthly", 800);
     const page = await visit("/account/switch?to=yearly");
-    expect(page.text).toContain("You'll pay S$42 today: S$50 for a year from today, less S$8 for the rest of this month.");
+    expect(page.text).toContain("Yearly plan S$50 Unused days on your monthly plan −S$8 Pay today S$42");
     await press("/account/switch", page.hidden("<form"));
     expect(charges()).toEqual([4200]);
   });
@@ -698,7 +715,7 @@ describe("which price", () => {
   it("isn't changed by where they are now", async () => {
     await monthly();
     const page = await readPage("/account/switch?to=yearly", { cookie, headers: { "cf-ipcountry": "SG" } });
-    expect(page.text).toContain("You'll pay NZ$60 today");
+    expect(page.text).toContain("Pay today NZ$60");
   });
 
   it.each<[PlanName, PlanName]>([["monthly", "yearly"], ["yearly", "monthly"]])(
@@ -738,7 +755,7 @@ describe("when Stripe fails", () => {
     const [{ id }] = stripe.subscriptions;
     stripe.loseAnswer(`POST ${LIST}/${id}`);
     const page = await visit(await press("/account/switch", form));
-    expect(page.text).toContain(saved("yearly"));
+    expect(page.text).toContain(now("yearly"));
     expect(charges()).toEqual([6000]);
   });
 
@@ -757,7 +774,7 @@ describe("when Stripe fails", () => {
       expect(back).toBe(`/account?change=switch-unknown-${to}`);
       const page = await visit(back);
       expect(page.main).toContain(`<p class="problem" role="alert">${UNKNOWN}</p>`);
-      expect(page.text).not.toContain("Nothing has changed");
+      expect(page.text).not.toMatch(/nothing has changed/i);
     });
 
     it("says nothing has changed if Stripe clearly refused, even if it can't be asked after", async () => {
@@ -781,7 +798,7 @@ describe("when Stripe fails", () => {
     const page = await visit(back);
     expect(page.text).toContain(UNKNOWN);
     expect(page.text).toContain(NO_STATE);
-    expect(page.text).not.toMatch(/monthly plan|Nothing has changed/);
+    expect(page.text).not.toMatch(/Plan Monthly|nothing has changed/i);
   });
 
   it("still counts if only saving it fails, and the row isn't shown", async () => {
@@ -836,12 +853,12 @@ describe("what the page says after a switch", () => {
     expect((await visit("/account?change=switched-yearly")).main).not.toContain('role="status"');
     await confirm("yearly");
     // Never "nothing has changed" beside a row that shows the change.
-    expect((await visit("/account?change=not-switched-yearly")).text).toContain(saved("yearly"));
+    expect((await visit("/account?change=not-switched-yearly")).text).toContain(now("yearly"));
     for (const change of ["declined", "approve", "switched-monthly", "set-to-end"]) {
       expect((await visit(`/account?change=${change}`)).main).not.toMatch(/role="(status|alert)"/);
     }
     // A later sync settles what couldn't be told.
-    expect((await visit("/account?change=switch-unknown-yearly")).text).toContain(saved("yearly"));
+    expect((await visit("/account?change=switch-unknown-yearly")).text).toContain(now("yearly"));
   });
 
   it("still that it can't tell, while Stripe shows no change", async () => {
@@ -858,8 +875,8 @@ describe("what the page says after a switch", () => {
     stripe.fail(LIST, 500);
     for (const change of ["not-switched-yearly", "switch-unknown-yearly"]) {
       const page = await visit(`/account?change=${change}`);
-      expect(page.text).toContain(saved("yearly"));
-      expect(page.text).toContain("You're on the yearly plan");
+      expect(page.text).toContain(now("yearly"));
+      expect(page.text).toContain("Plan Yearly");
     }
     for (const change of ["declined", "approve"]) {
       expect((await visit(`/account?change=${change}`)).text).not.toContain("changed");
@@ -878,7 +895,7 @@ describe("the Account page", () => {
     await monthly();
     const page = await visit("/account");
     expect(page.main).toContain(link("yearly"));
-    expect(page.text).toContain("Switching to yearly saves you NZ$105 a year.");
+    expect(page.text).toContain("Yearly saves you NZ$105 a year.");
   });
 
   it("offers monthly without a saving, and either during a trial", async () => {

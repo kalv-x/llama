@@ -63,7 +63,7 @@ describe.each(CLOSURES)("while %s", (_, closed, reason) => {
           const html = (await response.text()).replaceAll("&#39;", "'");
           const main = html.match(/<main.*<\/main>/s)![0];
           expect(main).toContain(CLOSED_TEXT);
-          expect(main).toContain("<li>Export to Google Maps</li>");
+          expect(main).toContain("<li>Google Maps directions</li>");
           expect(main).not.toMatch(/<form|<input|<select|<button|\$\d/);
           expect(main.includes('role="alert"')).toBe(path.endsWith("problem=checking"));
           expect(main.includes(CHECKING_TEXT)).toBe(path.endsWith("problem=checking"));
@@ -198,7 +198,7 @@ describe.each(CLOSURES)("while %s", (_, closed, reason) => {
       const { id } = stripe.addSubscription({ customer: session.customer, status: "trialing" });
       Object.assign(session, { status: "complete", url: null, subscription: id });
       const { text } = await visit(session.success_url.replace("{CHECKOUT_SESSION_ID}", session.id).replace(ORIGIN, ""));
-      expect(text).toContain("Premium is on");
+      expect(text).toContain("You're on Premium Free until");
     });
   });
 

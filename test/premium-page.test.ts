@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
 import { type Billing, getBilling } from "../src/billing";
 import { offerTerms } from "../src/checkout";
-import type { CountryCode } from "../src/config";
+import { type CountryCode, FREE_PLANS_PER_MONTH, PLANS_PER_USER_PER_DAY } from "../src/config";
 import { blankPlan } from "../src/planner";
 import { premiumState } from "../src/premium";
 import { addTrip } from "../src/trips";
@@ -37,7 +37,7 @@ const row = async () => (await getBilling(env, user.id))!;
 const subscriber = (o?: Record<string, unknown>, country?: CountryCode) => subscribe(stripe, user, o, country);
 
 const FREE = "Unlimited trips 5 AI plans a month Edit every day, or plan it all yourself See each day on a map Invite friends";
-const PREMIUM = "Everything in Free Unlimited AI plans, within fair use Optimised routes for each day Export to Google Maps Your trips offline";
+const PREMIUM = "Everything in Free 10 AI plans a day Google Maps directions Optimised routes Offline trips";
 
 /** Both lists of features, which everyone sees, and one way to pay. */
 function expectOffer({ main, text }: Page) {
@@ -95,18 +95,17 @@ describe("the offer", () => {
       expect(page.text).toContain(PREMIUM);
       expect(page.main).toMatch(/<label>Paying from <select name="country">/);
       expect(page.main.match(/Start 7-day free trial<\/button>/g)).toHaveLength(1);
-      expect(page.text).toContain("Fair use means up to 10 AI plans a day.");
+      expect(page.text).not.toMatch(/fair use|unlimited AI/i);
     }
   });
 
-  it("shows both plans, each with its own terms, and starts with yearly", async () => {
+  it("shows both plans, each with its price once, and starts with yearly", async () => {
     const page = await visit("/premium");
     expectOffer(page);
-    expect(page.text).toContain("Yearly A$59 a year, about A$5 a month Save 59% Free until 5 January, then A$59 a year");
-    expect(page.text).toContain("Monthly A$12 a month Free until 5 January, then A$12 a month");
-    expect(page.text).toContain("Cancel any time.");
+    expect(page.text).toContain("Yearly Save 59% A$59 a year Monthly A$12 a month Start 7-day free trial Free until 5 January. Cancel any time. Everything");
+    for (const price of ["A$59", "A$12"]) expect(page.text.split(price)).toHaveLength(2);
     expect(page.selected).toEqual(["yearly"]);
-    expect(page.main).toMatch(/<legend>[^<]+<\/legend>/);
+    expect(page.main).toMatch(/<legend class="unseen">[^<]+<\/legend>/);
     expect(page.main.match(/<input type="radio"/g)).toHaveLength(2);
     expect(page.main).toContain("Start 7-day free trial</button>");
     expect(page.hidden(OFFER)).toEqual({ country: "AU", terms: offerTerms("AU", true) });
@@ -116,7 +115,7 @@ describe("the offer", () => {
   it("has its button straight after the plans, before the list of what's in Premium", async () => {
     for (const who of [cookie, undefined]) {
       const { text } = await visit("/premium", { cookie: who });
-      expect(text).toMatch(/Monthly A\$12 a month Free until 5 January, then A\$12 a month Start 7-day free trial/);
+      expect(text).toContain("Monthly A$12 a month Start 7-day free trial");
       expect(text.indexOf("Start 7-day free trial")).toBeLessThan(text.indexOf(PREMIUM));
     }
   });
@@ -143,7 +142,8 @@ describe("the offer", () => {
     expect(stripe.sessions).toEqual([]);
     const page = await visit(response.headers.get("location")!, from("SG"));
     expect(page.text).toContain("The price or free trial has changed since you opened this page. Check it below, then try again.");
-    expect(page.text).toContain("NZ$15 today, then every month");
+    expect(page.text).toContain("Monthly NZ$15 a month Subscribe Cancel any time.");
+    expect(page.text).not.toContain("Free until");
     expect(page.selected).toEqual(["monthly"]);
     // Trying again works.
     const again = await post("/premium/checkout", { ...page.hidden(OFFER), plan: "monthly" }, { cookie });
@@ -161,12 +161,11 @@ describe("the offer", () => {
       expect(logs.text()).toContain("D1 is down");
     });
 
-  it("charges someone who has subscribed before today, with no trial", async () => {
+  it("has no trial for someone who has subscribed before", async () => {
     await subscriber({ status: "canceled", trial_start: 1_790_000_000, cancel_at: 1_795_000_000 });
     const page = await visit("/premium");
     expectOffer(page);
-    expect(page.text).toContain("A$59 today, then every year");
-    expect(page.text).toContain("A$12 today, then every month");
+    expect(page.text).toContain("Yearly Save 59% A$59 a year Monthly A$12 a month Subscribe Cancel any time. Everything");
     expect(page.text).not.toMatch(/Free until|trial/);
     expect(page.main).toContain("Subscribe</button>");
   });
@@ -174,7 +173,7 @@ describe("the offer", () => {
   it.each<[string, string]>([["AU", "6 January"], ["NZ", "6 January"], ["SG", "5 January"]])(
     "uses the date in %s", async (country, date) => {
       stopClock(Date.UTC(2026, 11, 29, 14));
-      expect((await visit(`/premium?country=${country}`)).text).toContain(`Free until ${date}, then`);
+      expect((await visit(`/premium?country=${country}`)).text).toContain(`Free until ${date}. Cancel any time.`);
     });
 
   it.each([["monthly", "monthly"], ["yearly", "yearly"], ["weekly", "yearly"], ["", "yearly"]])(
@@ -193,6 +192,11 @@ describe("the offer", () => {
     expect(page.main).toContain(`href="/trips/${trip}">Back to Kyoto</a>`);
   });
 
+  it("explains AI plans with the limits that the site keeps to", async () => {
+    expect((await visit("/premium?feature=plans")).text)
+      .toContain(`More AI plans is part of Premium. Get ${PLANS_PER_USER_PER_DAY} a day instead of ${FREE_PLANS_PER_MONTH} a month.`);
+  });
+
   it("carries nobody else's trip", async () => {
     const theirs = await newTrip((await signIn("ana@example.com")).user);
     const page = await visit(`/premium?trip=${theirs}`);
@@ -208,7 +212,7 @@ describe("countries", () => {
     expect(here).toContain("NZ$75 a year");
     const chosen = (await visit("/premium?country=SG", from("NZ"))).text;
     expect(chosen).toContain("S$50 a year");
-    expect(chosen).toContain("about S$4 a month");
+    expect(chosen).toContain("S$10 a month");
     expect(chosen).not.toMatch(/NZ\$|A\$/);
   });
 
@@ -251,15 +255,14 @@ describe("signed out", () => {
 
   it("shows the same offer, and says they'll sign in first", async () => {
     const page = await visit("/premium", { cookie: undefined });
-    expect(page.text).toContain("Yearly A$59 a year, about A$5 a month Save 59% Free until 5 January, then A$59 a year");
-    expect(page.text).toContain("Monthly A$12 a month Free until 5 January, then A$12 a month");
+    expect(page.text).toContain("Yearly Save 59% A$59 a year Monthly A$12 a month Start 7-day free trial");
     expect(page.main).toContain(START);
     expect(page.main).not.toContain(OFFER);
     expect(page.selected).toEqual(["yearly"]);
     expect(page.main.match(/<input type="radio"/g)).toHaveLength(2);
-    expect(page.text).toContain("You'll sign in first.");
-    // Whether they have had one isn't known yet.
-    expect(page.text).toContain("The free trial is for your first time on Premium.");
+    // Whether they have had a trial isn't known yet, so no date is promised.
+    expect(page.text).toContain("Sign in to start. The free trial is for new members. Cancel any time.");
+    expect(page.text).not.toContain("Free until");
     expect(await start(page, "yearly")).toBe(next("/premium?country=AU&plan=yearly&pay=1"));
   });
 

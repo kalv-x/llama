@@ -76,9 +76,9 @@ export function Llama({ class: className = "" }: { class?: string }) {
   );
 }
 
-export function Mark() {
+export function Mark({ class: className = "mark" }: { class?: string }) {
   return (
-    <svg class="mark" viewBox="0 0 8 7" aria-hidden="true" shape-rendering="crispEdges">
+    <svg class={className} viewBox="0 0 8 7" aria-hidden="true" shape-rendering="crispEdges">
       {stitches(HEAD, { w: ink, e: white, t: red })}
     </svg>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isCountry, isPlan, money, perMonth, saving, visitorCountry } from "../src/countries";
+import { isCountry, isPlan, money, saving, visitorCountry } from "../src/countries";
 import { localDate } from "../src/dates";
 
 describe("countries and prices", () => {
@@ -9,7 +9,6 @@ describe("countries and prices", () => {
   });
   it("works out each country's own saving", () => {
     expect([saving("AU"), saving("NZ"), saving("SG")]).toEqual([59, 58, 58]);
-    expect([perMonth("AU"), perMonth("NZ"), perMonth("SG")]).toEqual(["A$5", "NZ$6", "S$4"]);
   });
   it("only accepts countries and plans we offer", () => {
     expect([isCountry("SG"), isCountry("FR"), isCountry("toString"), isCountry(undefined)]).toEqual([true, false, false, false]);

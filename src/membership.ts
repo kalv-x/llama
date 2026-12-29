@@ -1,7 +1,8 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
 import { type Billing, getBilling, idOf, isDue, isLive, type LiveSubscription, ms, type Synced, syncCustomer } from "./billing";
-import type { Env, PlanName } from "./config";
+import { DAY, type Env, type PlanName } from "./config";
+import { PLAN_NAMES } from "./countries";
 import { type PremiumState, premiumState } from "./premium";
 import { errorForLog, RETRIES, stripeFor } from "./stripe";
 
@@ -282,9 +283,18 @@ function sayCard(
 const PATIENCE = 5_000;
 const MOST_RECEIPTS = 12;
 
-/** `card` is a name such as "Visa ending 4242", or null if there is none to show. */
+/**
+ * What a subscription is paid with. `brand` is Stripe's word for it and `name` is what people call it, or "Card" if Llama
+ * doesn't know it. `expires` is like "12/30". Link has no digits or date.
+ */
+export type Card = { brand: string; name: string; last4: string | null; expires: string | null };
+
 export type MembershipDetails = {
-  card: string | null; receipts: { date: number; amount: number; currency: string; url: string }[];
+  /** Null if there is none to show. */
+  card: Card | null;
+  receipts: { date: number; /** Such as "Yearly plan". */ what: string; amount: number; currency: string; url: string }[];
+  /** What Stripe will add to their next bill. Below zero, it's credit that comes off it. Null if that isn't known. */
+  balance: number | null;
   /** Whether a payment for their subscription hasn't gone through yet. */
   billDue: boolean;
   /** What they owe for it on bills that can be paid now, newest first. Null if nothing. */
@@ -317,11 +327,11 @@ export async function membershipDetails(env: Env, billing: Billing): Promise<Mem
 }
 
 async function readDetails(
-  stripe: Stripe, { stripeCustomerId: customer, stripeSubscriptionId: subscription, status }: Billing,
+  stripe: Stripe, { stripeCustomerId: customer, stripeSubscriptionId: subscription, status, currency }: Billing,
 ): Promise<MembershipDetails> {
-  const [card, { data: invoices }] = await Promise.all([
+  const [{ card, balance }, { data: invoices }] = await Promise.all([
     // Without a subscription, no card is going to be charged.
-    subscription && isLive(status) ? readCard(stripe, subscription) : null,
+    subscription && isLive(status) ? readPayment(stripe, subscription, currency) : { card: null, balance: null },
     // By customer, so that people who have left keep theirs. More than are shown, because free ones are left out.
     stripe.invoices.list({ customer, limit: 100 }),
   ]);
@@ -342,11 +352,22 @@ async function readDetails(
       return [];
     }
     return {
-      date: ms(invoice.status_transitions.paid_at ?? invoice.created),
+      date: ms(invoice.status_transitions.paid_at ?? invoice.created), what: paidFor(invoice),
       amount: invoice.amount_paid, currency: invoice.currency, url: invoice.invoice_pdf,
     };
   });
-  return { card, billDue: due.length > 0, owed, receipts: receipts.sort((a, b) => b.date - a.date).slice(0, MOST_RECEIPTS) };
+  return { card, balance, billDue: due.length > 0, owed, receipts: receipts.sort((a, b) => b.date - a.date).slice(0, MOST_RECEIPTS) };
+}
+
+/** Which plan a payment was for, going by how long the time it paid for lasts. Only "Premium" if that doesn't tell. */
+function paidFor({ lines }: Stripe.Invoice): string {
+  // Below zero is credit, such as for the rest of the plan they switched from.
+  const plans = new Set(lines.data.filter(({ amount }) => amount > 0).map(({ period: { start, end } }): PlanName | null => {
+    const days = Math.round((ms(end) - ms(start)) / DAY);
+    return days >= 365 && days <= 366 ? "yearly" : days >= 28 && days <= 31 ? "monthly" : null;
+  }));
+  const [plan] = plans;
+  return plans.size === 1 && plan ? `${PLAN_NAMES[plan]} plan` : "Premium";
 }
 
 export function isStripeLink(link: string | null | undefined): link is string {
@@ -360,15 +381,27 @@ const BRANDS: Record<string, string> = {
   eftpos_au: "eftpos", jcb: "JCB", mastercard: "Mastercard", unionpay: "UnionPay", visa: "Visa",
 };
 
-/** The name of what a subscription is paid with: its own card, else the customer's. */
-async function readCard(stripe: Stripe, id: string): Promise<string | null> {
+/** What a subscription is paid with, which is its own card or else the customer's, and the customer's balance in its currency. */
+async function readPayment(stripe: Stripe, id: string, currency: string | null): Promise<Pick<MembershipDetails, "card" | "balance">> {
   const { default_payment_method: own, customer } = await stripe.subscriptions.retrieve(id, {
     expand: ["default_payment_method", "customer.invoice_settings.default_payment_method"],
   });
-  const theirs = typeof customer === "string" || customer.deleted ? null : customer.invoice_settings.default_payment_method;
-  const method = own ?? theirs;
+  const known = typeof customer === "string" || customer.deleted ? null : customer;
+  return {
+    card: describeCard(own ?? known?.invoice_settings.default_payment_method ?? null),
+    balance: known && known.currency === currency ? known.balance : null,
+  };
+}
+
+function describeCard(method: string | Stripe.PaymentMethod | null): Card | null {
   // Both were asked for in full, so an ID alone would mean that something is wrong.
   if (!method || typeof method === "string") return null;
-  if (method.type === "link" || method.card?.brand === "link") return "Link";
-  return method.card ? `${BRANDS[method.card.brand] ?? "Card"} ending ${method.card.last4}` : null;
+  const { type, card } = method;
+  if (type === "link" || card?.brand === "link") return { brand: "link", name: "Link", last4: null, expires: null };
+  if (!card) return null;
+  const { brand, last4, exp_month: month, exp_year: year } = card;
+  return {
+    brand, name: Object.hasOwn(BRANDS, brand) ? BRANDS[brand] : "Card", last4,
+    expires: `${String(month).padStart(2, "0")}/${String(year).slice(-2)}`,
+  };
 }
