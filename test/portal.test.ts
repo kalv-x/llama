@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
+import { stripeFor } from "../src/stripe";
 import { ensureCustomer, getBilling, syncCustomer } from "../src/billing";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import { catchLogs, get, ORIGIN, post, resetDb, signIn } from "./helpers";
@@ -132,6 +133,65 @@ describe("cancelling", () => {
     const { customer, subscription } = await subscriber({ status: "past_due", cancel_at_period_end: true });
     await cancel();
     expect(sent()).toEqual([cancelling(customer, subscription.id, "bpc_cancel_now")]);
+  });
+});
+
+describe("if Stripe refuses the cancel step", () => {
+  const stale: [string, (subscription: Record<string, any>, customer: string) => void][] = [
+    ["already ending", (s) => void (s.cancel_at_period_end = true)],
+    ["already ended", (s) => void (s.status = "canceled")],
+    ["replaced", (s, customer) => void (s.status = "canceled", stripe.addSubscription({ customer }))],
+  ];
+
+  it.each(stale)("opens the plain portal when the row is stale: %s", async (_, change) => {
+    const { customer, subscription } = await subscriber();
+    change(subscription, customer);
+    stripe.fail("/v1/subscriptions", 500);
+    expect(await cancel()).toBe(stripe.portalSessions[0].url);
+    expect(sent()).toEqual([cancelling(customer, subscription.id, "bpc_manage"), plain(customer)]);
+    expectLogged(customer, "400");
+  });
+
+  it("doesn't try the plain portal for any other failure", async () => {
+    const { customer, subscription } = await subscriber();
+    stripe.fail(PORTAL, 500);
+    expect(await cancel()).toBe(PROBLEM);
+    for (const call of sent()) expect(call).toEqual(cancelling(customer, subscription.id, "bpc_manage"));
+    expectLogged(customer, "StripeAPIError 500");
+  });
+
+  it("says so if the plain portal is refused too", async () => {
+    const { customer, subscription } = await subscriber();
+    stripe.fail(PORTAL, 400);
+    expect(await cancel()).toBe(PROBLEM);
+    expect(sent()).toEqual([cancelling(customer, subscription.id, "bpc_manage"), plain(customer)]);
+    expectLogged(customer, "400");
+  });
+});
+
+describe("the fake Stripe's cancel step", () => {
+  const open = (customer: string, subscription: string, configuration: string) =>
+    stripeFor(env, 0).billingPortal.sessions.create({
+      customer, configuration,
+      flow_data: { type: "subscription_cancel", subscription_cancel: { subscription } },
+    });
+
+  it.each([{ cancel_at_period_end: true }, { cancel_at: 1_900_000_000 }])(
+    "is refused for one already ending (%o), unless it ends it straight away", async (ending) => {
+      const { customer, subscription } = await subscriber(ending);
+      await expect(open(customer, subscription.id, "bpc_manage")).rejects.toMatchObject({ statusCode: 400 });
+      await expect(open(customer, subscription.id, "bpc_cancel_now")).resolves.toHaveProperty("url");
+    });
+
+  it.each(["bpc_manage", "bpc_cancel_now"])("is refused for one that has ended (%s)", async (configuration) => {
+    const { customer, subscription } = await subscriber({ status: "canceled" });
+    await expect(open(customer, subscription.id, configuration)).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it("is refused for another customer's subscription", async () => {
+    const { customer } = await subscriber();
+    const other = stripe.addSubscription({ customer: "cus_other" });
+    await expect(open(customer, other.id, "bpc_manage")).rejects.toMatchObject({ statusCode: 400 });
   });
 });
 

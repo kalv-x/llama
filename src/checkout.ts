@@ -191,7 +191,7 @@ export async function openPortal(
     // someone must still be able to cancel if it can't be refreshed.
     const billing = await latestBilling(env, user);
     if (!billing) return null;
-    customer = billing.stripeCustomerId;
+    const id = customer = billing.stripeCustomerId;
     const { stripeSubscriptionId: subscription, status, cancelAt } = billing;
     // Stripe only stops collecting once the subscription has ended, so then it has to end straight away.
     const failed = status === "past_due" || status === "unpaid" || status === "paused";
@@ -199,13 +199,23 @@ export async function openPortal(
     const cancelling = o.cancel && subscription && isLive(status) && (failed || cancelAt === null) ? subscription : null;
 
     const stripe = stripeFor(env, RETRIES);
-    const session = await stripe.billingPortal.sessions.create({
-      customer,
-      configuration: await portalConfig(stripe, cancelling && failed ? "cancel_now" : "manage"),
-      return_url: `${o.origin}/premium?updated=1`,
-      ...(cancelling && { flow_data: { type: "subscription_cancel", subscription_cancel: { subscription: cancelling } } }),
-    });
-    return session.url;
+    const visit = async (use: "manage" | "cancel_now", flow?: Stripe.BillingPortal.SessionCreateParams.FlowData) =>
+      (await stripe.billingPortal.sessions.create({
+        customer: id, configuration: await portalConfig(stripe, use),
+        return_url: `${o.origin}/premium?updated=1`, ...(flow && { flow_data: flow }),
+      })).url;
+
+    if (cancelling) {
+      try {
+        return await visit(failed ? "cancel_now" : "manage",
+          { type: "subscription_cancel", subscription_cancel: { subscription: cancelling } });
+      } catch (error) {
+        // The row may be out of date, and the subscription already ending or gone. The front page still opens then.
+        if ((error as Stripe.errors.StripeError).statusCode !== 400) throw error;
+        console.error(`Stripe refused to open the cancel step for customer ${id}:`, errorForLog(error));
+      }
+    }
+    return await visit("manage");
   } catch (error) {
     console.error(`The portal couldn't be opened for ${customer ? `customer ${customer}` : "someone"}:`, errorForLog(error));
     throw error;

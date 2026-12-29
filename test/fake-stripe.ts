@@ -76,8 +76,8 @@ function catalogue() {
       ? { subscription_update: {
         enabled: true, billing_cycle_anchor: "now",
         products: [{ product: "prod_llama", prices: prices.map((p) => p.id) }],
-      } }
-      : {},
+      }, subscription_cancel: { enabled: true, mode: "at_period_end" } }
+      : { subscription_cancel: { enabled: true, mode: "immediately" } },
   }));
   return { products, prices, configurations };
 }
@@ -243,6 +243,11 @@ export function fakeStripe(): FakeStripe {
         const subscription = byId(fake.subscriptions, cancel, "subscription");
         if (subscription.customer !== p.customer || ["canceled", "incomplete_expired"].includes(subscription.status)) {
           throw new StripeFailure(400, "This subscription can't be canceled by this customer.");
+        }
+        const { mode } = byId(fake.configurations, p.configuration, "configuration").features.subscription_cancel;
+        const ending = subscription.cancel_at !== null || subscription.cancel_at_period_end;
+        if (mode === "at_period_end" && ending) {
+          throw new StripeFailure(400, "This subscription is already set to be canceled.");
         }
       }
       const id = newId("bps");
