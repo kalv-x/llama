@@ -92,6 +92,8 @@ export type LiveSubscription = {
   /** Whether its latest bill is still to be paid. Null if that couldn't be read. */
   billDue: boolean | null;
   latestBill: Bill | null;
+  /** Whether the owner has paused its payments in Stripe. It carries on, but nothing is charged. */
+  paymentsPaused: boolean;
 };
 
 /**
@@ -156,6 +158,7 @@ function forChanging(subscription: Stripe.Subscription): LiveSubscription {
     // The list was asked to expand it, so only an ID means something is wrong. A trial's own bill is for nothing.
     billDue: typeof bill === "string" ? null : bill !== null && isDue(bill),
     latestBill: billOf(bill),
+    paymentsPaused: subscription.pause_collection !== null,
   };
 }
 

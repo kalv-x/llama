@@ -169,7 +169,7 @@ describe("syncing", () => {
     const synced = await syncCustomer(env, customer);
     expect(synced).toEqual({ billing: await row(), startedAt: T * 1000, live: true, settled: [id],
       subscriptions: [{
-        id, status: "active", scheduleId: null, itemId: `si_${id}`, priceId: "price_yearly", nextPriceId: null, periodStart: T * 1000, ending: false, billDue: false, latestBill: null,
+        id, status: "active", scheduleId: null, itemId: `si_${id}`, priceId: "price_yearly", nextPriceId: null, periodStart: T * 1000, ending: false, billDue: false, latestBill: null, paymentsPaused: false,
       }] });
     expect(synced!.billing).toMatchObject({
       ...NO_SUBSCRIPTION, stripeSubscriptionId: id, status: "active", plan: "yearly", amount: 7500, currency: "nzd",

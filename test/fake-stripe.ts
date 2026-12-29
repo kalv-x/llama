@@ -121,7 +121,7 @@ export function fakeStripe(): FakeStripe {
       if (buyer) buyer.currency ??= currency;
       const subscription: Obj = {
         id, object: "subscription", customer, status, currency, created, metadata: {},
-        cancel_at: null, cancel_at_period_end: false, ended_at: null, schedule: null, default_payment_method: null, latest_invoice: null, billing_mode: { type: "flexible" },
+        cancel_at: null, cancel_at_period_end: false, ended_at: null, schedule: null, default_payment_method: null, latest_invoice: null, pause_collection: null, billing_mode: { type: "flexible" },
         trial_start: trialEnd && created, trial_end: trialEnd,
         items: { object: "list", has_more: false, data: [{
           id: `si_${id}`, object: "subscription_item", quantity: 1,

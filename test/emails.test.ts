@@ -155,7 +155,7 @@ describe("the email that Premium has started", () => {
     ["credit is left", 5900, -900, "You've paid A$59 for the year. Your next payment is A$50 on 29 December 2027, because you have A$9 of account credit. "
       + "After that, it's A$59 each year until you cancel."],
     ["credit paid for it all and the next", 0, -6000, "Your account credit paid for this year, so you haven't been charged. "
-      + "Your account credit will pay for the next year, starting 29 December 2027. After that, we'll charge you A$59 a year until you cancel."],
+      + "Your account credit will pay for the next year, starting 29 December 2027. Premium is then A$59 a year until you cancel, and we'll use any credit you have left first."],
     ["money was owed", 6400, 0, `You've paid A$64: A$59 for the year, plus A$5 you owed from an earlier bill. ${SAME}`],
     ["money is owed", 5900, 500, "You've paid A$59 for the year. Your next payment is A$64 on 29 December 2027: A$59 for the next year, "
       + "plus A$5 you owe from an earlier bill. After that, it's A$59 each year until you cancel."],
@@ -175,8 +175,8 @@ describe("the email that Premium has started", () => {
   it.each([
     ["yearly", -1200, "We'll then charge you A$47 for the first year, because you have A$12 of account credit. After that, it's A$59 each year until you cancel."],
     ["yearly", 500, "We'll then charge you A$64: A$59 for the first year, plus A$5 you owe from an earlier bill. After that, it's A$59 each year until you cancel."],
-    ["yearly", -9000, "Your account credit will pay for the first year. After that, we'll charge you A$59 a year until you cancel."],
-    ["monthly", -1200, "Your account credit will pay for the first month. After that, we'll charge you A$12 a month until you cancel."],
+    ["yearly", -9000, "Your account credit will pay for the first year. Premium is then A$59 a year until you cancel, and we'll use any credit you have left first."],
+    ["monthly", -1200, "Your account credit will pay for the first month. Premium is then A$12 a month until you cancel, and we'll use any credit you have left first."],
   ])("on a %s trial, with a balance of %i, gives the real first charge", async (plan, balance, words) => {
     const subscription = await buys(trial({ plan }));
     setBalance(subscription.customer, balance);
@@ -358,7 +358,7 @@ describe("the email before a trial ends", () => {
     expect(said()).toEqual([words, NOTHING_TO_DO, cancel]);
   });
 
-  it("gives the day of the charge, an hour after the trial, but says to cancel before the trial ends", async () => {
+  it("gives the day the trial ends throughout, although the charge is an hour later", async () => {
     // 23:30 on 5 January in Sydney.
     const end = Date.UTC(2027, 0, 5, 12, 30);
     const { customer } = await buys(trial({ periodEnd: end / 1000 }));
@@ -366,7 +366,8 @@ describe("the email before a trial ends", () => {
     expect(said()).toContain("If you cancel before 5 January, you won't be charged.");
     await runEmailJob(env, end - 23 * HOUR);
     expect(stripe.emails[1].subject).toBe("Your free trial ends today");
-    expect(said(1)[0]).toContain("On 6 January, we'll charge you A$59");
+    expect(said(1)[0]).toContain("On 5 January, we'll charge you A$59");
+    expect(stripe.emails.map((e) => e.text + e.html).join()).not.toContain("6 January");
   });
 
   it("gives the price of the plan they've moved to", async () => {
@@ -478,7 +479,7 @@ describe("the email before a yearly renewal", () => {
     ["SG", 0, "We'll charge you S$10 then, and each month until you cancel.", " and you won't be charged"],
     ["AU", -500, "We'll charge you A$7 then, because you have A$5 of account credit. After that, it's A$12 each month until you cancel.", " and you won't be charged"],
     ["AU", 500, "We'll charge you A$17 then: A$12 for the first month, plus A$5 you owe from an earlier bill. After that, it's A$12 each month until you cancel.", " and you won't be charged"],
-    ["AU", -1200, "Your account credit will pay for the first month. After that, we'll charge you A$12 a month until you cancel.", ""],
+    ["AU", -1200, "Your account credit will pay for the first month. Premium is then A$12 a month until you cancel, and we'll use any credit you have left first.", ""],
   ])("gives the monthly amount if a switch to monthly is waiting: %s, balance %i", async (country, balance, words, noCharge) => {
     const subscription = await member({ periodEnd: RENEWS }, country);
     setBalance(subscription.customer, balance);
@@ -511,6 +512,19 @@ describe("the email before a yearly renewal", () => {
     expect(said()[0]).toBe(words);
   });
 
+  it.each([[false, "renews"], [true, "changes to monthly"]])("gives one date throughout when it's charged after midnight (switching: %s)", async (moves, does) => {
+    // 23:30 on 29 December in Sydney.
+    const end = Date.UTC(2027, 11, 29, 12, 30);
+    const subscription = await buys({ periodEnd: end / 1000 });
+    if (moves) switching(stripe, subscription, "monthly", end / 1000);
+    await webhook(subscription.customer);
+    await runEmailJob(env, end - 10 * DAY);
+    expect(said()[0]).toContain("29 December 2027");
+    expect(stripe.emails[1].subject).toBe(`Your Llama Premium plan ${does} on 29 December`);
+    expect(said(1).at(-1)).toContain("cancel before 29 December and");
+    expect(stripe.emails.map((e) => e.text + e.html).join()).not.toContain("30 December");
+  });
+
   it("isn't sent if Stripe says they're cancelling", async () => {
     (await member({ periodEnd: RENEWS })).cancel_at_period_end = true;
     await send(14);
@@ -537,6 +551,34 @@ describe("the email before a yearly renewal", () => {
     Object.assign(subscription.items.data[0], { current_period_end: Date.UTC(2028, 11, 29) / 1000 });
     await send(1);
     expect(stripe.emails).toEqual([]);
+  });
+});
+
+describe("while the owner has paused their payments in Stripe", () => {
+  it.each<[string, Record<string, unknown>, number]>([
+    ["started, on trial", trial(), NOW + HOUR], ["started, paid today", { periodEnd: RENEWS }, NOW + HOUR],
+  ])("the %s email waits", async (_, o, time) => {
+    const subscription = await buys({ ...o, pause_collection: { behavior: "void", resumes_at: null } });
+    await webhook(subscription.customer);
+    await runEmailJob(env, time);
+    expect(stripe.emails).toEqual([]);
+    expect(stripe.calls.some((c) => c.path === PREVIEW)).toBe(false);
+    subscription.pause_collection = null;
+    await runEmailJob(env, time + HOUR);
+    expect(stripe.emails).toHaveLength(1);
+  });
+
+  it.each<[string, Record<string, unknown>, number]>([
+    ["trial", trial(), TRIAL_END - 23 * HOUR], ["renewal", { periodEnd: RENEWS }, RENEWS * 1000 - 14 * DAY],
+  ])("the %s email waits", async (_, o, time) => {
+    const subscription = await member(o);
+    subscription.pause_collection = { behavior: "keep_as_draft", resumes_at: null };
+    await runEmailJob(env, time);
+    expect(stripe.emails).toEqual([]);
+    expect(await row()).toMatchObject({ trialEmailFor: null, renewalEmailFor: null });
+    subscription.pause_collection = null;
+    await runEmailJob(env, time + HOUR);
+    expect(stripe.emails).toHaveLength(1);
   });
 });
 
@@ -628,8 +670,9 @@ describe("the email job", () => {
     vi.stubGlobal("fetch", async (input: RequestInfo, init?: RequestInit) =>
       (String(init?.body).includes("-refused@") ? Response.json({ name: "validation_error" }, { status: 422 }) : faked(input, init)));
 
-    const sentBy: string[][] = [];
-    for (let run = 0; run < 8; run++) {
+    // 5 for all the started and trial ones. Then the 3 trials that keep failing leave room for one renewal each time.
+    const RUNS = 15, sentBy: string[][] = [];
+    for (let run = 0; run < RUNS; run++) {
       const limit = limited();
       await runEmailJob(limit.env, start + run * 10 * 60_000);
       limit.done();
@@ -649,8 +692,76 @@ describe("the email job", () => {
 
     // Those who were refused get theirs once they can.
     vi.stubGlobal("fetch", faked);
-    for (let run = 8; run < 11; run++) await runEmailJob(env, start + run * 10 * 60_000);
+    for (let run = RUNS; run < RUNS + 4; run++) await runEmailJob(env, start + run * 10 * 60_000);
     expect(stripe.emails.map((e) => e.to).filter((to) => to.includes("refused"))).toHaveLength(6);
+  });
+
+  const START = TRIAL_END - 23 * HOUR;
+  /** `count` people whose email is due at START, the renewals with 10 days left unless told otherwise. */
+  async function due(kind: "started" | "trial" | "renewal", count: number, name = "", left = 10 * DAY) {
+    for (let i = 0; i < count; i++) {
+      const { user } = await signIn(`${kind}${name}${i}@llama.example`);
+      if (kind === "trial") await member(trial(), "AU", user);
+      else if (kind === "renewal") await member({ periodEnd: (START + left) / 1000 + i }, "AU", user);
+      else await syncCustomer(env, (await buys(trial({ created: START / 1000 - 3600, periodEnd: IN_A_WEEK + 3 * 86_400 }), "AU", user)).customer);
+    }
+  }
+  const run = (n: number) => runEmailJob(env, START + n * 10 * 60_000);
+  /** Resend refuses whoever's address has this in it. */
+  function refuse(part: string) {
+    const faked = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo, init?: RequestInit) =>
+      (String(init?.body).includes(part) ? Response.json({ name: "validation_error" }, { status: 422 }) : faked(input, init)));
+    return () => void vi.stubGlobal("fetch", faked);
+  }
+  const sentTo = (kind: string) => stripe.emails.filter((e) => e.to.startsWith(kind)).length;
+
+  it("tries a trial that failed again before renewals with days left, even ones not tried yet", async () => {
+    await due("renewal", 12);
+    await due("trial", 3);
+    const allow = refuse("trial");
+    await run(0);
+    expect([sentTo("trial"), sentTo("renewal")]).toEqual([0, 1]);
+    allow();
+    await run(1);
+    expect([sentTo("trial"), sentTo("renewal")]).toEqual([3, 2]);
+  });
+
+  it("keeps one place in each run for whoever has waited longest, however many trials keep failing", async () => {
+    await due("trial", 9);
+    await due("renewal", 6);
+    refuse("trial");
+    for (let n = 0; n < 9; n++) await run(n);
+    expect(sentTo("renewal")).toBe(6);
+  });
+
+  it("isn't blocked by started emails that keep failing", async () => {
+    await due("started", 9);
+    await due("trial", 2);
+    await due("renewal", 6);
+    refuse("started");
+    for (let n = 0; n < 5; n++) await run(n);
+    expect([sentTo("trial"), sentTo("renewal")]).toEqual([2, 6]);
+  });
+
+  it("lets new started and trial emails go before trials that keep failing", async () => {
+    await due("trial", 8, "-refused");
+    refuse("-refused");
+    for (const n of [0, 1]) await run(n);
+    await due("started", 2);
+    await due("trial", 1);
+    await run(2);
+    expect([sentTo("started"), sentTo("trial")]).toEqual([2, 1]);
+  });
+
+  it("treats a renewal in its last 2 days as it does a trial", async () => {
+    await due("renewal", 12);
+    await due("renewal", 3, "-late", DAY + HOUR);
+    const allow = refuse("-late");
+    await run(0);
+    allow();
+    await run(1);
+    expect(sentTo("renewal-late")).toBe(3);
   });
 
   it("goes back to the usual order a day after trying", async () => {

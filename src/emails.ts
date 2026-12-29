@@ -11,6 +11,8 @@ const PATIENCE = 10_000;
 /** After this long, a welcome would only confuse. */
 const WELCOME_FOR = 3 * DAY;
 const TRIAL_NOTICE = DAY, RENEWAL_NOTICE = 14 * DAY;
+/** With less time than this left, a renewal's email can't wait any more than a trial's. */
+const SOON = 2 * DAY;
 /**
  * How many people each run of the job sees to. Cloudflare's free plan stops a run at 50 requests, database calls
  * included, and one that is stopped can't undo anything. Each person takes 10 at most: 6 to sync, then the next bill,
@@ -98,17 +100,28 @@ const DUE = [
 
 /**
  * Sends the next few emails that are due. One that can't be sent is tried again by a later run, while it's still of use.
- * Whoever was tried in the last day waits behind everyone else, longest ago first, so that nobody who keeps failing is in
- * the way.
+ * All places but one go by how urgent it is:
+ * 0. started emails, trials and renewals that are soon, unless they were tried in the last day.
+ * 1. trials and renewals that are soon, and were.
+ * 2. everything else.
+ * The last place is for whoever hasn't been tried for longest, so that those who keep failing can't take them all.
  */
 export async function runEmailJob(env: Env, now: number): Promise<void> {
   if (!membersOn(env)) return;
   const problem = setupProblem(env);
   if (problem) return console.error(problem);
   const { results } = await env.DB.prepare(
-    `SELECT stripe_customer_id AS customer, CASE WHEN email_tried_at > ?1 - ${DAY} THEN email_tried_at ELSE 0 END AS tried,
-       CASE ${DUE.map((due, i) => `WHEN ${due} THEN ${i}`).join(" ")} END AS kind
-     FROM billing WHERE cancel_at IS NULL AND kind IS NOT NULL ORDER BY tried, kind, current_period_end LIMIT ${BATCH}`,
+    `WITH due AS (
+       SELECT stripe_customer_id AS customer, current_period_end AS ends,
+         CASE WHEN email_tried_at > ?1 - ${DAY} THEN email_tried_at ELSE 0 END AS tried,
+         CASE ${DUE.map((due, i) => `WHEN ${due} THEN ${i}`).join(" ")} END AS kind
+       FROM billing WHERE cancel_at IS NULL AND kind IS NOT NULL
+     ), placed AS (
+       SELECT customer, ROW_NUMBER() OVER (ORDER BY tried, kind, ends) AS turn, ROW_NUMBER() OVER (ORDER BY CASE
+         WHEN kind = 2 AND ends > ?1 + ${SOON} THEN 2 WHEN tried = 0 THEN 0 WHEN kind = 0 THEN 2 ELSE 1 END, tried, kind, ends) AS place
+       FROM due
+     )
+     SELECT customer FROM placed ORDER BY CASE WHEN place < ${BATCH} THEN place ELSE ${BATCH} + turn END LIMIT ${BATCH}`,
   ).bind(now).all<{ customer: string }>();
   if (!results.length) return;
   const customers = results.map((r) => r.customer);
@@ -129,12 +142,12 @@ export async function runEmailJob(env: Env, now: number): Promise<void> {
   }
 }
 
-/** The subscription Llama goes by, if it's running, will be charged for again, and has no bill still to be paid. */
+/** The subscription Llama goes by, if it's running, will be charged for again, and has no bill still to be paid. Not while its payments are paused. */
 function renewing({ billing, subscriptions }: Synced): LiveSubscription | null {
   const main = subscriptions.find((s) => s.id === billing.stripeSubscriptionId);
   // If they differ, another sync has just saved something newer, and what follows from that is for it to do.
   if (!main || main.status !== billing.status || (main.status !== "trialing" && main.status !== "active")) return null;
-  return main.ending || billing.cancelAt !== null || main.billDue !== false ? null : main;
+  return main.ending || billing.cancelAt !== null || main.billDue !== false || main.paymentsPaused ? null : main;
 }
 
 async function sendStarted(env: Env, synced: Synced, now: number): Promise<void> {
@@ -207,10 +220,11 @@ type Payment = {
   price: number; total: number;
   /** What they owe from before or, below zero, their account credit. */
   balance: number;
-  /** The day it's charged. */
+  /**
+   * The day the period ends. Stripe charges about an hour later, which can be the next day, but cancelling is too late by
+   * then. So this is the only date that is given.
+   */
   day: string;
-  /** The day the period ends, which can be the day before. Cancelling after that is too late. */
-  ends: string;
   /** Whether it's the first for a plan they're moving to. */
   switches: boolean;
 };
@@ -236,12 +250,11 @@ async function nextPayment(env: Env, billing: Billing, main: LiveSubscription, n
     if ((error as Stripe.errors.StripeError).code === "invoice_upcoming_none") return null;
     return unknown(errorForLog(error));
   }
-  const at = bill.next_payment_attempt === null ? end : ms(bill.next_payment_attempt);
   // The period has only just ended, so this is the bill after the one that the email would be about.
-  if (Math.abs(at - end) > DAY) return unknown("Stripe has moved on to a later one");
-  const day = (time: number) => localDate(time, COUNTRIES[country].timeZone, now);
+  if (Math.abs(ms(bill.next_payment_attempt ?? bill.period_end) - end) > DAY) return unknown("Stripe has moved on to a later one");
   return {
-    amount: bill.amount_due, currency, plan, price, total: bill.total, balance: bill.starting_balance, day: day(at), ends: day(end), switches,
+    amount: bill.amount_due, currency, plan, price, total: bill.total, balance: bill.starting_balance, switches,
+    day: localDate(end, COUNTRIES[country].timeZone, now),
   };
 }
 
@@ -258,9 +271,9 @@ const amountFor = (next: Payment, what: string): string =>
 /** What they pay each time, after a first payment that is different. */
 const usually = ({ price, plan, currency }: Payment): string => `After that, it's ${money(price, currency)} each ${PERIOD[plan]} until you cancel.`;
 
-/** The same when account credit pays for it all. */
+/** The same when account credit pays for it all. Some may be left for later payments too, so no date is given for those. */
 const credited = ({ price, plan, currency }: Payment, what: string): string =>
-  `Your account credit will pay for ${what}. After that, we'll charge you ${money(price, currency)} a ${PERIOD[plan]} until you cancel.`;
+  `Your account credit will pay for ${what}. Premium is then ${money(price, currency)} a ${PERIOD[plan]} until you cancel, and we'll use any credit you have left first.`;
 
 /** What they pay on the day they move to another plan, and from then on. */
 function newPlanPayment(next: Payment): string {
@@ -276,7 +289,7 @@ const FEATURES = `You can now open your trips in Google Maps and make ${PLANS_PE
 const NOTHING_TO_DO = "To keep Premium, you don't need to do anything.";
 
 function startedEmail(billing: Billing, { latestBill }: LiveSubscription, next: Payment): Message {
-  const { amount, price, plan, currency, day, ends, switches } = next, period = PERIOD[plan];
+  const { amount, price, plan, currency, day, switches } = next, period = PERIOD[plan];
   const heading = "You're on Premium", button = "Go to your account";
   if (billing.status === "trialing") {
     const first = `the first ${period}`;
@@ -285,7 +298,7 @@ function startedEmail(billing: Billing, { latestBill }: LiveSubscription, next: 
       : `We'll then charge you ${amountFor(next, first)}. ${usually(next)}`;
     return {
       subject: "Your free trial of Llama Premium has started", heading, button,
-      paragraphs: [`Your trial is free until ${ends}. ${then}`, `If you cancel before ${ends}, you won't be charged.`, FEATURES],
+      paragraphs: [`Your trial is free until ${day}. ${then}`, `If you cancel before ${day}, you won't be charged.`, FEATURES],
     };
   }
   const then = switches ? `On ${day}, you'll move to the ${plan} plan. ${newPlanPayment(next)}`
@@ -326,7 +339,7 @@ function trialEmail(next: Payment, when: "today" | "tomorrow"): Message {
 }
 
 function renewalEmail(next: Payment): Message {
-  const { day, ends, plan, amount, switches } = next, what = `another ${PERIOD[plan]} of Llama Premium`;
+  const { day, plan, amount, switches } = next, what = `another ${PERIOD[plan]} of Llama Premium`;
   const happens = switches ? `plan changes to ${plan} on ${day}` : `plan renews on ${day}`;
   return {
     subject: `Your Llama Premium ${happens}`, heading: `Your ${happens}`, button: "Go to your account",
@@ -334,7 +347,7 @@ function renewalEmail(next: Payment): Message {
       switches ? `You'll move to the ${plan} plan that day. ${newPlanPayment(next)}`
         : amount === 0 ? `Your account credit will pay for ${what}, so you won't be charged.`
         : `We'll charge you ${amountFor(next, what)}.`,
-      NOTHING_TO_DO, `If you don't want ${switches ? "Premium" : `another ${PERIOD[plan]}`}, cancel before ${ends}${uncharged(next)}`,
+      NOTHING_TO_DO, `If you don't want ${switches ? "Premium" : `another ${PERIOD[plan]}`}, cancel before ${day}${uncharged(next)}`,
     ],
   };
 }
