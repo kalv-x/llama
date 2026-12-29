@@ -106,9 +106,12 @@ export async function readPage(path: string, o: Options = {}) {
   expect(response.status).toBe(200);
   const html = (await response.text()).replaceAll("&#39;", "'").replaceAll("&amp;", "&");
   const main = html.match(/<main.*<\/main>/s)![0];
+  const words = (part: string) => part.replace(/<svg.*?<\/svg>/gs, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ ([,.])/g, "$1");
   return {
-    html, main, header: html.match(/<header.*<\/header>/s)![0],
-    text: main.replace(/<svg.*?<\/svg>/gs, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ ([,.])/g, "$1"),
+    html, main, header: html.match(/<header.*<\/header>/s)![0], text: words(main),
+    /** On the Account page, each part's words by its class: "membership" is the highlighted area. Undefined if it isn't there. */
+    part: (name: "membership" | "account-card" | "account-receipts" | "account-cancel") =>
+      main.match(new RegExp(`<section class="${name}[ "].*?</section>`, "s"))?.map(words)[0].trim(),
     /** The hidden fields of the form that starts with this. */
     hidden: (form: string) => Object.fromEntries([...main.slice(main.indexOf(form)).split("</form>")[0]
       .matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]])),

@@ -1056,7 +1056,7 @@ bothWays("coming back from Stripe", () => {
     expect(response.status).toBe(200);
     const text = await response.text();
     expect(text).toContain("<h1>You&#39;re on Premium</h1>");
-    expect(text).toContain('<a class="button small" href="/trips">My trips</a>');
+    expect(text).toContain('<a class="button ink" href="/trips">Choose a trip to open</a>');
   });
 
   it("shows the welcome page if the trip has been deleted", async () => {
@@ -1251,38 +1251,48 @@ describe("the welcome page", () => {
     ["SG", "yearly", "Free until 5 January, then S$50 a year."],
   ])("says when a trial in %s ends and what it costs then (%s)", async (country, plan, expected) => {
     const text = await welcome({ country, plan });
-    expect(text).toContain(`You're on Premium ${expected} Google Maps`);
+    expect(text).toContain(`You're on Premium ${expected} What you've unlocked`);
     expect(text.match(/\$/g)).toHaveLength(1);
   });
 
   it("says when the next payment is if there was no trial", async () => {
     const text = await welcome({}, "active");
-    expect(text).toContain("You're on Premium A$59 a year. Your next payment is on 30 December 2027. Google Maps");
+    expect(text).toContain("You're on Premium A$59 a year. Your next payment is on 30 December 2027. What you've unlocked");
     expect(text).not.toMatch(/trial|Free until/);
   });
 
-  it("says what they can use now and what is still to come, and leads only to what works", async () => {
+  it("explains each thing they've unlocked, with a button that says what it does", async () => {
     await choose();
     pay(stripe.sessions[0]);
     const main = (await (await get(returnPath(stripe.sessions[0]), { cookie })).text()).match(/<main.*<\/main>/s)![0];
-    const tiles = main.match(/<article.*?<\/article>/gs)!;
-    expect(tiles.map((tile) => tile.replace(/<svg.*?<\/svg>/gs, "").replace(/<[^>]+>/g, " ").replaceAll("&#39;", "'").replace(/\s+/g, " ").trim())).toEqual([
-      "Google Maps Open any day of a trip in Google Maps to get directions. My trips",
-      `${PLANS_PER_USER_PER_DAY} AI plans a day Up from ${FREE_PLANS_PER_MONTH} a month on Free. Plan a trip`,
-      "Optimised routes Coming soon Each day's stops in the quickest order.",
-      "Offline trips Coming soon Your trip on your phone, without signal.",
+    const words = (part: string) => part.replace(/<svg.*?<\/svg>/gs, "").replace(/<[^>]+>/g, " ").replaceAll("&#39;", "'").replace(/\s+/g, " ").trim();
+    expect(words(main)).toContain("What you've unlocked Four things you can now do that aren't on the free plan. Directions in Google Maps");
+    const features = main.match(/<article.*?<\/article>/gs)!;
+    expect(features.map(words)).toEqual([
+      "Directions in Google Maps Open any day of a trip in Google Maps, with that day's stops already added. Choose a trip to open",
+      `${PLANS_PER_USER_PER_DAY} AI plans a day Ask Llama to plan a new trip whenever you like. The free plan stops at ${FREE_PLANS_PER_MONTH} a month. Plan a new trip`,
+      "Optimised routes Reorder a day's stops so you spend less time getting between them. Optimise a trip",
+      "Offline trips Save a trip to your phone and open it without internet, like on a plane. Save a trip offline",
     ]);
-    expect(tiles.map((tile) => tile.match(/href="([^"]*)"/)?.[1])).toEqual(["/trips", "/new", undefined, undefined]);
-    expect(main).toContain('You can switch plan or cancel in <a href="/account">your account</a>.');
+    expect(features.map((feature) => feature.match(/<a class="button ink" href="([^"]*)"/)?.[1]))
+      .toEqual(["/trips", "/new", "/premium/soon/route", "/premium/soon/offline"]);
+    expect(main).toContain('To switch plan or cancel, go to <a href="/account">your account</a>.');
     // Every drawing is only decoration.
     for (const [svg] of main.matchAll(/<svg[^>]*>/g)) expect(svg).toContain('aria-hidden="true"');
     expect(main).not.toMatch(/ style="|<script| on\w+="/);
   });
 
   it.each<[string, string, Record<string, unknown>, string]>([
+    ["cancelled", "active", { cancel_at_period_end: true }, "To keep Premium, go to your account."],
+    ["had a payment fail", "past_due", {}, "There's a problem with your payment. To fix it, go to your account."],
+  ])("ends with what someone who has since %s can do", async (_, status, change, expected) => {
+    expect(await welcome({}, status, (s) => void Object.assign(s, change))).toContain(expected.replace("account.", "account ."));
+  });
+
+  it.each<[string, string, Record<string, unknown>, string]>([
     ["cancelled during the trial", "trialing", { cancel_at_period_end: true }, "Premium ends on 6 January."],
     ["cancelled after paying", "active", { cancel_at_period_end: true }, "Premium ends on 30 December 2027."],
-    ["had a payment fail", "past_due", {}, "You're on Premium Google Maps"],
+    ["had a payment fail", "past_due", {}, "You're on Premium What you've unlocked"],
   ])("promises nothing about charges to someone who has since %s", async (_, status, change, expected) => {
     const text = await welcome({}, status, (s) => void Object.assign(s, change));
     expect(text).toContain(expected);
@@ -1292,7 +1302,7 @@ describe("the welcome page", () => {
   it.each([["trialing", "Free until 6 January."], ["active", "Your next payment is on 30 December 2027."]])(
     "names no price if another plan comes next (%s)", async (status, expected) => {
       const text = await welcome({}, status, (s) => void switching(stripe, s, "monthly", s.items.data[0].current_period_end));
-      expect(text).toContain(`You're on Premium ${expected} Google Maps`);
+      expect(text).toContain(`You're on Premium ${expected} What you've unlocked`);
     });
 
   it.each<[string, () => void]>([
@@ -1300,7 +1310,7 @@ describe("the welcome page", () => {
     ["plan", () => void (stripe.prices.find((p) => p.id === "price_yearly")!.recurring.interval = "week")],
   ])("leaves out a %s it doesn't know", async (_, forget) => {
     const text = await welcome({}, "trialing", forget);
-    expect(text).toContain("You're on Premium Free until 6 January. Google Maps");
+    expect(text).toContain("You're on Premium Free until 6 January. What you've unlocked");
     expect(text).not.toMatch(/null|undefined|NaN|A\$/);
   });
 });

@@ -61,7 +61,6 @@ a:hover { color: var(--red); }
 .button:disabled { opacity: 0.6; cursor: default; }
 .button.quiet { background: none; box-shadow: inset 0 0 0 2px var(--ink); color: var(--ink); }
 .button.quiet:hover { background: var(--sky); }
-.button.small { padding: 0.55rem 1rem; font-size: 1rem; }
 .link { border: 0; padding: 0.5rem 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
 .link:hover { color: var(--red); }
 
@@ -90,47 +89,44 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 .placeholder, .notice { padding: 0.8rem 1rem; background: var(--sky); }
 
 .icon { flex: none; width: 2.2rem; height: 2.2rem; }
-.who { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
-/* Signing out goes underneath where there isn't room beside it. */
-.who > div { flex: 1 1 10rem; min-width: 0; }
-.who h1 { font-size: 2.1rem; }
-.who p { color: #4d5785; overflow-wrap: anywhere; }
-.avatar { flex: none; display: grid; place-items: center; width: 3.4rem; height: 3.4rem; border-radius: 3px; background: var(--ink); color: var(--marigold); font: 800 1.7rem/1 var(--display); }
+/* The Account and welcome pages use colour and space to set things apart, instead of the outlines on other pages. */
+.button.ink { background: var(--ink); }
+.button.ink:hover { background: #2f3b7a; }
+.button.pale { background: #e8edf7; color: var(--ink); }
+.button.pale:hover { background: #d6deef; }
+:is(.account, .unlocked) .button { padding: 0.65rem 1.1rem; border-radius: 4px; font-size: 1rem; white-space: normal; }
 
-.page > .panels { margin-top: 1.75rem; }
-.panels { display: grid; grid-template-columns: 3fr 2fr; gap: 1.25rem; }
-.panel { display: flex; flex-direction: column; min-width: 0; border: 2px solid var(--ink); border-radius: 3px; }
-.panel-wide { grid-column: 1 / -1; }
-.panel-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; min-height: 3.7rem; padding: 0.7rem 1.25rem; border-bottom: 2px solid var(--ink); }
-.panel-top h2 { font-size: 1.35rem; }
-.panel-premium .panel-top { background: var(--marigold); }
-.panel-top .mark { width: 2rem; }
-.panel-body { flex: 1; padding: 1.25rem; }
-.panel-body > * + * { margin-top: 1rem; }
-.panel-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; padding: 1rem 1.25rem; border-top: 1px solid var(--line); }
-.panel-actions .button { white-space: normal; }
-/* Cancelling is there to find, but apart from the rest. */
-.panel-actions > a:not(.button) { margin-left: auto; }
-.status { display: flex; align-items: center; gap: 0.45rem; margin-left: auto; padding: 0.15rem 0.6rem; border-radius: 3px; background: #fff; font-size: 0.95rem; font-weight: 650; }
-.status::before { content: ""; width: 0.6rem; height: 0.6rem; background: var(--green); }
-.status.bad::before { background: var(--red); }
-.status.off::before { background: #8a92ab; }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); gap: 1.25rem; }
-.facts dt { color: #4d5785; font-size: 0.95rem; }
-.facts dd { font: 750 1.35rem/1.25 var(--display); }
-.facts small { display: block; margin-top: 0.15rem; font: 400 1rem/1.4 Atkinson, system-ui, sans-serif; }
-.card-in-use { display: flex; align-items: center; gap: 1rem; }
-.card-in-use strong { display: block; font: 750 1.25rem/1.3 var(--display); }
-.card-in-use div > span { color: #4d5785; }
-.card-logo { flex: none; width: 3.4rem; border: 1px solid var(--line); border-radius: 4px; background: #fff; font-family: var(--display); font-weight: 800; }
-.receipts { width: 100%; border-collapse: collapse; }
-.receipts :is(th, td) { padding: 0.8rem 1.25rem; text-align: left; }
-.receipts th { padding-block: 0.6rem; color: #4d5785; font-size: 0.95rem; font-weight: 400; }
-.receipts td { border-top: 1px solid var(--line); }
-.receipts :is(th, td):nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; }
-.receipts :is(th, td):last-child { text-align: right; }
-.receipts a { white-space: nowrap; }
-.receipts .icon { width: 1.15rem; height: 1.15rem; margin-right: 0.4rem; vertical-align: -0.2em; }
+.account { max-width: 46rem; margin-inline: auto; padding: 2.75rem 1.75rem 3.25rem; }
+.account-top { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 1.75rem; }
+.account-top > div { min-width: 0; }
+.account-top form { flex: none; }
+.account-top h1 { font-size: 2.3rem; }
+.account-top p { color: #4d5785; overflow-wrap: anywhere; }
+.account > :is(.notice, .problem) { max-width: none; margin-bottom: 1rem; padding: 0.9rem 1.75rem; border: 0; border-radius: 8px; }
+.account > .notice { background: #eef3fa; }
+.account > .problem { background: #fdeef1; }
+.membership { padding: 1.75rem; border-radius: 8px; background: #fff6da; }
+.membership.owing { background: #fdeef1; }
+.membership-name { display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.9rem; font-weight: 650; }
+.membership-name .mark { width: 1.5rem; }
+.membership h2 { font-size: clamp(1.7rem, 8.6vw, 2rem); }
+.membership h2 + p { margin-top: 0.35rem; font-size: 1.15rem; }
+.membership-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; margin-top: 1.35rem; }
+.membership ~ section { padding-block: 1.9rem; border-bottom: 1px solid #e3e8f2; }
+.membership ~ section:last-child { padding-bottom: 0; border: 0; }
+.membership ~ section h2 { margin-bottom: 0.9rem; font-size: 1.25rem; }
+.account-card > div, .account-cancel { display: flex; align-items: center; gap: 1rem; }
+.account-card form, .account-cancel a { flex: none; margin-left: auto; }
+.account-card p > span { display: block; color: #4d5785; }
+.account-card > p { margin-top: 0.9rem; }
+.account-bills { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; margin-top: 0.4rem; }
+.card-logo { flex: none; width: 3rem; border: 1px solid #dfe4ef; border-radius: 4px; background: #fff; font-family: var(--display); font-weight: 800; }
+.account-receipts :is(table, tbody) { display: block; }
+.account-receipts tr { display: grid; grid-template-columns: 11rem 1fr auto 6rem; gap: 1rem; }
+.account-receipts tr + tr { margin-top: 0.85rem; }
+.account-receipts td { padding: 0; }
+.account-receipts td:nth-child(3) { font-variant-numeric: tabular-nums; }
+.account-receipts td:last-child { text-align: right; }
 
 /* What is paid today, as rows that add up. */
 .sums { max-width: 34rem; border: 2px solid var(--ink); border-radius: 3px; }
@@ -141,21 +137,23 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 .sums div:last-child dd { font-weight: 800; }
 
 /* The strap along the bottom is the one that runs through the site. */
-.welcome { overflow: hidden; border-bottom: 16px solid; border-image: repeating-linear-gradient(90deg, var(--red) 0 40px, var(--ink) 40px 80px, var(--green) 80px 120px, #fff 120px 160px) 16; background: var(--marigold); }
+.welcome { overflow: hidden; border-bottom: 14px solid; border-image: repeating-linear-gradient(90deg, var(--red) 0 40px, var(--ink) 40px 80px, var(--green) 80px 120px, #fff 120px 160px) 14; background: var(--marigold); }
 .welcome .wrap { display: grid; grid-template-columns: 1fr 13rem; align-items: end; gap: 1rem; padding-top: 2.5rem; }
 .welcome .wrap > div { padding-bottom: 2.5rem; }
-.welcome h1 { font-size: clamp(2.6rem, 7vw, 4.2rem); font-weight: 850; letter-spacing: -0.035em; }
+.welcome h1 { font-size: clamp(2.6rem, 7vw, 3.4rem); font-weight: 850; letter-spacing: -0.035em; }
 .welcome .lead { margin-top: 0.8rem; }
 .welcome-llama { display: block; width: 12rem; animation: arrive 0.7s cubic-bezier(0.2, 1.3, 0.4, 1) both; }
 @keyframes arrive { from { transform: translateY(100%); } }
-.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
-.tile { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; align-content: start; padding: 1.35rem; border: 2px solid var(--ink); border-radius: 3px; }
-.tile .icon { grid-row: span 3; }
-.tile > :not(.icon) { grid-column: 2; }
-.tile h2 { font-size: 1.35rem; }
-.tile .button { justify-self: start; margin-top: 0.7rem; }
-.tile.later { border: 2px dashed var(--line); color: #4d5785; }
-.tile.later h2 { color: var(--ink); }
+.unlocked { padding-block: 2.25rem 2.5rem; }
+.unlocked > h2 { font-size: 1.9rem; }
+.unlocked > h2 + p { margin-top: 0.4rem; }
+.unlocked-list { display: grid; grid-template-columns: 1fr 1fr; gap: 1.1rem; margin-block: 1.5rem; }
+/* The button stays at the bottom, so that those beside each other line up. */
+.unlocked article { display: flex; flex-direction: column; align-items: flex-start; padding: 1.5rem; border-radius: 8px; background: #f3f6fb; }
+.unlocked h3 { display: flex; align-items: center; gap: 0.75rem; font-size: 1.35rem; }
+.unlocked .icon { width: 1.9rem; height: 1.9rem; }
+.unlocked article p { margin: 0.65rem 0 1.25rem; }
+.unlocked .button { margin-top: auto; }
 
 .band { display: block; width: 100%; height: 165px; }
 
@@ -279,9 +277,20 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
   .premium-first .plan-free { border-top: 2px solid var(--ink); }
 }
 @media (max-width: 44rem) {
-  .panels, .tiles, .welcome .wrap { grid-template-columns: 1fr; }
+  .unlocked-list, .welcome .wrap { grid-template-columns: 1fr; }
   .welcome .wrap > div { padding-bottom: 0.5rem; }
   .welcome-llama { width: 8rem; }
+}
+@media (max-width: 40rem) {
+  .account { padding: 1.75rem var(--gutter) 2rem; }
+  .account-top h1 { font-size: 1.9rem; }
+  /* The button goes underneath where the card has too little room beside it. */
+  .account-card > div { flex-wrap: wrap; gap: 0.75rem; }
+  .account-card > div > p { flex: 1 1 7.5rem; }
+  /* Each receipt takes two lines: when and how much, then what for and the link. */
+  .account-receipts tr { grid-template-columns: 1fr auto; gap: 0.1rem 1rem; }
+  .account-receipts td:nth-child(2) { order: 1; color: #4d5785; }
+  .account-receipts td:last-child { order: 2; }
 }
 @media (max-width: 32rem) {
   .part { grid-template-columns: 1fr; }
@@ -289,14 +298,6 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
   .trip-list a { grid-column: 1 / -1; }
   .top nav { gap: 0 1.1rem; }
   input[type="date"] { padding-inline: 0.5rem; font-size: 1rem; }
-  .panel-top, .panel-body, .panel-actions { padding-inline: 1rem; }
-  /* Each receipt takes two lines: when and how much, then what for and the link. */
-  .receipts thead { position: absolute; left: -999rem; }
-  .receipts tr { display: grid; grid-template-columns: 1fr auto; gap: 0.1rem 1rem; padding: 0.8rem 1rem; }
-  .receipts tr + tr { border-top: 1px solid var(--line); }
-  .receipts td { padding: 0; border: 0; }
-  .receipts td:nth-child(2) { order: 1; color: #4d5785; }
-  .receipts td:last-child { order: 2; }
 }
 @media (max-width: 599.98px) {
   .pay { padding: 0; place-items: stretch; }

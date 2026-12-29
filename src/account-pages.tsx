@@ -5,7 +5,7 @@ import { type Billing, givesPremium, isLive } from "./billing";
 import { COUNTRIES, type PlanName } from "./config";
 import { money, PLAN_NAMES, priceOf, yearlySaving } from "./countries";
 import { localDate, localFullDate, yearAfter } from "./dates";
-import { CardLogo, Download } from "./icons";
+import { CardLogo } from "./icons";
 import { billsShown, type Card, type Ending, endingsShown, type MembershipDetails, type Said } from "./membership";
 import { Layout, Problem, SignOut, type Site } from "./pages";
 import { type PremiumState, premiumState } from "./premium";
@@ -29,10 +29,16 @@ function switched(to: PlanName, billing: Billing | null): string {
   return `Your switch to the ${to} plan is saved.`;
 }
 
+/** Nobody on a trial has been charged before. */
+const notCharged = (billing: Billing | null) => `You won't be charged${billing?.status === "trialing" ? "" : " again"}.`;
+
 /** What to say after someone has tried to change their membership. */
 const CHANGES: Record<Said, { worked: boolean; text: Child | ((billing: Billing | null) => string) }> = {
-  // Nobody on a trial has been charged before.
-  cancelled: { worked: true, text: (billing) => `Premium cancelled. You won't be charged${billing?.status === "trialing" ? "" : " again"}.` },
+  // While Premium runs on, what is below says that they won't be charged.
+  cancelled: {
+    worked: true,
+    text: (billing) => (premiumState(billing).kind === "ending" ? "Premium cancelled." : `Premium cancelled. ${notCharged(billing)}`),
+  },
   kept: { worked: true, text: "You're keeping Premium." },
   unchanged: { worked: true, text: "There was nothing to change." },
   "not-cancelled": { worked: false, text: FAILED },
@@ -80,27 +86,27 @@ const Changed = ({ result, billing }: { result: Said; billing: Billing | null })
   return worked ? <p class="notice" role="status">{said}</p> : <Problem>{said}</Problem>;
 };
 
-/** What a new card will be charged, said before they enter it. Only what is said on the page is ever charged. */
-function cardUse(details: MembershipDetails | null | undefined): string {
-  if (!details) return "We can't check what you owe right now. You won't be charged when you change your card.";
-  const { owed } = details;
-  return owed ? `You owe ${money(owed.amount, owed.currency)}. Change your card to pay it.`
-    : "You won't be charged when you change your card.";
-}
-
-/** The same after a failed payment, with what it means for their Premium. */
-function paymentFailed(status: string | null, owed: MembershipDetails["owed"] | undefined): string {
-  const hasPremium = givesPremium(status), off = hasPremium ? "" : ", so Premium is off";
-  if (!owed) return `We couldn't take your payment${off}. Change your card to ${hasPremium ? "keep Premium" : "get it back"}.`;
-  const amount = money(owed.amount, owed.currency), { length: count } = owed.bills;
-  return `We couldn't take your ${count === 1 ? `${amount} payment` : `${count} payments, ${amount} in total`}${off}. Change your card and we'll try again.`;
+/** How to put a failed payment right, and what it means for their Premium. Only what is said on the page is ever charged. */
+function howToFix({ status, plan }: Billing, details: MembershipDetails | null | undefined): string {
+  const hasPremium = givesPremium(status), owed = details?.owed;
+  if (!owed) {
+    return [
+      hasPremium ? "Change your card to keep Premium." : "Premium is off. Change your card to get it back.",
+      details ? "You won't be charged when you change it."
+        : "We can't check what you owe right now, so you won't be charged when you change it.",
+    ].join(" ");
+  }
+  const { length: count } = owed.bills;
+  const what = count === 1 ? `your ${plan ? `${plan} plan` : "plan"}` : `${count} payments`;
+  return `You owe ${money(owed.amount, owed.currency)} for ${what}${hasPremium ? "" : ", so Premium is off"}.`
+    + ` Change your card to pay ${count === 1 ? "it" : "them"} and ${hasPremium ? "keep Premium" : "get Premium back"}.`;
 }
 
 /** public/pay.js opens the pop-up for it, if there is one. If not, it leads to Stripe's own page. */
-const ChangeCard = ({ popup, details, loud }: { popup: boolean; details: MembershipDetails | null | undefined; loud?: boolean }) => (
+const ChangeCard = ({ popup, details, urgent }: { popup: boolean; details: MembershipDetails | null | undefined; urgent?: boolean }) => (
   <form method="post" action="/account/card" data-pay={popup || undefined}>
     <input type="hidden" name="owed" value={billsShown(details ? details.owed?.bills ?? [] : null)} />
-    <button class={loud ? "button small" : "button quiet small"}>Change card</button>
+    <button class={urgent ? "button" : "button pale"}>Change card</button>
   </form>
 );
 
@@ -109,7 +115,7 @@ const BillLinks = ({ billing, details }: { billing: Billing; details: Membership
   const bills = details?.owed?.bills ?? [];
   return (
     <>{bills.map(({ url, amount, date }) => url && (
-      <a class="button quiet small" href={url}>
+      <a href={url}>
         {bills.length === 1 ? "Approve or pay this bill"
           : `Approve or pay the ${money(amount, details!.owed!.currency)} bill from ${dayOf(billing)(date)}`}
       </a>
@@ -119,17 +125,6 @@ const BillLinks = ({ billing, details }: { billing: Billing; details: Membership
 
 /** Whether a payment has failed. One that is paused isn't waiting for a payment, so nothing blames one. */
 const hasFailed = (billing: Billing): boolean => premiumState(billing).kind === "failed" && billing.status !== "paused";
-
-/** The word that sums up where they stand, and its colour. */
-function tagFor(billing: Billing | null, { kind }: PremiumState): { text: string; colour: "good" | "bad" | "off" } {
-  if (billing?.status === "paused") return { text: "Paused", colour: "off" };
-  switch (kind) {
-    case "offer": return { text: billing?.status === "canceled" ? "Ended" : "Not active", colour: "off" };
-    case "failed": return { text: "Payment failed", colour: "bad" };
-    case "ending": return { text: "Cancelled", colour: "off" };
-    default: return { text: billing!.status === "trialing" ? "Free trial" : "Active", colour: "good" };
-  }
-}
 
 export const AccountPage = ({ site, user, billing, details, change, showRow = true, selling, popupKey }: {
   site: Site; user: User; billing: Billing | null;
@@ -144,12 +139,12 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
   /** Stripe's publishable key, if they can change their card in a pop-up on this page. */
   popupKey?: string;
 }) => {
-  const state = premiumState(billing), popup = Boolean(popupKey);
-  const owed = details?.owed, tag = tagFor(billing, state);
+  const { kind } = premiumState(billing), popup = Boolean(popupKey), owed = details?.owed;
+  const member = kind !== "offer", failed = member && hasFailed(billing!);
   // After a failed payment, the way to change the card is beside what it's for instead of beside the card.
-  const cardHere = showRow && state.kind !== "offer" && !hasFailed(billing!);
+  const canChange = member && showRow && !failed;
   return (
-    <Layout site={site} title="Account | Llama" popup={popupKey && (
+    <Layout site={site} title="Account | Llama" wide popup={popupKey && (
       <PayPopup
         stripeKey={popupKey} title="Change card"
         // The total of the bills that the form sends, because those are all that may be charged.
@@ -160,60 +155,73 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
         {!details && <p>We can't check what you owe right now, so only your card will change.</p>}
       </PayPopup>
     )}>
-      <div class="who">
-        <span class="avatar" aria-hidden="true">{[...user.email][0].toUpperCase()}</span>
-        <div><h1>Account</h1><p>{user.email}</p></div>
-        <SignOut user={user} />
-      </div>
-      {change && <Changed result={change} billing={billing} />}
-      <div class="panels">
-        <section class="panel panel-premium">
-          <div class="panel-top"><Mark /><h2>Premium</h2>{showRow && <span class={`status ${tag.colour}`}>{tag.text}</span>}</div>
-          {!showRow ? <div class="panel-body"><p>We can't show your membership right now. Check again in a minute.</p></div>
-            : state.kind === "offer" ? <NoSubscription billing={billing} selling={selling} /> : (
-              <Subscription billing={billing!} kind={state.kind} details={details} popup={popup} />
+      <div class="account">
+        <div class="account-top"><div><h1>Account</h1><p>{user.email}</p></div><SignOut user={user} /></div>
+        {change && <Changed result={change} billing={billing} />}
+        {!showRow ? (
+            // If they've just been told that a change can't be checked, that says when to look again.
+            <Highlight title="We can't show your membership right now">{!change?.includes("unknown") && <p>Check again in a minute.</p>}</Highlight>
+          )
+          : !member ? <NoSubscription billing={billing} selling={selling} />
+          : failed ? <FailedPayment billing={billing!} details={details} popup={popup} />
+          : <Subscription billing={billing!} kind={kind} details={details} change={change} />}
+        {member && (
+          <section class="account-card">
+            <h2>Payment card</h2>
+            <div>
+              {!details ? <p>We can't show your card right now.</p>
+                : details.card ? <CardInUse card={details.card} /> : <p>There's no card on your account.</p>}
+              {canChange && <ChangeCard popup={popup} details={details} />}
+            </div>
+            {canChange && !details && <p>We can't check what you owe either, so you won't be charged when you change your card.</p>}
+            {canChange && owed && (
+              <>
+                <p>You owe {money(owed.amount, owed.currency)}. Change your card to pay it.</p>
+                <div class="account-bills"><BillLinks billing={billing!} details={details} /></div>
+              </>
             )}
-        </section>
-        <section class="panel">
-          <div class="panel-top"><h2>Card</h2></div>
-          <div class="panel-body">
-            {state.kind === "offer" ? <p>No card in use.</p>
-              : !details ? <p>We can't show your card right now.</p>
-              : details.card ? <CardInUse card={details.card} /> : <p>No card found.</p>}
-            {cardHere && (owed || !details) && <p>{cardUse(details)}</p>}
-          </div>
-          {cardHere && (
-            <div class="panel-actions"><ChangeCard popup={popup} details={details} /><BillLinks billing={billing!} details={details} /></div>
-          )}
-        </section>
-        <section class="panel panel-wide">
-          <div class="panel-top"><h2>Receipts</h2></div>
-          {details?.receipts.length ? <Receipts receipts={details.receipts} timeZone={COUNTRIES[billing!.country].timeZone} />
-            : <div class="panel-body"><p>{details === null ? "We can't show your receipts right now." : "No receipts yet."}</p></div>}
-        </section>
+          </section>
+        )}
+        {/* Someone who has left keeps their receipts, but has no use for being told that there are none. */}
+        {(member || details === null || Boolean(details?.receipts.length)) && (
+          <section class="account-receipts">
+            <h2>Receipts</h2>
+            {details?.receipts.length ? <Receipts receipts={details.receipts} timeZone={COUNTRIES[billing!.country].timeZone} />
+              : <p>{details === null ? "We can't show your receipts right now." : "No receipts yet."}</p>}
+          </section>
+        )}
+        {showRow && member && kind !== "ending" && (
+          <section class="account-cancel">
+            <p>Your trips stay in your account if you cancel.</p><a href="/account/cancel">Cancel Premium</a>
+          </section>
+        )}
       </div>
     </Layout>
   );
 };
 
+/** The one part of the page that stands out: where they stand with Premium, and what to do about it. */
+const Highlight = ({ title, owing, children }: { title: string; /** Whether a payment has failed. */ owing?: boolean; children?: Child }) => (
+  <section class={owing ? "membership owing" : "membership"}>
+    <p class="membership-name"><Mark />Premium</p>
+    <h2>{title}</h2>
+    {children}
+  </section>
+);
+
 const CardInUse = ({ card: { brand, name, last4, expires } }: { card: Card }) => (
-  <div class="card-in-use">
-    <CardLogo brand={brand} name={last4 === null ? undefined : name} />
-    <div>
-      <strong>{last4 === null ? name : <><span aria-hidden="true">••••</span> <span class="unseen">ending in</span> {last4}</>}</strong>
-      {expires && <>{" "}<span>Expires {expires}</span></>}
-    </div>
-  </div>
+  <>
+    <CardLogo brand={brand} />
+    <p>{last4 === null ? name : `${name} ending in ${last4}`}{expires && <>{" "}<span>Expires {expires}</span></>}</p>
+  </>
 );
 
 const Receipts = ({ receipts, timeZone }: { receipts: MembershipDetails["receipts"]; timeZone: string }) => (
-  // On a phone each row is laid out as two lines, and then some browsers forget that it's a table unless they're told.
-  <table class="receipts" role="table">
-    <thead role="rowgroup">
-      <tr role="row">
-        {["Date", "For", "Amount"].map((name) => <th role="columnheader">{name}</th>)}
-        <th role="columnheader"><span class="unseen">Receipt</span></th>
-      </tr>
+  // Each row is laid out by itself, and then some browsers forget that it's a table unless they're told. What the columns
+  // are is plain to see, so their names are only for screen readers.
+  <table role="table">
+    <thead class="unseen" role="rowgroup">
+      <tr role="row">{["Date", "For", "Amount", "Receipt"].map((name) => <th role="columnheader">{name}</th>)}</tr>
     </thead>
     <tbody role="rowgroup">
       {receipts.map(({ date, what, amount, currency, url }) => {
@@ -221,7 +229,7 @@ const Receipts = ({ receipts, timeZone }: { receipts: MembershipDetails["receipt
         return (
           <tr role="row">
             <td role="cell">{day}</td><td role="cell">{what}</td><td role="cell">{money(amount, currency)}</td>
-            <td role="cell"><a href={url}><Download />Download <span class="unseen">{what} receipt for {day}</span></a></td>
+            <td role="cell"><a href={url}>Download <span class="unseen">{what} receipt for {day}</span></a></td>
           </tr>
         );
       })}
@@ -335,91 +343,116 @@ export const NoSwitchPage = ({ site, why }: { site: Site; why: "due" | "several"
 
 /** For someone who never had Premium, or no longer does. */
 const NoSubscription = ({ billing, selling }: { billing: Billing | null; selling: boolean }) => {
+  const over = billing?.status === "canceled";
   // A date still to come is when it was set to end before something else ended it, so when it did isn't known.
-  const ended = billing?.status === "canceled" && billing.cancelAt !== null && billing.cancelAt <= Date.now() ? billing.cancelAt : null;
+  const ended = over && billing.cancelAt !== null && billing.cancelAt <= Date.now() ? billing.cancelAt : null;
   return (
-    <>
-      <div class="panel-body">
-        {ended === null ? <p class="lead">You're on the free plan.</p>
-          : <dl class="facts"><Fact name="Premium ended" value={dayOf(billing!)(ended)} /></dl>}
-      </div>
-      <div class="panel-actions"><a class="button" href="/premium">{selling ? "Get Premium" : "About Premium"}</a></div>
-    </>
+    <section class="membership">
+      <h2>{!over ? "You're on the free plan" : ended === null ? "Premium has ended" : `Premium ended on ${dayOf(billing)(ended)}`}</h2>
+      {over && <p>You're now on the free plan. Your trips are still in your account.</p>}
+      <div class="membership-actions"><a class="button ink" href="/premium">{selling ? "Get Premium" : "About Premium"}</a></div>
+    </section>
   );
 };
 
-/** One thing about their membership, with anything to add in smaller words. */
-const Fact = ({ name, value, more }: { name: string; value: string | null; more?: string | null }) => (
-  <div><dt>{name}</dt><dd>{value ?? "Not known"}{more && <>{" "}<small>{more}</small></>}</dd></div>
+const FailedPayment = ({ billing, details, popup }: {
+  billing: Billing; details: MembershipDetails | null | undefined; /** Whether the pop-up that changes their card is on the page. */ popup: boolean;
+}) => (
+  <Highlight owing title={`We couldn't take your payment${details?.owed && details.owed.bills.length > 1 ? "s" : ""}`}>
+    <p>{[howToFix(billing, details), dueNow(details)].filter(Boolean).join(" ")}</p>
+    <div class="membership-actions"><ChangeCard urgent popup={popup} details={details} /><BillLinks billing={billing} details={details} /></div>
+  </Highlight>
 );
 
-/** What the next payment comes to, if that's known and isn't the price of the plan it's for. */
-function otherAmount(price: number | null, currency: string | null, details: MembershipDetails | null | undefined): string | null {
+/** Said in the hour before Stripe charges a bill it has made. The period has already moved on by then, so its end is a later payment's date. */
+const dueNow = (details: MembershipDetails | null | undefined): string | null =>
+  (details?.dueNow ? `Your next payment of ${money(details.dueNow.amount, details.dueNow.currency)} is due now.` : null);
+
+/**
+ * What the next payment will really come to, with why if that isn't the price of the plan it's for. Null if it isn't
+ * known, such as when Stripe can't say whether they have credit.
+ */
+function toPay(
+  plan: PlanName | null, price: number | null, currency: string | null, details: MembershipDetails | null | undefined,
+): { amount: string; why: string } | null {
+  if (!plan || price === null || !currency || !details || details.balance === null) return null;
+  const { balance, billDue } = details;
+  if (balance === 0) return { amount: money(price, currency), why: "" };
   // A bill that is still to be paid can use the balance first.
-  if (price === null || !currency || !details?.balance || details.billDue) return null;
-  const { balance } = details, next = money(Math.max(price + balance, 0), currency);
-  return balance < 0 ? `${next} after credit` : `${next}, including ${money(balance, currency)} you owe`;
+  if (billDue) return null;
+  const amount = money(Math.max(price + balance, 0), currency), usual = `That's ${money(price, currency)} for the ${plan} plan`;
+  return {
+    amount, why: price + balance <= 0 ? ` Your ${money(-balance, currency)} credit covers it.`
+      : balance < 0 ? ` ${usual}, less your ${money(-balance, currency)} credit.` : ` ${usual}, plus ${money(balance, currency)} you owe from before.`,
+  };
+}
+
+/** When the next payment is and what it comes to, or as much of that as is known. `when` is like "on 5 January". */
+function nextPayment(first: boolean, pay: ReturnType<typeof toPay>, when: string | null): string {
+  const which = first ? "first" : "next";
+  if (when) return `Your ${which} payment is ${pay ? `${pay.amount} ` : ""}${when}.${pay?.why ?? ""}`;
+  return pay ? `Your ${which} payment is ${pay.amount}.${pay.why} We can't show the date right now.` : `We can't show your ${which} payment right now.`;
+}
+
+/** What happens next to a membership that carries on. */
+function whatIsNext(billing: Billing, details: MembershipDetails | null | undefined): string {
+  const { status, plan, amount, currency, currentPeriodEnd, nextPlan, nextAmount, nextChangeAt } = billing;
+  const first = status === "trialing", due = dueNow(details), on = (ms: number | null) => (ms === null ? null : `on ${dayOf(billing)(ms)}`);
+  const forPlan = toPay(plan, amount, currency, details), when = on(currentPeriodEnd);
+  if (premiumState(billing).kind !== "switching") {
+    if (due) return plan ? `${due} You can switch plan once it goes through.` : due;
+    return [nextPayment(first, forPlan, when), plan && details?.billDue && BILL_DUE].filter(Boolean).join(" ");
+  }
+
+  // The switch usually comes with the next payment, which is then for the new plan. If it comes later, it's for this one.
+  const order = nextChangeAt === null || currentPeriodEnd === null ? null : nextChangeAt - currentPeriodEnd;
+  const pay = order === null ? null : order > 0 ? forPlan : toPay(nextPlan, nextAmount, currency, details);
+  // The new price is left out where the payment has it, so that nothing is said twice.
+  const price = !due && pay && order !== null && order <= 0 ? null : priceOf(nextPlan, nextAmount, currency);
+  const what = !nextPlan ? "Your plan will change"
+    : nextChangeAt === null ? `You're set to move to the ${nextPlan} plan` : `You'll move to the ${nextPlan} plan`;
+  const move = `${[what, on(nextChangeAt)].filter(Boolean).join(" ")}${price ? `, for ${price}` : ""}.`;
+  const payment = due ?? nextPayment(first, pay, order === 0 ? "that day" : when);
+  return due || (order !== null && order > 0) ? `${payment} ${move}` : `${move} ${payment}`;
 }
 
 /** What a subscriber has and what happens next, all as Stripe reported it, or as much of it as is known. */
-const Subscription = ({ billing, kind, details, popup }: {
-  billing: Billing; kind: Exclude<PremiumState["kind"], "offer">; details?: MembershipDetails | null;
-  /** Whether the pop-up that changes their card is on the page. */
-  popup: boolean;
+const Subscription = ({ billing, kind, details, change }: {
+  billing: Billing; kind: Exclude<PremiumState["kind"], "offer">; details: MembershipDetails | null | undefined;
+  /** How something they have just changed went. */
+  change?: Said | null;
 }) => {
-  const billDue = details?.billDue ?? false, dueNow = details?.dueNow, failed = hasFailed(billing);
-  const { status, plan, amount, currency, currentPeriodEnd, cancelAt, nextPlan, nextAmount, nextChangeAt } = billing;
-  const day = dayOf(billing), dayOr = (ms: number | null) => (ms === null ? null : day(ms));
-  const trial = status === "trialing", settled = kind === "trial" || kind === "active";
-  const other = settled && plan ? (plan === "monthly" ? "yearly" : "monthly") : null;
-  const saving = other === "yearly" && !billDue ? yearlySaving(amount, currency) : null;
-  // A switch that is waiting usually comes with the next payment, which is then for the new plan. If not, it's for this one.
-  const switching = kind === "switching", paysThisFirst = nextChangeAt === null || currentPeriodEnd === null || nextChangeAt > currentPeriodEnd;
-  const nextIs = switching && !paysThisFirst ? nextAmount : amount;
-  const payment = otherAmount(nextIs, currency, details);
-  const nextPrice = priceOf(nextPlan, nextAmount, currency), from = nextChangeAt === null ? null : `from ${day(nextChangeAt)}`;
+  const { status, plan, amount, currency, cancelAt } = billing;
+  if (status === "paused") {
+    return <Highlight title="Premium is paused"><p>Your {plan ? `${plan} plan` : "plan"} is on hold, so you can't use Premium features.</p></Highlight>;
+  }
+  if (kind === "ending") {
+    // There may be more to pay: a bill already made, or another subscription that couldn't be cancelled.
+    const over = change === "cancelled" || (details && !details.billDue && change !== "partly-cancelled" && change !== "cancel-unknown");
+    const next = dueNow(details) ?? (over ? notCharged(billing) : null);
+    return (
+      <Highlight title={`Premium ends on ${dayOf(billing)(cancelAt!)}`}>
+        {next && <p>{next}</p>}
+        <form class="membership-actions" method="post" action="/account/keep"><button class="button ink">Keep Premium</button></form>
+      </Highlight>
+    );
+  }
+  // Once the first payment is due, the trial is over, whatever Stripe still calls it.
+  const trial = status === "trialing" && !details?.dueNow;
+  const other = kind !== "switching" && plan && !details?.billDue ? (plan === "monthly" ? "yearly" : "monthly") : null;
+  const saving = other === "yearly" ? yearlySaving(amount, currency) : null;
   return (
-    <>
-      <div class="panel-body">
-        {status === "paused" && <p class="lead">Premium is paused.</p>}
-        {failed && (
-          <>
-            <Problem>{paymentFailed(status, details?.owed)}</Problem>
-            {!details?.owed && <p>{cardUse(details)}</p>}
-          </>
-        )}
-        <dl class="facts">
-          {/* Its price is only here if they'll pay it again. After a failed payment, what they owe is above. */}
-          <Fact
-            name="Plan" value={plan && PLAN_NAMES[plan]}
-            more={settled || (switching && trial && paysThisFirst) ? priceOf(plan, amount, currency) ?? "Price not known" : null}
-          />
-          {/* The period has already moved on by then, so its end is a later payment's date. */}
-          {dueNow ? <Fact name="Next payment" value="Due now" more={money(dueNow.amount, dueNow.currency)} />
-            // The day of a switch is with the next plan, so it isn't said twice unless there's an amount to go with it.
-            : (settled || (switching && (payment || (trial && nextChangeAt !== currentPeriodEnd)))) && (
-              <Fact name={trial ? "First payment" : "Next payment"} value={dayOr(currentPeriodEnd)} more={payment} />
-            )}
-          {kind === "ending" && <Fact name="Premium ends" value={day(cancelAt!)} />}
-          {switching && (
-            <Fact
-              name="Next plan" value={nextPlan && PLAN_NAMES[nextPlan]}
-              more={nextPrice ? [nextPrice, from].filter(Boolean).join(" ") : from && `F${from.slice(1)}`}
-            />
-          )}
-        </dl>
-        {saving !== null && <p>Yearly saves you {money(saving, currency!)} a year.</p>}
-        {other && billDue && <p>{BILL_DUE}</p>}
-      </div>
-      <div class="panel-actions">
-        {kind === "ending" && <form method="post" action="/account/keep"><button class="button small">Keep Premium</button></form>}
-        {failed && <><ChangeCard popup={popup} details={details} loud /><BillLinks billing={billing} details={details} /></>}
-        {other && !billDue && <a class="button quiet small" href={`/account/switch?to=${other}`}>Switch to {other}</a>}
-        {switching && (
-          <form method="post" action="/account/keep-yearly"><button class="button quiet small">Keep {plan ?? "my plan"}</button></form>
-        )}
-        {kind !== "ending" && <a href="/account/cancel">Cancel Premium</a>}
-      </div>
-    </>
+    <Highlight title={plan ? `${PLAN_NAMES[plan]} plan${trial ? ", free trial" : ""}` : trial ? "You're on a free trial" : "You're on Premium"}>
+      <p>{whatIsNext(billing, details)}</p>
+      {kind === "switching" && (
+        <form class="membership-actions" method="post" action="/account/keep-yearly"><button class="button ink">Keep {plan ?? "my plan"}</button></form>
+      )}
+      {other && (
+        <div class="membership-actions">
+          <a class="button ink" href={`/account/switch?to=${other}`}>Switch to {other}</a>
+          {saving !== null && <span>Save {money(saving, currency!)} a year</span>}
+        </div>
+      )}
+    </Highlight>
   );
 };

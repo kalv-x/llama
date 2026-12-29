@@ -23,7 +23,7 @@ import {
 } from "./pages";
 import { blankPlan, makePlan } from "./planner";
 import { hasPremium, isFeature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
-import { PremiumPage, WelcomePage } from "./premium-pages";
+import { PremiumPage, SoonPage, WelcomePage } from "./premium-pages";
 import { errorForLog, membersOn, publishableKey, salesOn, salesProblem } from "./stripe";
 import { keepPlan, quoteSwitch, switchPlan } from "./switching";
 import { addTrip, claimPlan, deleteTrip, getTrip, isTripId, listTrips, plansLeft, plansReset, refundPlan, saveDay, type Trip } from "./trips";
@@ -395,6 +395,12 @@ app.get("/premium/welcome", whenMembers, signedIn, async (c) => {
   if (!givesPremium(billing.status)) return c.redirect("/account", 303);
   const trip = await cameFrom(c, c.req.query("trip"));
   return trip ? c.redirect(`/trips/${trip.id}`, 303) : page(c, <WelcomePage site={site(c)} billing={billing} />);
+});
+
+/** What the welcome page's buttons lead to for the features that aren't built yet. */
+app.get("/premium/soon/:feature{route|offline}", whenMembers, signedIn, async (c) => {
+  if (!(await hasPremium(c.env, c.get("user")!))) return c.redirect("/premium", 303);
+  return page(c, <SoonPage site={site(c)} feature={c.req.param("feature") as "route" | "offline"} />);
 });
 
 function problemWith({ to, start, end }: TripInput): string | null {

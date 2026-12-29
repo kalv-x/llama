@@ -443,6 +443,47 @@ describe("coming back without paying", () => {
   });
 });
 
+describe("the features that aren't built yet", () => {
+  const PAGES: [string, string, string][] = [
+    ["route", "Optimised routes", "This will reorder a day's stops so you spend less time getting between them."],
+    ["offline", "Offline trips", "This will save a trip to your phone so you can open it without internet, like on a plane."],
+  ];
+
+  it.each(PAGES)("say so to a member (%s), with a way back to their trips", async (feature, name, what) => {
+    await subscriber({ status: "trialing" });
+    const page = await visit(`/premium/soon/${feature}`);
+    expect(page.html).toContain(`<title>${name} | Llama</title>`);
+    expect(page.text).toBe(` ${name} ${what} This feature isn't built yet. Go to My trips `);
+    expect(page.main).toContain('<a class="button" href="/trips">Go to My trips</a>');
+  });
+
+  it.each(PAGES)("lead someone signed out to sign in, then back (%s)", async (feature) => {
+    const path = `/premium/soon/${feature}`, response = await get(path);
+    expect(response.status).toBe(303);
+    const login = response.headers.get("location")!;
+    expect(login).toBe(`/login?next=${encodeURIComponent(path)}`);
+    expect((await get(login, { cookie })).headers.get("location")).toBe(path);
+  });
+
+  it.each(PAGES)("lead someone without Premium to what it costs (%s)", async (feature) => {
+    const leadsToPremium = async () => {
+      const response = await get(`/premium/soon/${feature}`, { cookie });
+      expect([response.status, response.headers.get("location")]).toEqual([303, "/premium"]);
+    };
+    await leadsToPremium();
+    await subscriber({ status: "unpaid" });
+    await leadsToPremium();
+  });
+
+  it("are only for the features there are, and only where there are members", async () => {
+    await subscriber();
+    for (const path of ["/premium/soon", "/premium/soon/maps", "/premium/soon/route/x"]) expect((await get(path, { cookie })).status).toBe(404);
+    for (const who of [cookie, undefined]) {
+      expect((await get("/premium/soon/route", { cookie: who, env: { STRIPE_SECRET_KEY: "" } })).status).toBe(404);
+    }
+  });
+});
+
 describe("the rest of the site", () => {
   it("links to Premium in the header, signed in or not", async () => {
     for (const who of [cookie, undefined]) {

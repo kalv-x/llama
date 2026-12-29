@@ -16,7 +16,6 @@ export const Route = () => (
   <Icon><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M8 19h7a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7" /></Icon>
 );
 export const Phone = () => <Icon><path d="M7 3h10v18H7zM12 7v6M9.5 11l2.5 2.5 2.5-2.5M11 18h2" /></Icon>;
-export const Download = () => <Icon><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></Icon>;
 
 const Word = ({ children, y = 20.5, width, size = 12, fill }: { children: string; y?: number; width: number; size?: number; fill: string }) => (
   <text x="24" y={y} textLength={width} lengthAdjust="spacingAndGlyphs" text-anchor="middle" font-size={size} fill={fill}>{children}</text>
@@ -46,9 +45,9 @@ const LOGOS = new Map<string, Child>([
   ["visa", <Word width={32} size={14} y={21} fill="#1434cb">VISA</Word>],
 ]);
 
-/** The logo of a card, or a plain card if Llama has none for it. `name` is for screen readers, unless it's beside it in words. */
-export const CardLogo = ({ brand, name }: { brand: string; name?: string }) => (
-  <svg class="card-logo" viewBox="0 0 48 32" {...(name ? { role: "img", "aria-label": name } : { "aria-hidden": "true" })}>
+/** The logo of a card, or a plain card if Llama has none for it. Its name is always beside it in words. */
+export const CardLogo = ({ brand }: { brand: string }) => (
+  <svg class="card-logo" viewBox="0 0 48 32" aria-hidden="true">
     {LOGOS.get(brand) ?? <><path d="M0 7h48v6H0z" fill="#1b2559" /><path d="M6 20h12M6 25h7" stroke="#8a92ab" stroke-width="2" /></>}
   </svg>
 );

@@ -94,7 +94,7 @@ describe.each(CLOSURES)("while %s", (_, closed, reason) => {
 
     it("is offered only a read about Premium on their account", async () => {
       const { main } = await readPage("/account", o(cookie));
-      expect(main).toContain('<a class="button" href="/premium">About Premium</a>');
+      expect(main).toContain('<a class="button ink" href="/premium">About Premium</a>');
       expect(main).not.toContain("Get Premium");
     });
 
@@ -239,7 +239,7 @@ describe("the PREMIUM_SALES setting", () => {
 
   it("leaves the front page and Account offering Premium while open", async () => {
     expect((await readPage("/")).main).toContain('<a href="/premium">Get Llama Premium</a>');
-    expect((await readPage("/account", { cookie })).main).toContain('<a class="button" href="/premium">Get Premium</a>');
+    expect((await readPage("/account", { cookie })).main).toContain('<a class="button ink" href="/premium">Get Premium</a>');
   });
 
   // Typed without quotes in wrangler.jsonc, it arrives as it is rather than as text.

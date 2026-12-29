@@ -242,13 +242,12 @@ function whatIsNext(billing: Billing): string | null {
   return [price && `${price}.`, currentPeriodEnd !== null && `Your next payment is on ${day(currentPeriodEnd)}.`].filter(Boolean).join(" ");
 }
 
-/** Something in Premium. One that isn't built yet has nowhere to go, and says so. */
-const Tile = ({ icon, name, children, link }: { icon: Child; name: string; children: Child; link?: Child }) => (
-  <article class={link ? "tile" : "tile later"}>
-    {icon}
-    <h2>{name}{!link && <>{" "}<span class="tag">Coming soon</span></>}</h2>
+/** Something they can now do, with a button that says what it leads to. */
+const Unlocked = ({ icon, name, href, button, children }: { icon: Child; name: string; href: string; button: string; children: Child }) => (
+  <article>
+    <h3>{icon}{name}</h3>
     <p>{children}</p>
-    {link}
+    <a class="button ink" href={href}>{button}</a>
   </article>
 );
 
@@ -262,23 +261,44 @@ export const WelcomePage = ({ site, billing }: { site: Site; billing: Billing })
           <Mark class="welcome-llama" />
         </div>
       </section>
-      <div class="page">
-        <div class="tiles">
-          <Tile icon={<MapPin />} name="Google Maps" link={<a class="button small" href="/trips">My trips</a>}>
-            Open any day of a trip in Google Maps to get directions.
-          </Tile>
-          <Tile icon={<NewPlan />} name={`${PLANS_PER_USER_PER_DAY} AI plans a day`} link={<a class="button quiet small" href="/new">Plan a trip</a>}>
-            Up from {FREE_PLANS_PER_MONTH} a month on Free.
-          </Tile>
-          <Tile icon={<Route />} name="Optimised routes">Each day's stops in the quickest order.</Tile>
-          <Tile icon={<Phone />} name="Offline trips">Your trip on your phone, without signal.</Tile>
+      <section class="wrap unlocked">
+        <h2>What you've unlocked</h2>
+        <p>Four things you can now do that aren't on the free plan.</p>
+        <div class="unlocked-list">
+          <Unlocked icon={<MapPin />} name="Directions in Google Maps" href="/trips" button="Choose a trip to open">
+            Open any day of a trip in Google Maps, with that day's stops already added.
+          </Unlocked>
+          <Unlocked icon={<NewPlan />} name={`${PLANS_PER_USER_PER_DAY} AI plans a day`} href="/new" button="Plan a new trip">
+            Ask Llama to plan a new trip whenever you like. The free plan stops at {FREE_PLANS_PER_MONTH} a month.
+          </Unlocked>
+          <Unlocked icon={<Route />} name={SOON.route.name} href="/premium/soon/route" button="Optimise a trip">
+            Reorder a day's stops so you spend less time getting between them.
+          </Unlocked>
+          <Unlocked icon={<Phone />} name={SOON.offline.name} href="/premium/soon/offline" button="Save a trip offline">
+            Save a trip to your phone and open it without internet, like on a plane.
+          </Unlocked>
         </div>
         <p>
-          {kind === "failed" ? "There's a problem with your payment. Fix it in " : kind === "ending" ? "You can keep Premium in "
-            : "You can switch plan or cancel in "}
-          <a href="/account">your account</a>.
+          {kind === "failed" ? "There's a problem with your payment. To fix it" : kind === "ending" ? "To keep Premium" : "To switch plan or cancel"},
+          go to <a href="/account">your account</a>.
         </p>
-      </div>
+      </section>
     </Layout>
   );
 };
+
+/** The features that aren't built yet, and what each will do. */
+const SOON = {
+  route: { name: "Optimised routes", what: "This will reorder a day's stops so you spend less time getting between them." },
+  offline: { name: "Offline trips", what: "This will save a trip to your phone so you can open it without internet, like on a plane." },
+};
+
+/** Where the welcome page's buttons lead for a feature that isn't built yet. */
+export const SoonPage = ({ site, feature }: { site: Site; feature: keyof typeof SOON }) => (
+  <Layout site={site} title={`${SOON[feature].name} | Llama`}>
+    <h1>{SOON[feature].name}</h1>
+    <p class="lead">{SOON[feature].what}</p>
+    <p class="placeholder">This feature isn't built yet.</p>
+    <p><a class="button" href="/trips">Go to My trips</a></p>
+  </Layout>
+);
