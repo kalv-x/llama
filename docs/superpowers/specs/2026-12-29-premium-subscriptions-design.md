@@ -2,7 +2,9 @@
 
 Status: **approved by the owner**, 29 December 2026. Not built yet. An earlier draft was checked by a separate reviewer. This version was then checked against Stripe's [SaaS subscriptions guide](https://docs.stripe.com/get-started/use-cases/saas-subscriptions), and against Stripe's implementation planner.
 
-Decided by the owner: hosted Checkout; keep every feature on the sales pages; keep A$59 a year; launch in Australia, New Zealand and Singapore, at NZ$15 or NZ$75 and S$10 or S$50; only cards, Apple Pay, Google Pay and Link at launch; Adaptive Pricing off for launch; a reminder 1 day before a trial ends; both Stripe's and Llama's sign-up emails on for the demo.
+Decided by the owner: one "Get Llama Premium" page; paying in a pop-up on that page; managing a membership inside Llama, not in Stripe's portal; keep every feature on the sales pages; keep A$59 a year; launch in Australia, New Zealand and Singapore, at NZ$15 or NZ$75 and S$10 or S$50; only cards, Apple Pay, Google Pay and Link at launch; Adaptive Pricing off for launch; a reminder 1 day before a trial ends; both Stripe's and Llama's sign-up emails on for the demo.
+
+**Revised after the owner tried the first version (Stop 2):** two pages became one, and Stripe's full payment page and its customer portal were replaced. The rules about prices, double payment and who has Premium didn't change.
 
 Still open: what a refund or dispute does to Premium, needed before real customers (see "Before charging real customers").
 
@@ -17,7 +19,8 @@ Let people buy Llama Premium by the month, or by the year at a discount, using S
 ## Goals
 
 - A signed-in person can start Premium, monthly or yearly, and has it as soon as they return from Stripe.
-- They can cancel, switch plan, update their card and see invoices without contacting anyone.
+- They can cancel, switch plan, change their card and get receipts on Llama's own Account page, without contacting anyone.
+- Paying and managing a membership feel like part of Llama, not another company's site.
 - Premium turns off by itself when a subscription ends.
 - Managed Payments and more countries can be added later without rebuilding.
 
@@ -32,13 +35,24 @@ Let people buy Llama Premium by the month, or by the year at a discount, using S
 
 ## Approaches
 
+**Paying**
+
 | Approach | Trade-off |
 |---|---|
-| **Hosted Checkout (chosen)** | Least code that still ties payment to a Llama account. Customers leave the site to pay. |
-| Payment Links or pricing table | Less setup, but a looser link to the account, and unlocking Premium still needs code. |
-| Embedded Checkout or Elements | Customers stay on the site, for more code and looser security settings. |
+| Stripe's full payment page (first version) | Least code, but a jump to a different site, which the owner disliked. |
+| **Stripe's form in a pop-up on Llama's page (chosen)** | Llama's page stays behind it, and its colours and corners can match. Needs JavaScript and a slightly looser security policy. |
+| Custom form (Elements) | Full control, for the most code to build and keep working. |
+| Payment Links or pricing table | Less setup, but a looser link to the account. |
 
-The owner chose hosted Checkout on 29 December 2026. Embedded Checkout uses the same Checkout Sessions, so moving to it later leaves the billing code in place.
+**Managing a membership**
+
+| Approach | Trade-off |
+|---|---|
+| Stripe's customer portal (first version) | Almost no code, and Stripe's default advice. It can't be embedded, and it looks like a separate billing site. |
+| The portal with Llama's branding and direct links | Quick, but still a separate site. |
+| **Llama's own Account page (chosen)** | Feels like one product. Llama takes on switching, cancelling and card changes, so these need careful testing. |
+
+Card details still go only to Stripe. The same Checkout Sessions are used as before, so the checks on price, trial and double payment carry over.
 
 ## What Premium includes and costs
 
@@ -48,50 +62,95 @@ The owner chose hosted Checkout on 29 December 2026. Embedded Checkout uses the 
 
 ## What people see
 
-`/pricing` keeps the comparison. Its Premium button goes to `/premium`, which is where people buy and manage:
+### Get Llama Premium
+
+One page at `/premium`. `/pricing` leads there, and the header link says "Premium".
 
 ```
-Llama Premium
-Optimised routes, Google Maps export, offline trips and unlimited AI plans.
+Get Llama Premium                  Paying from: Australia (change)
 
-Paying from: Australia  (change)
-
-(•) Yearly   A$59 a year, about A$5 a month    Save 59%
-( ) Monthly  A$12 a month
-
-[ Start 7-day free trial ]
-Free until 5 January, then A$59 a year. Cancel any time.
+ Free            |  Premium
+ A$0             |  (•) Yearly   A$59 a year    Save 59%
+ • 5 AI plans    |      Free until 5 January, then A$59 a year
+   a month       |  ( ) Monthly  A$12 a month
+ • ...           |      Free until 5 January, then A$12 a month
+                 |  • Unlimited AI plans  • Google Maps  • ...
+ [Plan a trip]   |  [Start 7-day free trial]
 ```
 
-The line under the button must match the selected plan, and must work without JavaScript, like every other form in Llama. For example, show each plan's terms beside its option.
-
-| Who is looking at `/premium` | What they see |
+| Who is looking | What they see |
 |---|---|
-| Signed out | The offer, with a button to sign in and come back |
+| Signed out | The same page. The button signs them in, then brings them back to the plan they chose with the pop-up open |
 | Never subscribed | The offer above |
 | Subscribed before | The same offer without the trial: "Subscribe", charged today |
-| On trial | "Your trial ends 5 January, then A$59 a year" and **Manage billing** |
-| Active | Plan, next renewal date and **Manage billing** |
-| Cancelled but still paid up | "Premium ends 5 January" and **Manage billing** |
-| Switching to monthly at year end | "Yearly until 5 January, then A$12 a month" and **Manage billing** |
-| Payment failed | "We couldn't take your payment. Update your card or approve the payment to keep Premium", **Manage billing** and **Cancel Premium** |
+| Has a membership | "You're on Premium", with a link to their account, and no way to buy again |
 
-- If someone arrives from a locked feature on a trip, keep the existing explanation of that feature and return them to that trip after paying.
-- Signed-in people get a "Premium" link in the header (my call). There is no account page today.
-- **Cancel Premium** appears when a payment has failed because Stripe's portal hides its own cancel button while an unpaid invoice can be paid. It opens the portal's direct cancellation page, which still works. There it cancels straight away, not at the end of the period: otherwise Stripe would keep retrying the card, and someone could be charged after cancelling. (Added while planning.)
-- Subscribers always see the price Stripe will charge them, not the price in `src/config.ts`. The two will differ if prices change later, because existing subscribers keep their old price.
-- If they leave Checkout without paying, they return to `/premium` with nothing changed.
+- Each plan's terms sit beside its option, so they always match the choice.
+- If someone arrives from a locked feature on a trip, explain that feature and return them to that trip after paying.
+- Changing country reloads the page with that country's prices.
 
-The example shows Australia. Changing country reloads the page with that country's prices.
+### The payment pop-up
+
+- It opens over the page and shows the plan, what is due today, the first charge date and Stripe's form. On a phone it fills the screen.
+- Closing it changes nothing. The country and plan stay selected.
+- After paying, they go to the trip they came from or a short welcome.
+- Without JavaScript, or if the form can't load, the same button uses Stripe's full payment page. Nobody is left unable to pay.
+- **It must not cover a bank's approval step.** Stripe opens that over the whole page. The browser's built-in `<dialog>` would hide it, so the pop-up is built another way.
+
+### Account
+
+The header's "Sign out" becomes an **Account** menu with "Account" and "Sign out". `/account` shows their email and their membership:
+
+```
+Account
+ Premium, yearly     A$59 a year, renews 5 January 2028
+ [Switch to monthly]   [Cancel Premium]
+ Card    Visa ending 4242                  [Change card]
+ Receipts    5 Jan 2027   A$59             [Download]
+```
+
+| Membership | What they see | What they can do |
+|---|---|---|
+| None | "You're on the free plan" | Get Premium |
+| On trial | "Your trial ends 5 January, then A$59 a year" | Switch, cancel, change card |
+| Active | Plan, price and renewal date | Switch, cancel, change card |
+| Cancelled but still paid up | "Premium ends 5 January" | Keep Premium, change card |
+| Switching to monthly at year end | "Yearly until 5 January, then A$12 a month" | Keep yearly, cancel, change card |
+| Payment failed | "We couldn't take your payment. Change your card to keep Premium" | Change card, approve or pay the bill, cancel |
+| Ended | "Premium ended", and any receipts | Get Premium |
+
+- **Nothing that costs money or ends Premium happens on the first click.** Switching and cancelling each show a short confirmation page with the exact result. These pages work without JavaScript.
+- Members always see the price Stripe will charge them, not the price in `src/config.ts`. The two will differ if prices change later.
+- The card and receipts are read from Stripe when the page opens, and aren't stored. If Stripe can't be reached, the rest of the page still works.
+- Receipts are the last 12 payments, as Stripe's PDF files. Free trials don't produce one.
 
 ## How it works
 
-1. `POST /premium/checkout` receives the plan and the country, creates a Stripe customer if this person has none, creates a Checkout Session in that country's currency and redirects to it. The subscription carries the person's Llama user ID, so it can be traced if records ever disagree.
-2. Stripe returns them to `/premium/welcome` with the session ID. Llama checks that the session belongs to the signed-in person, syncs the subscription, then shows the trip they came from or a short welcome.
+1. `POST /premium/checkout` receives the plan, the country and the terms shown. It creates a Stripe customer if needed, checks for an existing subscription, then creates a Checkout Session in that country's currency. The pop-up receives what it needs to show Stripe's form (`ui_mode: form`); without JavaScript the browser goes to Stripe's page (`hosted_page`). The subscription carries the person's Llama user ID.
+2. Stripe returns them to `/premium/welcome` with the session ID. Llama checks that the session is theirs, syncs, then shows the trip they came from or a short welcome.
 3. `POST /stripe/webhook` hears about later changes and runs the same sync.
-4. `POST /premium/manage` opens the Stripe customer portal, or its cancellation page, and returns to `/premium`.
+4. The Account page changes a membership by asking Stripe directly, then syncs before showing the result.
 
-**Sync** is one function used by steps 2 and 3. It fetches the current subscription from Stripe and saves that, rather than trusting the contents of an event. Stripe can send events twice or out of order, and this makes both harmless.
+**Sync** is one function used throughout. It fetches the current subscription from Stripe and saves that, rather than trusting the contents of an event. Stripe can send events twice or out of order, and this makes both harmless.
+
+### Changing a membership
+
+Each of these was tried in the owner's sandbox on 29 December 2026.
+
+| Change | What Llama asks Stripe to do |
+|---|---|
+| Monthly to yearly | Switch now and start a full year today, with credit for the unused month. NZ$75 less NZ$15 was charged as NZ$60, the same as Stripe's preview |
+| Either switch, during a trial | Change the plan only. Nothing is charged and the trial's end stays the same. Asking for a new billing date here is refused |
+| Yearly to monthly | Schedule it for the end of the year. "Keep yearly" removes the schedule |
+| Cancel | End it at the end of the paid period or trial. "Keep Premium" undoes it |
+| Cancel while a switch is waiting | Remove the schedule first, because Stripe refuses otherwise |
+| Cancel when a payment has failed | End it straight away, so the card isn't tried again |
+| Change card | Collect the card in the pop-up without charging, then use it for this subscription. If a payment is owed, pay it with the new card |
+
+- **The price confirmed is the price charged.** The confirmation page fixes the moment used for the calculation, and the same moment is sent with the change. If the amount no longer matches, or the page is over an hour old, Llama shows the new amount and asks again.
+- **A declined card changes nothing.** The person keeps their current plan and is told to try another card.
+- **If their bank must approve a payment,** Stripe's page for that one bill opens. This is the only time a member leaves Llama.
+- Switching uses today's price in the currency they already pay in. Nobody can change currency while they have a membership.
 
 ### Database
 
@@ -127,11 +186,11 @@ Someone who cancels keeps Premium until the period they paid for ends, because S
 
 ### Preventing double payment
 
-- If the person already has a subscription that counts as Premium, or one that is `unpaid` or `paused`, `POST /premium/checkout` sends them to the portal.
+- If the person already has a subscription that counts as Premium, or one that is `unpaid` or `paused`, `POST /premium/checkout` sends them to their account.
 - Before creating a session, expire that customer's open Checkout Sessions, so two tabs can't both be paid.
 - Two clicks at once must not create two Stripe customers.
 - A sync never replaces a current subscription with an older or ended one. If a customer ever has two live subscriptions, keep the stored one and log an error for the owner, unless only the other one gives Premium.
-- As a backstop, turn on Stripe's own [limit of one subscription per customer](https://docs.stripe.com/payments/checkout/limit-subscriptions), sending people to `/premium`. Stripe's list of statuses it checks doesn't include trials, so test that case and don't rely on this alone.
+- As a backstop, turn on Stripe's own [limit of one subscription per customer](https://docs.stripe.com/payments/checkout/limit-subscriptions), sending people to `/account`. Stripe's list of statuses it checks doesn't include trials, so test that case and don't rely on this alone.
 
 ### Prices
 
@@ -140,13 +199,16 @@ Stripe holds the prices, found by the lookup keys `premium_monthly` and `premium
 ### Security
 
 - The check in `src/index.tsx` that rejects forms from other sites must skip `POST /stripe/webhook` and nothing else. That address relies on Stripe's signature, checked against the raw request body. Invalid signatures get a 400.
-- Add `https://checkout.stripe.com` and `https://billing.stripe.com` to `formAction` in the content security policy. Without them, some browsers block the redirect.
+- The content security policy allows Stripe only on the two pages that use its form: scripts and frames from `https://js.stripe.com`, `https://*.js.stripe.com` and `https://hooks.stripe.com`, and connections to `https://api.stripe.com`. Every other page stays as strict as today, apart from `https://checkout.stripe.com` in `formAction`, for paying without JavaScript.
+- `STRIPE_PUBLISHABLE_KEY` is sent to browsers and isn't secret. It must be the same kind, sandbox or live, as the secret key, or sales stay off.
+- Every change on the Account page uses the customer and subscription stored for the signed-in person, never an ID from the form.
 - `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` are Cloudflare secrets, and go in `.dev.vars` locally. The owner enters them.
 - Refuse live Stripe keys when `SHOW_CODES` is on. That mode lets anyone sign in as anyone, including into their billing.
 
 ### When something fails
 
 - **Stripe can't be reached at checkout:** return to `/premium` with "We couldn't open the payment page. Try again in a minute." It doesn't promise they haven't been charged, because an earlier payment may have gone through.
+- **A change to a membership fails:** say so, show what they still have, and change nothing.
 - **The welcome page can't sync:** say the payment went through and Premium will appear shortly. The webhook finishes the job.
 - **The webhook can't sync:** return an error so Stripe retries, which it does for up to three days.
 - **A webhook is for an unknown customer:** log it and return success.
@@ -239,11 +301,12 @@ The README gets step-by-step instructions, for the sandbox and then live:
 - **Webhook:** `checkout.session.completed`; `customer.subscription.created`, `.updated` and `.deleted`; `invoice.paid` and `invoice.payment_failed`, which Stripe's guide lists as the minimum along with `checkout.session.completed`; and the `subscription_schedule` events, which report plan switches waiting to happen. All of them run the same sync.
 - **API version:** fix one version in the code and on the webhook. Since `2025-03-31.basil`, `current_period_end` is on the [subscription item](https://docs.stripe.com/changelog/basil/2025-03-31/deprecate-subscription-current-period-start-and-end), not the subscription.
 - **Billing mode:** `flexible`, set explicitly on each Checkout Session, so a change in Stripe's default can't change how people are charged.
-- **Portal:** update card, see invoices, cancel at the end of the period (straight away if a payment has failed, which needs a second portal configuration), and switch plan. Monthly to yearly applies now: a full new year starts that day, with credit for unused time. This needs `billing_cycle_anchor` set to `now`, because Stripe's flexible billing otherwise [keeps the old billing date](https://docs.stripe.com/billing/subscriptions/billing-mode/compare); yearly to monthly applies at the end of the year. By default, switching during a trial ends the trial and charges straight away. Set `trial_update_behavior` to `continue_trial` so it doesn't.
+- **Customer portal:** not used. Stripe's own emails link to `/account` instead.
+- **Payment form:** colours, corners and spacing set to match Llama. For the live site, register its address with Stripe so Apple Pay, Google Pay and Link can appear in the form.
 - **Failed payments:** use Smart Retries, with up to 8 tries in 2 weeks (Stripe's default for new accounts), then cancel.
 - **Emails from Stripe:** receipts, failed payments and [payments that need the customer's approval](https://docs.stripe.com/billing/revenue-recovery/customer-emails) on. Trial reminders on for the demo only. Upcoming renewals off (see "Emails").
 - **Name on card statements:** 10 characters or fewer, such as LLAMA, so Stripe can add its "trial over" wording to the first charge.
-- **Checkout branding:** Llama's logo and colours, so the payment page looks like the site.
+- **Branding:** Llama's logo and colours, for the backup payment page, bills and Stripe's emails.
 - **Payment methods:** turn on only cards, Apple Pay, Google Pay and Link. Leave bank debits off (see "Who has Premium").
 - **Link:** on in the payment method settings, for the sandbox and live (decided by the owner). Stripe can't transfer cards saved with Link to another provider. If Llama ever moves, Link subscribers can stay on Stripe while new customers join the new provider, or be asked to enter a card again.
 - **Adaptive Pricing:** off for launch (decided by the owner). It converts prices at the current exchange rate and adds 2–4% for the customer. Llama's set prices already take priority over it in A$, NZ$ and S$, so it would only affect other currencies, which Llama doesn't show or sell in at launch.
@@ -269,7 +332,7 @@ Automated tests cover the Premium rule for each status, sync (repeated, out of o
 
 By hand in the sandbox, in two groups:
 
-- **Through Checkout, in real time:** buy each plan from each country, resubscribe without a trial, close Checkout without paying, try to subscribe twice (including during a trial), and buy once with Link. Also buy from Australia as a customer Stripe places in Singapore, using an email like `test+location_SG@example.com`, and check that Checkout still shows A$.
+- **On the site, in real time:** buy each plan in the pop-up from each country, resubscribe without a trial, close Checkout without paying, try to subscribe twice (including during a trial), and buy once with Link. Also buy from Australia as a customer Stripe places in Singapore, using an email like `test+location_SG@example.com`, and check that the form still shows A$. Pay once with a card that needs bank approval, once on a phone-sized screen, once by keyboard alone, and once with JavaScript off. Switch, cancel, undo and change card from the Account page, comparing each amount with Stripe.
 - **With test clocks, to move time forward:** let a trial convert, renew, fail a payment and recover, fail until cancelled, cancel while a payment is failing, cancel normally, switch both ways (monthly to yearly part way through a month must start a full year that day), switch during a trial without ending it, and have a renewal that needs the customer's approval. Stripe doesn't send approval emails from a sandbox, so approve that one on the invoice's Stripe page.
 
 ## Before charging real customers (owner)

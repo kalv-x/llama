@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Let signed-in people buy, use and manage Llama Premium, monthly or yearly, through Stripe's hosted Checkout.
+**Goal:** Let signed-in people buy, use and manage Llama Premium, monthly or yearly, without leaving Llama.
 
-**Architecture:** Llama creates Checkout and customer portal sessions, and keeps one `billing` row per person. One sync function reads the person's subscriptions from Stripe and saves the result; the welcome page, the webhook and an hourly job all use it. `hasPremium` reads only that row.
+**Architecture:** Llama creates Checkout Sessions and shows Stripe's form in a pop-up, changes subscriptions through Stripe's API from its own Account page, and keeps one `billing` row per person. One sync function reads the person's subscriptions from Stripe and saves the result; the welcome page, the webhook and an hourly job all use it. `hasPremium` reads only that row.
 
 **Tech Stack:** Cloudflare Workers, D1, Hono 5 JSX, TypeScript, `stripe` 23.4.0, Resend over `fetch`, Vitest 5 with `@cloudflare/vitest-plugin`.
 
@@ -16,18 +16,23 @@
 - Stripe API version `2026-12-16.endive`, the one `stripe` 23.4.0 uses. Pin the package exactly (no `^`).
 - Lookup keys `premium_monthly`, `premium_yearly`. Tax code `txcd_10103000`. Prices tax-inclusive, `aud` as default currency.
 - Every Checkout Session sets `subscription_data.billing_mode.type` to `flexible`.
-- Every form works without JavaScript. No inline scripts or styles (the content security policy blocks them).
+- Every form works without JavaScript; paying and changing card then use Stripe's own page. No inline scripts or styles (the content security policy blocks them).
+- Members' changes act only on the customer and subscription stored for the signed-in person. Anything that costs money or ends Premium is confirmed on its own page first.
 - Database times are milliseconds since 1970. Stripe's are seconds: convert at the edge, in `billing.ts` only.
 - Payment status, amounts and dates come from Stripe, never from an event's contents or `src/config.ts`.
 - Without both Stripe secrets, the site behaves exactly as it does today.
 - Page wording: plain, sentence case, Australian spelling, like the existing pages.
 - Never print, log or commit a secret. The owner enters keys. Use sandbox keys (`sk_test_`) only.
 
+## Changed at Stop 2
+
+The owner tried Tasks 1 to 8 and asked for one sales page, payment inside the page and billing managed inside Llama. Tasks 9 to 13 do that, and the old Tasks 9 to 13 are now 14 to 18. Tasks 7 and 8 stay as a record of what was built first: where they differ from Tasks 9 to 13, the later tasks win. `src/billing.ts`, the webhook, and the order of checks in `startCheckout` keep their behaviour.
+
 ## Review Focus
 
-1. **Coming back from the portal before the webhook arrives.** `/premium` should already show the change, such as "Premium ends 5 January". (Task 7)
+1. **A change made before the webhook arrives.** The Account page should already show it, such as "Premium ends 5 January". (Tasks 11, 12)
 2. **Paying in an older Checkout tab while starting a new one.** They must end with one subscription, not two. (Task 6)
-3. **Cancelling while a payment is failing.** The card must not be tried again. (Task 7)
+3. **Cancelling while a payment is failing.** The card must not be tried again. (Task 11)
 4. **A trip that was deleted, or belongs to someone else, in the return link.** They should see the welcome page, not an error. (Task 6)
 5. **A trial ending late in the evening UTC.** The date shown must be the customer's local date, not the UTC one. (Task 2)
 
@@ -39,12 +44,15 @@
 | `src/countries.ts` | Country lookup and price wording |
 | `src/stripe.ts` | Stripe client, whether sales are on, price lookup |
 | `src/billing.ts` | The `billing` table, sync, who has Premium |
-| `src/checkout.ts` | Starting and finishing Checkout, opening the portal |
+| `src/checkout.ts` | Starting and finishing Checkout |
+| `src/membership.ts` | Changing a membership: cancel, undo, switch, change card, receipts |
+| `src/account-pages.tsx` | `/account` and its confirmation pages |
+| `public/pay.js` | The payment pop-up |
 | `src/webhook.ts` | Signature check and which events trigger a sync |
 | `src/emails.ts` | Sending through Resend, the three emails, the hourly job |
 | `src/premium-pages.tsx` | `/premium`, welcome, legal and development pages |
 | `src/legal.ts` | Text for terms, privacy and refunds |
-| `scripts/stripe-setup.ts` | Creates the product, prices and portal configurations |
+| `scripts/stripe-setup.ts` | Creates the product and prices |
 | `scripts/check-test-clock.ts` | One-off check that Checkout accepts a test-clock customer |
 | `test/fake-stripe.ts`, `test/helpers.ts`, `test/setup.ts` | Test support |
 
@@ -57,9 +65,10 @@ The owner asked to check progress along the way. Building pauses at each stop un
 | Stop | After | What the owner can check | What only the owner can do |
 |---|---|---|---|
 | **1. Foundations** | Task 3 | Prices per country, the setup script, the test results | Create a Stripe account and a sandbox. Put the sandbox secret key in `.dev.vars`. Run the two scripts and pay with a test card. |
-| **2. Buying works** | Task 8 | Buy, manage and cancel Premium on their own computer | Install the Stripe CLI and sign in to it. Put the webhook secret in `.dev.vars`. Choose the sandbox's Dashboard settings. |
-| **3. Everything built** | Task 12 | Emails, AI plan limits, legal pages, README | Create a Resend account with the same address as the Stripe account. Put its key in `.dev.vars`. |
-| **4. Ready to merge** | Task 13 and the final review | The full sandbox walk-through and the review findings | Approve merging into `main`. Decide whether the GitHub repository is public or private. |
+| **2. Buying works** | Task 8 | Buy, manage and cancel Premium on their own computer | Install the Stripe CLI and sign in to it. Put the webhook secret in `.dev.vars`. |
+| **3. Paying and managing in Llama** | Task 13 | Buy in the pop-up, then switch, cancel and change card on the Account page | Put the sandbox publishable key (`pk_test_`) in `.dev.vars` before Task 10. |
+| **4. Everything built** | Task 17 | Emails, AI plan limits, legal pages, README | Create a Resend account with the same address as the Stripe account. Put its key in `.dev.vars`. |
+| **5. Ready to merge** | Task 18 and the final review | The full sandbox walk-through and the review findings | Approve merging into `main`. Decide whether the GitHub repository is public or private. |
 
 The owner enters every key themselves, in `.dev.vars`, never in chat. Going live needs more from them: see "Before charging real customers" in the spec.
 
@@ -216,7 +225,7 @@ it("finds the amount in the customer's currency", async () => {
 
 - [x] **Step 6: Write `scripts/check-test-clock.ts`.** It creates a test clock and a customer on it, then prints a Checkout URL for a yearly plan with a 7-day trial.
 
-- [x] **Step 7: Owner check, needs a Stripe sandbox.** Result, 29 December 2026: both scripts worked, and Checkout accepted the test-clock customer. The subscription is `trialing`, on the clock, with flexible billing. Task 13 can use test clocks with Checkout. The owner puts the sandbox key in `.dev.vars`, runs both scripts, and pays with card 4242 4242 4242 4242. Record in this file whether Checkout accepted the test-clock customer. If it didn't, Task 13 creates those subscriptions in the Stripe Dashboard instead. Tasks 4 to 12 don't wait for this.
+- [x] **Step 7: Owner check, needs a Stripe sandbox.** Result, 29 December 2026: both scripts worked, and Checkout accepted the test-clock customer. The subscription is `trialing`, on the clock, with flexible billing. Task 18 can use test clocks with Checkout. The owner puts the sandbox key in `.dev.vars`, runs both scripts, and pays with card 4242 4242 4242 4242. Record in this file whether Checkout accepted the test-clock customer. If it didn't, Task 18 creates those subscriptions in the Stripe Dashboard instead. Tasks 4 to 17 don't wait for this.
 
 - [x] **Step 8: Commit** as `feat: add Stripe client and setup script`.
 
@@ -388,6 +397,8 @@ it("asks Stripe for exactly what the page showed", async () => {
 
 ### Task 7: Manage and cancel
 
+*Built, then replaced by Tasks 11 to 13.*
+
 **Files:**
 - Modify: `src/checkout.ts`, `src/index.tsx`
 - Test: `test/portal.test.ts`
@@ -411,6 +422,8 @@ it("asks Stripe for exactly what the page showed", async () => {
 ---
 
 ### Task 8: Pages
+
+*Built, then reshaped by Task 9.*
 
 **Files:**
 - Modify: `src/premium-pages.tsx`, `src/pages.tsx`, `src/index.tsx`, `src/config.ts` (remove `PRICE`), `public/styles.css`
@@ -443,7 +456,160 @@ it("asks Stripe for exactly what the page showed", async () => {
 
 ---
 
-### Task 9: Emails and the hourly job
+### Task 9: One "Get Llama Premium" page and the Account menu
+
+**Files:**
+- Create: `src/account-pages.tsx`
+- Modify: `src/pages.tsx`, `src/premium-pages.tsx`, `src/index.tsx`, `src/premium.ts`, `public/styles.css`
+- Test: `test/premium-page.test.ts`, `test/account.test.ts`, `test/sales-off.test.ts`
+
+**Interfaces:**
+- Consumes: `premiumState`, `premiumPath`, `offerTerms`, `visitorCountry`
+- Produces: `GET /premium` as the only sales page; `GET /pricing` redirecting to it with its query kept; `GET /account`; `GET /premium/start?plan=&country=&trip=&feature=`; `AccountPage` with slots later tasks fill for the card, receipts and actions
+
+- [ ] **Step 1: Write the failing tests**
+  - `/premium` has the title and heading "Get Llama Premium", both feature lists, both plans with their terms, the country form and one button. Every price and terms test from Task 8 still passes on this page.
+  - `/pricing?country=NZ` redirects to `/premium?country=NZ`. With sales off, `/`, `/pricing` and `/premium` still match the sales-off snapshots exactly, and `/account` returns 404.
+  - Signed out, the plans are radio buttons in a `method="get"` form to `/premium/start`. That redirects to `/login?next=` the same page with the plan, country, trip and feature, plus `pay=1`. An unknown plan or country is dropped.
+  - Someone with a live subscription sees "You're on Premium" and a link to `/account`, with no plan choices, checkout form or price from `COUNTRIES`.
+  - The header shows "Premium" and, when signed in, an Account menu containing "Account" and "Sign out". It opens without JavaScript and works by keyboard. "Pricing" is gone.
+  - `/account` signed out goes to sign-in and back. Signed in, it shows the email and one row per membership state in the design's Account table, using the quoted text. **Manage billing** and **Cancel Premium** keep working as built until Tasks 11 to 13 replace them.
+  - `?updated=1` and the `portal` problem move to `/account`; `checking`, `changed` and `checkout` stay on `/premium`.
+- [ ] **Step 2: Run** `npm test -- premium-page account sales-off`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Use `<details>` for the menu. Reuse Task 8's components rather than rewriting their logic, and delete what nothing uses.
+- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [ ] **Step 5: Look at it** at phone and desktop widths, with JavaScript off, and by keyboard.
+- [ ] **Step 6: Commit** as `feat: one page to get Premium, and an Account page`.
+
+---
+
+### Task 10: The payment pop-up
+
+**Files:**
+- Create: `public/pay.js`
+- Modify: `src/checkout.ts`, `src/stripe.ts`, `src/config.ts` (`STRIPE_PUBLISHABLE_KEY`), `src/index.tsx`, `src/premium-pages.tsx`, `public/styles.css`, `.dev.vars.example`, `vitest.config.ts`
+- Test: `test/checkout.test.ts`, `test/pay-page.test.ts`
+
+**Interfaces:**
+- Produces:
+  - `startCheckout(env, user, o & { inPage: boolean })`, returning `{ url } | { clientSecret } | { problem }`
+  - `POST /premium/checkout` answers `{ clientSecret }` or `{ redirect }` as JSON when the request's `Accept` is `application/json`, and redirects as today otherwise
+  - `public/pay.js` handles any `form[data-pay]`, so Task 13 reuses it
+
+- [ ] **Step 1: Write the failing tests**
+  - In the page: the session is the same as today's except `ui_mode: "form"` and `return_url` in place of `success_url` and `cancel_url`. Without it: `ui_mode: "hosted_page"`, unchanged.
+  - Every double-payment, wrong-plan and changed-terms test from Tasks 6 and 8 runs for both kinds. A kept session of the other kind counts as not matching.
+  - Each problem gives a `redirect` to the same address the browser would have been sent to. The origin check, sign-in and sales-off rules apply to the JSON request too.
+  - `salesProblem` reports a missing publishable key, one that isn't `pk_`, and a sandbox key paired with a live one.
+  - Only `/premium` and `/account` allow Stripe's addresses in the security policy: `script-src` and `frame-src` for `https://js.stripe.com` and `https://*.js.stripe.com`, `frame-src` for `https://hooks.stripe.com`, `connect-src` for `https://api.stripe.com`. Other pages' policies are unchanged.
+  - The page has the pop-up's markup, hidden, with a label, a close button, the plan, what is due today and the first charge date.
+- [ ] **Step 2: Run** `npm test -- checkout pay-page stripe`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Decisions the tests don't show:
+  - Load `https://js.stripe.com/endive/stripe.js` from Stripe, never a copy. Use `stripe.initCheckoutFormSdk({ clientSecret })`, then `createForm` and `mount`. Take exact names from Stripe's embedded form quickstart.
+  - **Don't use `<dialog>` with `showModal()`.** It covers everything else on the page, including the bank approval step Stripe opens. Use a fixed panel with `role="dialog"` and `aria-modal="true"`, move focus in and back, and close on Escape.
+  - If Stripe's script, the request or the form fails, submit the form normally, so the browser goes to Stripe's page.
+  - The button is disabled while the form loads. Closing the pop-up unmounts the form.
+  - `pay=1` opens the pop-up once after sign-in, then is removed from the address.
+  - Match Llama's colours, corners and font size through Stripe's appearance settings, with no inline styles of our own.
+- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [ ] **Step 5: Try it in the sandbox,** at desktop and phone size: a normal card, `4000 0025 0000 3155` (needs approval), a declined card, closing half way, a double click, and Stripe's script blocked. If the form can't show the trial's terms, or the approval step is hidden, switch `ui_mode` to `embedded_page` and tell the owner why.
+- [ ] **Step 6: Commit** as `feat: pay for Premium without leaving the page`.
+
+---
+
+### Task 11: Cancel, keep and receipts
+
+**Files:**
+- Create: `src/membership.ts`
+- Modify: `src/account-pages.tsx`, `src/index.tsx`, `test/fake-stripe.ts`
+- Test: `test/membership.test.ts`
+
+**Interfaces:**
+- Consumes: `latestBilling`, `syncCustomer`, `stripeFor`, `isLive`
+- Produces:
+  - `type Changed = "done" | "nothing" | "failed"` (`nothing`: no longer applies, such as an ended subscription)
+  - `cancelMembership(env: Env, user: User): Promise<Changed>`, `keepMembership(env: Env, user: User): Promise<Changed>`
+  - `membershipDetails(env: Env, billing: Billing): Promise<{ card: string | null; receipts: { date: number; amount: number; currency: string; url: string }[] } | null>` (null: Stripe can't be reached)
+  - Routes `GET` and `POST /account/cancel`, `POST /account/keep`
+
+- [ ] **Step 1: Write the failing tests**
+  - Cancelling while active or trialing sends `cancel_at_period_end: true`. Then `/account` shows "Premium ends…" without waiting for a webhook. *(Review Focus 1)*
+  - Cancelling while `past_due`, `unpaid` or `paused` ends the subscription straight away. *(Review Focus 3)*
+  - With a switch waiting, the schedule is released first. If the release works and the cancel fails, the person is told it failed and the page shows what they now have.
+  - The confirmation page gives the exact end date, or says it ends today after a failed payment. Opening it changes nothing.
+  - "Keep Premium" sends `cancel_at_period_end: false`, or clears `cancel_at`. It does nothing once the subscription has ended.
+  - A stale row acts on the current subscription. A second click does nothing more. IDs in the form are ignored. A failure at Stripe shows "We couldn't make that change. Nothing has changed.", unless a sync shows otherwise.
+  - Receipts: the last 12 paid invoices above zero, newest first, in their own currency and the person's time zone, linking to `invoice_pdf`. The card reads "Visa ending 4242", or "Link". If Stripe fails, the page still loads and says these can't be shown right now.
+- [ ] **Step 2: Run** `npm test -- membership`. Expected: FAIL.
+- [ ] **Step 3: Implement.** The fake must refuse a cancel while a schedule is attached, as Stripe does.
+- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [ ] **Step 5: Commit** as `feat: cancel and see receipts on the Account page`.
+
+---
+
+### Task 12: Switch plan
+
+**Files:**
+- Modify: `src/membership.ts`, `src/account-pages.tsx`, `src/index.tsx`, `test/fake-stripe.ts`
+- Test: `test/switch.test.ts`
+
+**Interfaces:**
+- Consumes: `findPrice`, `latestBilling`, `Changed`
+- Produces:
+  - `type SwitchQuote = { to: PlanName; amount: number; currency: Currency; when: "now" | "trial" | "period_end"; dueNow: number; credit: number; at: number; startsAt: number }` (`at`: the moment the calculation used; both times in milliseconds)
+  - `quoteSwitch(env: Env, user: User, to: PlanName, at?: number): Promise<SwitchQuote | null>`
+  - `switchPlan(env: Env, user: User, shown: { to: PlanName; at: number; dueNow: number; amount: number }): Promise<Changed | "changed" | "declined" | { approve: string }>`
+  - Routes `GET` and `POST /account/switch`, `POST /account/keep-yearly`
+
+- [ ] **Step 1: Write the failing tests**
+  - Monthly to yearly: the page says "You'll pay NZ$60 today: NZ$75 for a year from today, less NZ$15 for the rest of this month." The change sends the yearly price, `proration_behavior: "always_invoice"`, `billing_cycle_anchor: { type: "now" }`, `payment_behavior: "error_if_incomplete"` and the same `proration_date` as the preview.
+  - During a trial, either way: the page says nothing is charged today and gives the first charge and its date. The change sends only the new price and `proration_behavior: "none"`, with no billing date.
+  - Yearly to monthly: the page gives the date and the monthly price. The change creates a schedule from the subscription, with the current phase kept, then monthly, ending with `release`. "Keep yearly" releases it.
+  - A posted amount that no longer matches, or a page over an hour old, or a time in the future, gives `changed`, shows the new amount and charges nothing.
+  - A declined card gives "Your card was declined, so nothing has changed." and the plan stays the same. A payment needing approval sends them to that bill's page at Stripe.
+  - Not offered, and refused if posted: to the plan they already have, while cancelling, with a switch waiting, after a failed payment, or without a membership.
+  - An old-price subscriber is quoted today's price for the other plan, in their own currency. If Stripe's price differs from `COUNTRIES`, the switch is refused and logged.
+  - Two clicks at once charge once: both carry the idempotency key `llama-switch-<subscription>-<plan>-<at>`.
+- [ ] **Step 2: Run** `npm test -- switch`. Expected: FAIL.
+- [ ] **Step 3: Implement.** `quoteSwitch` uses `invoices.createPreview` for a paid switch, and no Stripe preview for the other two. The fake must refuse a new billing date during a trial, as Stripe does. If creating the schedule works but adding the monthly phase fails, release it, so nobody is left half switched.
+- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [ ] **Step 5: Compare with real Stripe.** In the sandbox, switch each way, paid and during a trial, and check each quoted amount against Stripe's invoice.
+- [ ] **Step 6: Commit** as `feat: switch between monthly and yearly`.
+
+---
+
+### Task 13: Change card, pay a failed bill, and remove the portal
+
+**Files:**
+- Modify: `src/membership.ts`, `src/account-pages.tsx`, `src/index.tsx`, `src/checkout.ts`, `src/stripe.ts`, `scripts/stripe-catalog.ts`, `test/fake-stripe.ts`
+- Delete: `test/portal.test.ts`
+- Test: `test/card.test.ts`, `test/stripe.test.ts`
+
+**Interfaces:**
+- Consumes: `public/pay.js` (`form[data-pay]`)
+- Produces:
+  - `startCardChange(env: Env, user: User, o: { origin: string; inPage: boolean }): Promise<{ url: string } | { clientSecret: string } | { problem: "failed" }>`
+  - `finishCardChange(env: Env, user: User, sessionId: string): Promise<"done" | "paid" | "declined" | "open" | "unknown" | "later" | { approve: string }>`
+  - Routes `POST /account/card`, `GET /account/card/done?session_id=`
+
+- [ ] **Step 1: Write the failing tests**
+  - Starting creates a session with `mode: "setup"`, the stored customer, the subscription's currency, and cards and Link only, for both kinds of page.
+  - Finishing checks the session is theirs, finished and in `setup` mode. It makes the card the default for the subscription and the customer. Another person's session, or a payment session, gives 404.
+  - With an open bill after a failed payment, it's paid with the new card, and `/account` shows Premium as active. A decline says so and keeps the new card. A payment needing approval goes to that bill's page.
+  - With no open bill, nothing is charged. Loading the finish page twice charges once.
+  - After a failed payment, the Account page also has "Approve or pay this bill", leading to the open invoice's page.
+  - The portal is gone: no `/premium/manage`, `portalConfig`, `openPortal`, **Manage billing** or `billing.stripe.com` in the code. The setup script creates only the product and prices, and leaves existing portal configurations alone.
+- [ ] **Step 2: Run** `npm test -- card stripe`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Pay only invoices of the stored subscription, never another open bill.
+- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [ ] **Step 5: Try it in the sandbox:** change card while active, and recover from a failed renewal on a test clock.
+- [ ] **Step 6: Commit** as `feat: change card in Llama, and drop Stripe's portal`.
+
+**Stop 3:** the owner tries the whole journey before Task 14.
+
+---
+
+### Task 14: Emails and the hourly job
 
 **Files:**
 - Create: `src/emails.ts`
@@ -459,7 +625,7 @@ it("asks Stripe for exactly what the page showed", async () => {
   - Default export of `index.tsx` becomes `{ fetch: app.fetch, scheduled }`
 
 - [ ] **Step 1: Write the failing tests**
-  - **Started:** the webhook and the welcome page both syncing sends one email. It has the plan, price, first charge date, how often they're charged, and a link to `<SITE_URL>/login?next=/premium`. A returning subscriber's says they were charged today and doesn't mention a trial.
+  - **Started:** the webhook and the welcome page both syncing sends one email. It has the plan, price, first charge date, how often they're charged, and a link to `<SITE_URL>/login?next=/account`. A returning subscriber's says they were charged today and doesn't mention a trial.
   - If Resend fails, the webhook still returns 200 and the next hourly job sends it. If the subscription is over 3 days old, it's marked as sent and logged, not emailed.
   - **Trial ending:** sent with 23 hours left, not with 25. Says "tomorrow", or "today" if a retry lands on the local day the trial ends. Amount and date use the customer's currency and time zone.
   - **Yearly renewal:** sent 14 days before, not 15, and never for monthly plans or during a trial. If a switch to monthly is waiting, it gives the monthly amount.
@@ -475,7 +641,7 @@ it("asks Stripe for exactly what the page showed", async () => {
 
 ---
 
-### Task 10: AI plan limits
+### Task 15: AI plan limits
 
 **Files:**
 - Create: `migrations/0004_premium_plans.sql`
@@ -497,7 +663,7 @@ it("asks Stripe for exactly what the page showed", async () => {
 
 ---
 
-### Task 11: Terms, privacy and refund pages
+### Task 16: Terms, privacy and refund pages
 
 **Files:**
 - Modify: `src/premium-pages.tsx`, `src/pages.tsx` (footer), `src/index.tsx`
@@ -514,7 +680,7 @@ it("asks Stripe for exactly what the page showed", async () => {
 
 ---
 
-### Task 12: Development tools, release order and README
+### Task 17: Development tools, release order and README
 
 **Files:**
 - Modify: `src/index.tsx`, `src/premium-pages.tsx`, `src/billing.ts`, `package.json`, `wrangler.jsonc`, `.dev.vars.example`, `README.md`
@@ -527,19 +693,19 @@ it("asks Stripe for exactly what the page showed", async () => {
 - [ ] **Step 2: Run** `npm test -- dev`. Expected: FAIL.
 - [ ] **Step 3: Implement** the routes and one plain page with both forms.
 - [ ] **Step 4: Fix the release order.** `deploy` updates the database, then publishes. `deploy:first` publishes, then updates the database, for the very first release only. Add `stripe:listen`, which forwards exactly `WEBHOOK_EVENTS` to `localhost:8787/stripe/webhook`. Add `SITE_URL` to `wrangler.jsonc`.
-- [ ] **Step 5: Update the README:** the features table, `deploy:first`, the new files, and "Sell Premium" steps for the sandbox and then live. Cover the setup script, webhook address, events and API version, then each Dashboard-only setting in "Stripe setup": payment methods, retries, emails (linking to `/premium`), card statement name, branding, Adaptive Pricing off, and the one-subscription limit redirecting to `/premium`. For live, add tax threshold monitoring (head office address and product tax category; it doesn't cover Australia, the home country) and automatic card updates. Add the owner's launch checklist from "Before charging real customers". Note that deleting a test clock deletes its customer, so use a new email address afterwards.
+- [ ] **Step 5: Update the README:** the features table, `deploy:first`, the new files, and "Sell Premium" steps for the sandbox and then live. Cover the setup script, webhook address, events and API version, then each Dashboard-only setting in "Stripe setup": payment methods, retries, emails (linking to `/account`), card statement name, branding, Adaptive Pricing off, and the one-subscription limit redirecting to `/account`. For live, register the site's address so Apple Pay, Google Pay and Link appear in the form, and add tax threshold monitoring (head office address and product tax category; it doesn't cover Australia, the home country) and automatic card updates. Add the owner's launch checklist from "Before charging real customers". Note that deleting a test clock deletes its customer, so use a new email address afterwards.
 - [ ] **Step 6: Run** `npm test && npm run check`. Expected: PASS.
 - [ ] **Step 7: Commit** as `docs: explain Stripe setup and releases`.
 
 ---
 
-### Task 13: Try it in the sandbox
+### Task 18: Try it in the sandbox
 
 Needs the owner's Stripe sandbox. Follow the new README from the start, so this tests the instructions too. Record each result here.
 
 - [ ] **Through Checkout:** the first list in the spec's "Testing". Include the traveller check with `test+location_SG@example.com`, and confirm bank debits aren't offered.
 - [ ] **With test clocks:** the second list, running the email job from `/dev` at matching times.
-- [ ] **Switch monthly to yearly** part way through a month: a full year starts that day at the full yearly price, less credit for the unused month. Repeat during a trial and confirm the trial continues and nothing is charged. If `billing_cycle_anchor: "now"` ends the trial, stop and tell the owner.
+- [ ] **Switch monthly to yearly** part way through a month: a full year starts that day at the full yearly price, less credit for the unused month. Repeat during a trial and confirm the trial continues and nothing is charged.
 - [ ] **Cancel while a payment is failing:** move the clock forward another 3 weeks and confirm no further charge was attempted.
 - [ ] **One-subscription limit:** confirm whether Stripe's own setting blocks a second subscription during a trial.
 - [ ] **Stripe's trial reminder:** check whether it arrives from the sandbox. If not, describe it in the demo.
