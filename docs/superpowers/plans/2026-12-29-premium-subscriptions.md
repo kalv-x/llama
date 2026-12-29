@@ -728,7 +728,7 @@ From the owner's notes at the second Stop 3, and drawn in `docs/design/account-w
 
 **Files:**
 - Create: `src/emails.ts`
-- Modify: `src/auth.ts` (use the shared sender), `src/webhook.ts` and `src/checkout.ts` (send the started email after a sync), `src/index.tsx` (export `scheduled`), `wrangler.jsonc` (`"triggers": { "crons": ["0 * * * *"] }`)
+- Modify: `src/auth.ts` (use the shared sender), `src/webhook.ts` and `src/checkout.ts` (send the started email after a sync), `src/index.tsx` (export `scheduled`), `wrangler.jsonc` (`"triggers": { "crons": ["*/10 * * * *"] }`)
 - Test: `test/emails.test.ts`
 
 **Interfaces:**
@@ -739,7 +739,7 @@ From the owner's notes at the second Stop 3, and drawn in `docs/design/account-w
   - `runEmailJob(env: Env, now: number): Promise<void>`
   - Default export of `index.tsx` becomes `{ fetch: app.fetch, scheduled }`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - **Started:** the webhook and the welcome page both syncing sends one email. It has the plan, price, first charge date, how often they're charged, and a link to `<SITE_URL>/login?next=/account`. A returning subscriber's says they were charged today and doesn't mention a trial.
   - If Resend fails, the webhook still returns 200 and the next hourly job sends it. If the subscription is over 3 days old, it's marked as sent and logged, not emailed.
   - **Trial ending:** sent with 23 hours left, not with 25. Says "tomorrow", or "today" if a retry lands on the local day the trial ends. Amount and date use the customer's currency and time zone.
@@ -752,10 +752,10 @@ From the owner's notes at the second Stop 3, and drawn in `docs/design/account-w
   - They're sent while `PREMIUM_SALES` is closed. With `SITE_URL` missing, nothing is sent, it's logged once per job or webhook, and the webhook still gives 200.
   - If account credit changes the next charge and Stripe says so, the timed emails give the real amount.
 
-- [ ] **Step 2: Run** `npm test -- emails`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Claim before sending: `UPDATE billing SET trial_email_for = ? WHERE user_id = ? AND trial_email_for IS NOT ?`, and send only if a row changed. If sending fails, put the old value back. The values are the subscription ID for the started email, and `<subscription ID>:<date in ms>` for the other two; use the same value in the idempotency key. The job selects candidates from the database, then syncs each before deciding. It does nothing when `membersOn` is false.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Commit** as `feat: email people about their trial and renewals`.
+- [x] **Step 2: Run** `npm test -- emails`. Expected: FAIL.
+- [x] **Step 3: Implement.** Claim before sending: `UPDATE billing SET trial_email_for = ? WHERE user_id = ? AND trial_email_for IS NOT ?`, and send only if a row changed. If sending fails, put the old value back. The values are the subscription ID for the started email, and `<subscription ID>:<date in ms>` for the other two; use the same value in the idempotency key. The job selects candidates from the database, then syncs each before deciding. It does nothing when `membersOn` is false.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Commit** as `feat: email people about their trial and renewals`.
 
 ---
 
@@ -764,7 +764,7 @@ From the owner's notes at the second Stop 3, and drawn in `docs/design/account-w
 **Put aside for later by the owner (29 December 2026). Skip it.**
 
 **Files:**
-- Create: `migrations/0004_premium_plans.sql`
+- Create: `migrations/0005_premium_plans.sql`
 - Modify: `src/config.ts`, `src/trips.ts`
 - Test: `test/plans.test.ts`
 

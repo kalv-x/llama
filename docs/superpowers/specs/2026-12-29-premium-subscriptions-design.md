@@ -291,17 +291,19 @@ Llama sends these through Resend, which it already uses for sign-in codes:
 
 | Email | Subject | Body | Button |
 |---|---|---|---|
-| Started, on trial | Your free trial of Llama Premium has started | "You're on Premium". Your trial is free until 5 January. We'll then charge you A$59 for the year, and A$59 each year after that until you cancel. If you cancel before 5 January, you won't be charged. You can now open your trips in Google Maps and make 10 AI plans a day. | Go to your account |
-| Started, paid today | Your Llama Premium plan has started | "You're on Premium". You've paid A$59 for the year. We'll charge you A$59 each year until you cancel. Your next payment is on 29 December 2027. You can cancel at any time in your account. You can now open your trips in Google Maps and make 10 AI plans a day. | Go to your account |
-| Trial ending | Your free trial ends tomorrow | Same words as the subject. On 5 January, we'll charge you A$59 for a year of Llama Premium. To keep Premium, you don't need to do anything. If you don't want it, cancel before it ends and you won't be charged. | Keep or cancel Premium |
+| Started, on trial | Your free trial of Llama Premium has started | "You're on Premium". Your trial is free until 5 January. We'll then charge you A$59 a year until you cancel. If you cancel before 5 January, you won't be charged. You can now open your trips in Google Maps and make 10 AI plans a day. | Go to your account |
+| Started, paid today | Your Llama Premium plan has started | "You're on Premium". You've paid A$59 for the year. Your next payment is A$59 on 29 December 2027, then the same each year. You can cancel at any time in your account. You can now open your trips in Google Maps and make 10 AI plans a day. | Go to your account |
+| Trial ending | Your free trial ends tomorrow | Same words as the subject. On 5 January, we'll charge you A$59 for a year of Llama Premium. To keep Premium, you don't need to do anything. If you don't want Premium, cancel before the trial ends and you won't be charged. | Keep or cancel Premium |
 | Yearly renewal | Your Llama Premium plan renews on 5 January | "Your plan renews on 5 January". We'll charge you A$59 for another year of Llama Premium. To keep Premium, you don't need to do anything. If you don't want another year, cancel before 5 January and you won't be charged. | Go to your account |
 
 - **Members get these while new sales are closed.** A setup problem that stops emails, such as a missing site address, is logged and never stops a webhook, a page or Premium.
 - **Why the first email is needed:** [Visa](https://usa.visa.com/dam/VCOM/global/support-legal/documents/visa-new-subscription-rules-flier.pdf) requires the subscription terms to be sent at sign-up, and notice at least 7 days before a trial turns into a charge. With a 7-day trial, only a sign-up email can do that. [Stripe says](https://support.stripe.com/questions/2020-visa-trial-subscription-requirement-changes-faq) the trial's end can be covered in that first email. Visa's documents date from 2019 and 2020, so confirm this with Stripe before launch.
 - **Mastercard:** its separate trial reminder rule [doesn't cover trials of 7 days or less](https://support.stripe.com/questions/guidance-for-mastercard-recurring-billing-compliance-updates). It does expect a reminder before yearly renewals, which is what the third email is for.
 - **Why Stripe's versions aren't enough:** its trial reminder can only go out 7 days before, and its renewal reminder might also be sent during a trial. The renewal one stays off.
-- An hourly Cloudflare scheduled job sends the two timed emails. Before each one, it syncs the subscription, and sends nothing if the person has cancelled.
-- Each email is sent once per trial or renewal, even if the job or a webhook runs twice. The `billing` table records what was sent. If sending fails, the job tries again the next hour while the email is still useful.
+- A Cloudflare scheduled job runs every 10 minutes and sends the two timed emails, in small batches so that it stays under the free plan's limit of 50 requests a run. Before each one, it syncs the subscription, and sends nothing if the person has cancelled.
+- The next charge comes from Stripe's own preview of the bill, so credit, money owed and a waiting switch are always right.
+- A site with `SHOW_CODES` on never sends these, because anyone there can sign in as anyone.
+- Each email is sent once per trial or renewal, even if the job or a webhook runs twice. The `billing` table records what was sent. If sending fails, the job tries again while the email is still useful.
 - Dates use the local time of the customer's launch country.
 - Without a Resend key, local development prints the email to the console.
 
