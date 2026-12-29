@@ -1,6 +1,6 @@
 # Feedback for Stripe
 
-A log of friction found while building Llama Premium. **Nothing here has been sent to Stripe.** Add new items at the top.
+A log of friction found while building Llama Premium. **Nothing here has been sent to Stripe:** the owner chose to keep it as a log. Add new items at the top.
 
 | # | Found | Area | Status |
 |---|---|---|---|
