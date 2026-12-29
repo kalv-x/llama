@@ -119,7 +119,7 @@ const paidSwitch = (itemId: string, priceId: string) => ({
  */
 export type Switched = Changed | Exclude<NoSwitch, Changed> | "changed" | "declined" | "approve" | "ending";
 
-/** How far ahead of this clock the one that made the page may have been. */
+/** How far ahead the clock that made the page may have been. */
 const CLOCK_DIFFERENCE = 10_000;
 
 /**
@@ -129,13 +129,16 @@ const CLOCK_DIFFERENCE = 10_000;
 export async function switchPlan(
   env: Env, user: User, shown: { to: PlanName; at: number; dueNow: number; amount: number },
 ): Promise<Switched> {
-  const { to, at } = shown, age = Date.now() - at;
+  const { to, at } = shown;
   // Written so that it also catches a time that isn't a number.
-  if (!(age <= HOUR && age >= -CLOCK_DIFFERENCE && at % 1000 === 0)) return "changed";
+  if (!(Date.now() - at <= HOUR && at % 1000 === 0)) return "changed";
   const before = await syncBefore(env, user);
   if (typeof before === "string") return before;
+  const began = before.subscriptions.find((s) => s.id === before.billing.stripeSubscriptionId)?.periodStart ?? 0;
   // A new period has started since, so the dates have changed even if the amounts haven't.
-  if (before.subscriptions.some((s) => s.id === before.billing.stripeSubscriptionId && at < s.periodStart)) return "changed";
+  if (at < began) return "changed";
+  // Or it's from the future. The page goes by when their period began if that's later than now, as workOut says.
+  if (at > Math.max(Date.now(), began) + CLOCK_DIFFERENCE) return "changed";
   const stripe = stripeFor(env, RETRIES), customer = before.billing.stripeCustomerId;
   const ready = await workOut(stripe, before, to);
   if (typeof ready === "string") return ready;

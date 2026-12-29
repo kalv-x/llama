@@ -42,8 +42,13 @@ a:hover { color: var(--red); }
 .skip, .unseen { position: absolute; left: -999rem; }
 .skip:focus { left: 1rem; top: 1rem; z-index: 1; background: #fff; padding: 0.5rem 1rem; }
 .test-site { max-width: none; padding: 0.5rem var(--edge); background: var(--ink); color: #fff; font-size: 0.95rem; }
-.test-site .link { margin-right: 1rem; }
-.test-site .link:hover { color: inherit; }
+.testing, .testing > div { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 1rem; }
+.testing { column-gap: 2rem; }
+.testing .link, .testing > a { padding-block: 0.2rem; text-align: left; }
+@media (max-width: 30rem) { .testing strong { flex-basis: 100%; margin-top: 0.4rem; } }
+.testing .link:hover, .testing a:hover { color: inherit; text-decoration-thickness: 2px; }
+.testing .link:disabled { opacity: 0.7; cursor: default; }
+.testing :focus-visible { outline-color: #fff; }
 
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1.5rem; padding: 0.9rem var(--edge); position: relative; background: var(--marigold); }
 .top nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.4rem; }

@@ -28,6 +28,8 @@ export type FakeStripe = {
   paymentMethods: Obj[];
   setupIntents: Obj[];
   testClocks: Obj[];
+  /** How many times a test clock says that it's still moving, each time it's moved, before it's ready. */
+  clockPolls: number;
   /** Whether a list of sessions includes the secret that opens each one in a page. */
   listsSecrets: boolean;
   /** Seconds are used for times, as Stripe does. */
@@ -80,6 +82,14 @@ function nest(params: URLSearchParams): Obj {
 
 const now = () => Math.floor(Date.now() / 1000);
 
+/** When a monthly or yearly period that starts then ends, or several of them. A month without that day ends on its last one. */
+function periodAfter(start: number, interval: string, count = 1): number {
+  const end = new Date(start * 1000), day = end.getUTCDate();
+  end.setUTCMonth(end.getUTCMonth() + count * (interval === "year" ? 12 : 1));
+  if (end.getUTCDate() !== day) end.setUTCDate(0);
+  return end.getTime() / 1000;
+}
+
 /** Less than this isn't charged, but added to the next bill. The same number in each currency Llama uses. */
 const MINIMUM = 50;
 
@@ -110,7 +120,7 @@ export function fakeStripe(): FakeStripe {
 
   const fake: FakeStripe = {
     calls: [], emails: [], emailProblem: "validation_error", customers: [], sessions: [], subscriptions: [], schedules: [], invoices: [],
-    paymentMethods: [], setupIntents: [], testClocks: [], listsSecrets: true, cardProblem: null, ...catalogue(),
+    paymentMethods: [], setupIntents: [], testClocks: [], clockPolls: 0, listsSecrets: true, cardProblem: null, ...catalogue(),
     addSubscription({ customer, plan = "yearly", currency = "aud", status = "active", periodEnd, ...rest }) {
       const price = fake.prices.find((p) => p.lookup_key === LOOKUP_KEYS[plan])!;
       const created = rest.created ?? now();
@@ -210,6 +220,62 @@ export function fakeStripe(): FakeStripe {
     object: "list", url: path, has_more: items.length > Number(limit), data: [...items].reverse().slice(0, Number(limit)),
   });
 
+  /** The time where a customer is: their test clock's if they're on one, and the real time if not. */
+  const timeFor = (customer: string): number => {
+    const clock = byId(fake.customers, customer, "customer").test_clock;
+    return clock ? byId(fake.testClocks, clock, "test clock").frozen_time : now();
+  };
+
+  /** All that Stripe does on the way to the time a clock was moved to: periods end, and what is due by then is charged. */
+  function finishMoving(clock: Obj): void {
+    const until: number = clock.status_details.advancing.target_frozen_time;
+    const customers = fake.customers.filter((c) => c.test_clock === clock.id).map((c) => c.id);
+    for (const subscription of fake.subscriptions.filter((s) => customers.includes(s.customer))) {
+      const [item] = subscription.items.data;
+      while (subscription.status !== "canceled" && item.current_period_end <= until) {
+        const end = item.current_period_end;
+        if (subscription.cancel_at_period_end || (subscription.cancel_at !== null && subscription.cancel_at <= end)) {
+          Object.assign(subscription, { status: "canceled", ended_at: end });
+          break;
+        }
+        const schedule = fake.schedules.find((s) => s.id === subscription.schedule);
+        const phase = schedule?.phases.find((p: Obj) => p.start_date === end);
+        if (phase) {
+          item.price = withoutOptions(byId(fake.prices, phase.items[0].price, "price") as FakePrice);
+          schedule!.current_phase = { start_date: phase.start_date, end_date: phase.end_date };
+        } else if (schedule) {
+          Object.assign(schedule, { status: "released", current_phase: null });
+          subscription.schedule = null;
+        }
+        Object.assign(item, { current_period_start: end, current_period_end: periodAfter(end, item.price.recurring.interval) });
+        if (subscription.status === "trialing") subscription.status = "active";
+        billPeriod(subscription, end, until);
+      }
+    }
+    Object.assign(clock, { status: "ready", status_details: {}, frozen_time: until });
+  }
+
+  /** Bills a period that has just begun, and charges for it an hour later if that has come. */
+  function billPeriod(subscription: Obj, start: number, until: number): void {
+    const customer = byId(fake.customers, subscription.customer, "customer");
+    const total = amountOf(subscription.items.data[0].price.id, subscription.currency), owed = total + (customer.balance ?? 0);
+    const amount = Math.max(owed, 0);
+    customer.balance = Math.min(owed, 0);
+    const bill = { customer: customer.id, subscription: subscription.id, currency: subscription.currency, created: start, total };
+    if (start + 3600 > until) {
+      fake.addInvoice({ ...bill, status: "draft", amount_due: amount, auto_advance: true, status_transitions: { paid_at: null } });
+      return;
+    }
+    const card = fake.paymentMethods.find((m) => m.id === subscription.default_payment_method);
+    if (amount > 0 && (!card || card.card.last4 === "0341" || fake.cardProblem)) {
+      fake.addInvoice({ ...bill, status: "open", amount_due: amount, auto_advance: true, status_transitions: { paid_at: null } });
+      subscription.status = "past_due";
+      return;
+    }
+    fake.addInvoice({ ...bill, amount_due: amount, amount_paid: amount, paid_at: start + 3600 });
+    subscription.status = "active";
+  }
+
   /** Stripe gives only the ID of a payment method or customer unless it is asked to expand it. */
   const showSubscription = (subscription: Obj, expand: string[]): Obj => {
     const method = (id: string | null) => id && byId(fake.paymentMethods, id, "payment_method");
@@ -262,7 +328,7 @@ export function fakeStripe(): FakeStripe {
     const { amount, charged, prorated } = checkPriceChange(subscription, details);
     if (!charged) throw new Error("The fake Stripe only previews a change that is charged for");
     const [{ price: old, current_period_start: start, current_period_end: end }] = subscription.items.data;
-    const left = Math.min((end - now()) / (end - start), 1);
+    const left = Math.min((end - timeFor(subscription.customer)) / (end - start), 1);
     const credit = prorated ? Math.round(amountOf(old.id, subscription.currency) * left) : 0;
     const starting_balance = byId(fake.customers, subscription.customer, "customer").balance ?? 0;
     const due = amount - credit + starting_balance;
@@ -304,22 +370,19 @@ export function fakeStripe(): FakeStripe {
     if (charged) {
       if (behaviour !== "error_if_incomplete") throw new Error("The fake Stripe only charges for a change with error_if_incomplete");
       const { current_period_start: start, current_period_end: end } = item, paid = amountOf(item.price.id, subscription.currency);
-      const used = Math.round(paid * Math.max(now() - start, 0) / (end - start));
+      const today = timeFor(subscription.customer), used = Math.round(paid * Math.max(today - start, 0) / (end - start));
       const customer = byId(fake.customers, subscription.customer, "customer");
       const total = prorated ? amount - paid + used : amount, owed = total + (customer.balance ?? 0);
       const { cardProblem: problem } = fake;
       if (owed > 0 && problem) refuseCard(problem);
       customer.balance = owed < MINIMUM ? owed : 0;
-      const renews = new Date(now() * 1000);
-      if (price.recurring.interval === "year") renews.setUTCFullYear(renews.getUTCFullYear() + 1);
-      else renews.setUTCMonth(renews.getUTCMonth() + 1);
-      Object.assign(item, { current_period_start: now(), current_period_end: renews.getTime() / 1000 });
+      Object.assign(item, { current_period_start: today, current_period_end: periodAfter(today, price.recurring.interval) });
       const amount_due = owed < MINIMUM ? 0 : owed;
       fake.addInvoice({
-        customer: customer.id, subscription: subscription.id, currency: subscription.currency, total, amount_due, amount_paid: amount_due,
+        customer: customer.id, subscription: subscription.id, currency: subscription.currency, total, amount_due, amount_paid: amount_due, paid_at: today,
         lines: { object: "list", has_more: false, data: [
           // The credit for the rest of the old period, then the new one.
-          ...(prorated ? [{ ...lineOf(subscription, used - paid), period: { start: now(), end } }] : []), lineOf(subscription, amount),
+          ...(prorated ? [{ ...lineOf(subscription, used - paid), period: { start: today, end } }] : []), lineOf(subscription, amount),
         ] },
       });
     }
@@ -339,12 +402,17 @@ export function fakeStripe(): FakeStripe {
 
     if (route === "POST customers") {
       return add(fake.customers, {
-        id: newId("cus"), object: "customer", created: now(), email: p.email ?? null,
+        id: newId("cus"), object: "customer", created: p.test_clock ? byId(fake.testClocks, p.test_clock, "test clock").frozen_time : now(), email: p.email ?? null,
         name: p.name ?? null, metadata: p.metadata ?? {}, test_clock: p.test_clock ?? null, balance: 0, currency: null,
         invoice_settings: { default_payment_method: null },
       });
     }
-    if ((match = route.match(/^GET customers\/([^/]+)$/))) return byId(fake.customers, match[1], "customer");
+    if ((match = route.match(/^GET customers\/([^/]+)$/))) {
+      const customer = byId(fake.customers, match[1], "customer");
+      if (customer.deleted) return { id: customer.id, object: "customer", deleted: true };
+      return customer.test_clock && expand.includes("test_clock")
+        ? { ...customer, test_clock: byId(fake.testClocks, customer.test_clock, "test clock") } : customer;
+    }
     if ((match = route.match(/^POST customers\/([^/]+)$/))) {
       const customer = byId(fake.customers, match[1], "customer"), { invoice_settings: settings, ...others } = p;
       if (Object.keys(others).length) throw new Error(`The fake Stripe can't change ${Object.keys(others)} of a customer`);
@@ -432,6 +500,30 @@ export function fakeStripe(): FakeStripe {
       return session;
     }
 
+    if ((match = route.match(/^POST payment_methods\/([^/]+)\/attach$/))) {
+      // One of Stripe's cards for testing, which becomes a new one for each customer.
+      if (match[1] !== "pm_card_visa") throw new Error("The fake Stripe only attaches pm_card_visa");
+      return add(fake.paymentMethods, {
+        id: newId("pm"), object: "payment_method", type: "card", customer: byId(fake.customers, p.customer, "customer").id,
+        card: { brand: "visa", last4: "4242", exp_month: 12, exp_year: 2030 },
+      });
+    }
+
+    if (route === "POST subscriptions") {
+      const { customer, currency, items, trial_period_days: days, billing_mode: mode, metadata, default_payment_method: card, ...others } = p;
+      if (Object.keys(others).length || items?.length !== 1 || Object.keys(items[0]).join() !== "price" || !days || mode?.type !== "flexible") {
+        throw new Error("The fake Stripe only makes a subscription with one price, a trial and flexible billing");
+      }
+      const price = byId(fake.prices, items[0].price, "price"), created = timeFor(customer);
+      amountOf(price.id, currency);
+      const subscription = fake.addSubscription({
+        customer, currency, plan: price.recurring.interval === "month" ? "monthly" : "yearly", status: "trialing", created,
+        periodEnd: created + Number(days) * 86_400, metadata: metadata ?? {}, default_payment_method: card ? cardFor(customer, card) : null,
+      });
+      // A trial has a bill too, for nothing.
+      fake.addInvoice({ customer, subscription: subscription.id, currency, paid_at: created });
+      return subscription;
+    }
     if (route === "GET subscriptions") {
       if (p.customer && !fake.customers.some((c) => c.id === p.customer)) {
         throw new StripeFailure(400, `No such customer: '${p.customer}'`, "resource_missing");
@@ -483,7 +575,7 @@ export function fakeStripe(): FakeStripe {
       for (const invoice of fake.invoices) {
         if (invoice.parent?.subscription_details.subscription === subscription.id) invoice.auto_advance = false;
       }
-      return Object.assign(subscription, { status: "canceled", ended_at: now() });
+      return Object.assign(subscription, { status: "canceled", ended_at: timeFor(subscription.customer) });
     }
 
     if (route === "POST subscription_schedules") {
@@ -579,8 +671,27 @@ export function fakeStripe(): FakeStripe {
     if (route === "POST test_helpers/test_clocks") {
       return add(fake.testClocks, {
         id: newId("clock"), object: "test_helpers.test_clock", status: "ready",
-        frozen_time: Number(p.frozen_time), name: p.name ?? null,
+        frozen_time: Number(p.frozen_time), name: p.name ?? null, status_details: {},
       });
+    }
+    if ((match = route.match(/^GET test_helpers\/test_clocks\/([^/]+)$/))) {
+      const clock = byId(fake.testClocks, match[1], "test clock");
+      if (clock.status === "advancing" && ++clock.asked > fake.clockPolls) finishMoving(clock);
+      return clock;
+    }
+    if ((match = route.match(/^POST test_helpers\/test_clocks\/([^/]+)\/advance$/))) {
+      const clock = byId(fake.testClocks, match[1], "test clock"), to = Number(p.frozen_time);
+      if (clock.status !== "ready") refuse("This test clock is still advancing.");
+      if (to <= clock.frozen_time) refuse("A test clock can only move forward.");
+      // Two of the shortest period, counting the one of a change of plan that is still waiting.
+      const prices = fake.subscriptions
+        .filter((s) => s.status !== "canceled" && fake.customers.some((c) => c.id === s.customer && c.test_clock === clock.id))
+        .flatMap((s) => [s.items.data[0].price.id, ...(fake.schedules.find((o) => o.id === s.schedule)?.phases ?? [])
+          .filter((phase: Obj) => phase.start_date > clock.frozen_time).map((phase: Obj) => phase.items[0].price)]);
+      const furthest = Math.min(...prices.map((id) =>
+        periodAfter(clock.frozen_time, (byId(fake.prices, id, "price") as FakePrice).recurring.interval, 2)));
+      if (to > furthest) refuse(`You can only advance it up to ${new Date(furthest * 1000).toISOString().slice(0, 10)}.`);
+      return Object.assign(clock, { status: "advancing", asked: 0, status_details: { advancing: { target_frozen_time: to } } });
     }
     throw new Error(`The fake Stripe doesn't answer ${method} ${path}`);
   }

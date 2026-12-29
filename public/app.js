@@ -33,6 +33,13 @@ for (const form of document.querySelectorAll("[data-confirm]")) {
   });
 }
 
+// The dark bar for testing. Some of its shortcuts take a while, so none can be pressed twice.
+const testing = document.querySelector("[data-testing]");
+testing?.addEventListener("submit", (event) => {
+  event.submitter.textContent = event.submitter.dataset.busy;
+  for (const button of testing.querySelectorAll("button")) button.disabled = true;
+});
+
 // The Account menu's label opens and closes it. Escape and pressing anywhere else close it too.
 const menu = document.querySelector("details.menu");
 if (menu) {

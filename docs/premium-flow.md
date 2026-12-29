@@ -327,11 +327,14 @@ The amount is Stripe's own figure for the next charge, so credit and a waiting s
 
 ## 11. Testing tools, on your computer only
 
-- **Switch to a new customer:** signs in as someone new who has never subscribed.
+- **New customer:** signs in as someone new who has never subscribed.
+- **Past member:** signs in as someone new whose free trial is used and has ended, so they pay straight away.
+- **Paying member:** signs in as someone new on the monthly plan who has paid once. They're on a Stripe test clock.
+- **Skip to the next payment:** moves that clock to just after their next payment, or to the end of a cancelled plan. Only for that paying member.
 - **End this subscription:** ends it straight away, to test coming back with the same email.
 - **Test cards:** `4242 4242 4242 4242` works, `4000 0025 0000 3155` needs bank approval, `4000 0000 0000 0002` is declined, `4000 0000 0000 0341` saves but can't be charged.
 
-Neither button exists on a site online.
+None of these buttons exist on a site online.
 
 ## 12. What's left
 

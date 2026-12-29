@@ -14,8 +14,8 @@ export type Site = {
   user: User | null; testSite: boolean;
   /** Whether memberships work, so the site shows Premium and accounts. New sales may still be closed. */
   members: boolean;
-  /** Whether to offer switching to a new customer, to try buying Premium. Only ever on your own computer. */
-  newCustomer: boolean;
+  /** What the dark bar for testing offers. Null everywhere but on your own computer. */
+  testing: { /** About how many seconds the skip to their next payment takes. Null if they aren't on a Stripe test clock. */ skipTime: number | null } | null;
 };
 export type TripInput = { to: string; start: string; end: string };
 
@@ -31,6 +31,32 @@ const AccountMenu = ({ user }: { user: User }) => (
     <summary>Account</summary>
     <div><a href="/account">Account</a><SignOut user={user} /></div>
   </details>
+);
+
+/** `busy` is what public/app.js shows on it once it's pressed. */
+const Shortcut = ({ to, busy = "One moment…", children }: { to: string; busy?: string; children: Child }) => (
+  <button class="link" formaction={`/dev/${to}`} data-busy={busy}>{children}</button>
+);
+
+/** Shortcuts for testing, only ever on your own computer. */
+const TestingBar = ({ signedIn, skipTime }: { signedIn: boolean; skipTime: number | null }) => (
+  <form class="test-site testing" method="post" data-testing>
+    <p>Testing on your computer</p>
+    <div role="group" aria-labelledby="testing-become">
+      <strong id="testing-become">Become</strong>
+      <Shortcut to="new-customer">New customer</Shortcut>
+      <Shortcut to="past-member">Past member</Shortcut>
+      <Shortcut to="paying-member">Paying member (about 20 seconds)</Shortcut>
+    </div>
+    {signedIn && (
+      <div role="group" aria-labelledby="testing-now">
+        <strong id="testing-now">Now</strong>
+        {skipTime !== null && <Shortcut to="next-payment" busy="Skipping…">Skip to the next payment (about {skipTime} seconds)</Shortcut>}
+        <Shortcut to="end-subscription">End this subscription</Shortcut>
+      </div>
+    )}
+    <a href="/dev/emails">See the emails</a>
+  </form>
 );
 
 export function Layout({ site, title, children, wide, popup }: {
@@ -57,13 +83,7 @@ export function Layout({ site, title, children, wide, popup }: {
         {site.testSite && (
           <p class="test-site">This is a test site. Anyone can sign in as anyone, so don't save anything private.</p>
         )}
-        {site.newCustomer && (
-          <form class="test-site" method="post" action="/dev/new-customer">
-            Testing on your computer. <button class="link">Switch to a new customer</button>
-            {site.user && <button class="link" formaction="/dev/end-subscription">End this subscription</button>}
-            <a href="/dev/emails">See the emails</a>
-          </form>
-        )}
+        {site.testing && <TestingBar signedIn={site.user !== null} {...site.testing} />}
         <header class="top">
           <a class="logo" href="/"><Mark />Llama</a>
           <nav aria-label="Main">
