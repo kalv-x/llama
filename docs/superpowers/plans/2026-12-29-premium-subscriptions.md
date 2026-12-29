@@ -761,7 +761,7 @@ From the owner's notes at the second Stop 3, and drawn in `docs/design/account-w
 
 ### Task 15: AI plan limits
 
-**Put aside for later by the owner (29 December 2026). Skip it.**
+**Needed before launch, not started.** Put aside on 29 December 2026. Don't start it until the owner says so.
 
 **Files:**
 - Create: `migrations/0005_premium_plans.sql`
@@ -873,6 +873,17 @@ Asked for by the owner on 30 December 2026. Only on a computer, like the others 
 
 ---
 
+## Needed before launch, not started
+
+Recorded on 30 December 2026, from a separate pre-launch review. Don't start any of these until the owner says so.
+
+1. **Notice when Stripe's updates are lost.** Who has Premium depends only on the saved status, and the scheduled job only syncs people who are due an email. If Stripe's messages never arrive, an ended subscription keeps Premium for good. Two reviews found this separately, using the fake Stripe. Direction: re-sync saved live rows daily, within Cloudflare's request limits.
+2. **Handle refunds and disputes.** `WEBHOOK_EVENTS` has no events for them. In the pre-launch review's sandbox test, a full refund left Premium on and the next month was charged. Events to consider: `charge.refunded`, `charge.dispute.created` and `radar.early_fraud_warning.created`. **Ask the owner first** what each one does to Premium.
+3. **Stop free use from blocking paying members' AI plans.** `PLANS_PER_DAY` (200) is shared by everyone, while Premium sells 10 a day each. This is Task 15.
+4. **Optimised routes and offline trips are sold but not built.** Build them, or label them "coming soon" wherever Premium is sold. **Ask the owner first** which.
+
+---
+
 ## Not in this plan
 
-Whether a refund or dispute ends Premium is still the owner's decision, needed before real customers. Everything under "Later: more countries" also stays out.
+Everything under "Later: more countries" stays out.
