@@ -70,8 +70,11 @@ export async function ensureCustomer(
   return saved!.id;
 }
 
-/** `startedAt` is when the subscription was created. */
-export type Synced = { billing: Billing; startedAt: number | null };
+/**
+ * `startedAt` is when the subscription was created. `live` is whether Stripe has just listed any live subscription,
+ * even if a sync that began later, or on a machine whose clock is ahead, stopped it from being saved.
+ */
+export type Synced = { billing: Billing; startedAt: number | null; live: boolean };
 
 /**
  * Saves what Stripe says now about a customer's subscription, and returns what is saved.
@@ -107,7 +110,9 @@ export async function syncCustomer(env: Env, customerId: string, maxRetries?: nu
   const billing = saved ?? await byCustomer(env, customerId);
   if (!billing) return null;
   const current = subscriptions.find((s) => s.id === billing.stripeSubscriptionId);
-  return { billing, startedAt: current ? ms(current.created) : null };
+  return {
+    billing, startedAt: current ? ms(current.created) : null, live: subscriptions.some((s) => isLive(s.status)),
+  };
 }
 
 /** Stripe's times are in seconds. */

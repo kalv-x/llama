@@ -147,7 +147,8 @@ app.post("/premium/checkout", whenSelling, signedIn, async (c) => {
     plan, country, origin: new URL(c.req.url).origin, tripId: trip?.id,
   });
   if ("url" in started) return c.redirect(started.url, 303);
-  return c.redirect(started.problem === "subscribed" ? "/premium" : "/premium?problem=checkout", 303);
+  const back = { subscribed: "/premium", checking: "/premium?problem=checking", failed: "/premium?problem=checkout" };
+  return c.redirect(back[started.problem], 303);
 });
 
 app.get("/premium/welcome", whenSelling, signedIn, async (c) => {

@@ -10,6 +10,7 @@ import { catchLogs, get, ORIGIN, post, resetDb, signIn, stopClock } from "./help
 
 const SESSIONS = "/v1/checkout/sessions";
 const PROBLEM = "/premium?problem=checkout";
+const CHECKING = "/premium?problem=checking";
 
 let stripe: FakeStripe;
 let user: User;
@@ -34,6 +35,8 @@ const row = async () => (await getBilling(env, user.id))!;
 const requests = (method: string, path: string) => stripe.calls.filter((c) => c.method === method && c.path === path);
 const created = () => requests("POST", SESSIONS);
 const open = () => stripe.sessions.filter((s) => s.status === "open");
+/** Another machine saved the row, and its clock is 5 seconds ahead. */
+const runAhead = () => env.DB.prepare("UPDATE billing SET updated_at = ?").bind(Date.now() + 5000).run();
 const newTrip = (owner = user) => addTrip(env, owner.id, "Kyoto", "2027-04-02", "2027-04-03", blankPlan(2));
 
 /** What Stripe does when someone pays on a session's page. */
@@ -73,6 +76,7 @@ describe("starting checkout", () => {
     expect(location).toMatch(/^https:\/\/checkout\.stripe\.com\//);
     expect(Object.fromEntries(created()[0].params)).toEqual({
       mode: "subscription", customer: stripe.customers[0].id, client_reference_id: user.id, currency: "aud",
+      "metadata[plan]": "yearly",
       "line_items[0][price]": "price_yearly", "line_items[0][quantity]": "1",
       billing_address_collection: "required", payment_method_collection: "always",
       "allowed_payment_method_types[0]": "card", "allowed_payment_method_types[1]": "link",
@@ -135,6 +139,40 @@ describe("someone who already has a subscription", () => {
     expect((await row()).status).toBe("active");
   });
 
+  it("isn't sold another if the saved row is from a clock that runs ahead, so the sync can't be saved", async () => {
+    stripe.addSubscription({ customer: await ensureCustomer(env, user, "AU") });
+    await runAhead();
+    expect(await choose()).toBe("/premium");
+    expect(created()).toEqual([]);
+    expect((await row()).status).toBeNull();
+  });
+
+  it("isn't sold another if the webhook saves it while an older answer from Stripe is on its way", async () => {
+    const customer = await ensureCustomer(env, user, "AU");
+    const slow = stripe.holdNextAnswer("/v1/subscriptions");
+    const click = choose();
+    await slow.answered;
+    stripe.addSubscription({ customer });
+    // The clock only has to tick, so that this sync is the later one.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await syncCustomer(env, customer);
+    slow.arrive();
+    expect(await click).toBe("/premium");
+    expect(created()).toEqual([]);
+  });
+
+  it("isn't sent to a second page if they pay meanwhile and the saved row is from a clock that runs ahead", async () => {
+    await choose();
+    const slow = stripe.holdNextAnswer("/v1/prices");
+    const click = choose();
+    await slow.answered;
+    await runAhead();
+    pay(stripe.sessions[0]);
+    slow.arrive();
+    expect(await click).toBe("/premium");
+    expect(open()).toEqual([]);
+  });
+
   it("isn't sold another by going back and pressing the button again", async () => {
     await choose();
     pay(stripe.sessions[0]);
@@ -191,20 +229,24 @@ describe("when checkout can't start", () => {
 });
 
 describe("two clicks at once", () => {
-  it("agree on one session if both made one before either looked", async () => {
+  /**
+   * Two clicks that each make a session before either looks for the other's, then both see both. `newest` is the one
+   * whose session is kept: Stripe counts in whole seconds, so in real life either could be.
+   */
+  async function atOnce(firstForm: Record<string, string>, secondForm: Record<string, string>, newest: "first" | "second") {
     // Hold the first click just before it makes a session, so that neither sees the other's to begin with.
     const slowLook = stripe.holdNextAnswer(`GET ${SESSIONS}`);
-    const first = choose();
+    const first = choose(firstForm);
     await slowLook.answered;
     const slowSecond = stripe.holdNextAnswer(`POST ${SESSIONS}`);
-    const second = choose();
+    const second = choose(secondForm);
     await slowSecond.answered;
     const slowFirst = stripe.holdNextAnswer(`POST ${SESSIONS}`);
     slowLook.arrive();
     await slowFirst.answered;
-    expect(open()).toHaveLength(2);
+    const [ofSecond, ofFirst] = open();
+    (newest === "first" ? ofFirst : ofSecond).created += 10;
 
-    // Both see both sessions, and both try to expire the older one.
     const firstSees = stripe.holdNextAnswer(`GET ${SESSIONS}`);
     slowFirst.arrive();
     await firstSees.answered;
@@ -213,14 +255,38 @@ describe("two clicks at once", () => {
     await secondSees.answered;
     firstSees.arrive();
     secondSees.arrive();
+    return { locations: await Promise.all([first, second]), kept: newest === "first" ? ofFirst : ofSecond };
+  }
 
-    const locations = await Promise.all([first, second]);
-    expect(open()).toHaveLength(1);
-    expect(locations).toEqual([open()[0].url, open()[0].url]);
-    // The newest, by ID when they were made in the same second.
-    expect(open()[0].id).toBe(stripe.sessions.map((s) => s.id).sort().at(-1));
+  it.each(["first", "second"] as const)("agree on one session, the newest, when it's the %s one's", async (newest) => {
+    const { locations, kept } = await atOnce({}, {}, newest);
+    expect(open()).toEqual([kept]);
+    expect(locations).toEqual([kept.url, kept.url]);
+    // Both tried to expire the older one.
     expect(stripe.calls.filter((c) => c.path.endsWith("/expire"))).toHaveLength(2);
     expect(logs.text()).toBe("");
+  });
+
+  it.each([
+    ["plans", { plan: "monthly" }, { plan: "yearly" }, "first"], ["plans", { plan: "monthly" }, { plan: "yearly" }, "second"],
+    ["countries", { country: "AU" }, { country: "SG" }, "first"], ["countries", { country: "AU" }, { country: "SG" }, "second"],
+  ] as const)("for different %s (%o, %o) only open the page that was asked for: the %s one's", async (_, a, b, newest) => {
+    const { locations, kept } = await atOnce(a, b, newest);
+    expect(open()).toEqual([kept]);
+    expect(locations).toEqual(newest === "first" ? [kept.url, PROBLEM] : [PROBLEM, kept.url]);
+    const asked = { plan: "yearly", country: "AU" as CountryCode, ...(newest === "first" ? a : b) };
+    expect(kept).toMatchObject({ currency: COUNTRIES[asked.country].currency, metadata: { plan: asked.plan } });
+    expectLogged(kept.id);
+  });
+
+  it("don't send the first to another plan's page that replaced its own", async () => {
+    const slow = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    const first = choose({ plan: "monthly" });
+    await slow.answered;
+    const second = await choose({ plan: "yearly" });
+    slow.arrive();
+    expect(await first).toBe(PROBLEM);
+    expect(open().map((s) => s.url)).toEqual([second]);
   });
 
   it("leave one page that can be paid, and send someone there, when nothing holds them apart", async () => {
@@ -277,15 +343,42 @@ describe("two clicks at once", () => {
     expect((await row()).status).toBe("trialing");
   });
 
-  it("stop the later one if the losing session can't be expired, as it could still be paid", async () => {
+  /** The first click finds an older session once it has made its own, and is stopped before trying to expire it. */
+  async function findLoser() {
     const slowLook = stripe.holdNextAnswer(`GET ${SESSIONS}`);
     const first = choose();
     await slowLook.answered;
     await choose();
-    stripe.fail(/\/expire$/, 500);
+    const sees = stripe.holdNextAnswer(`POST ${SESSIONS}`);
     slowLook.arrive();
-    expect(await first).toBe(PROBLEM);
-    expectLogged(stripe.sessions[0].id);
+    await sees.answered;
+    const [loser, own] = stripe.sessions;
+    return { loser, own, finish: () => (sees.arrive(), first) };
+  }
+
+  it("say it's being checked if the losing session can't be expired, and leave the new one closed", async () => {
+    const { loser, own, finish } = await findLoser();
+    stripe.fail(`${SESSIONS}/${loser.id}/expire`, 500);
+    expect(await finish()).toBe(CHECKING);
+    expect(own.status).toBe("expired");
+    expectLogged(loser.id);
+  });
+
+  it("say it's being checked if the losing session was paid but Stripe can't say more", async () => {
+    const { loser, own, finish } = await findLoser();
+    stripe.fail(`${SESSIONS}/${loser.id}/expire`, 500);
+    stripe.fail("/v1/subscriptions", 500);
+    expect(await finish()).toBe(CHECKING);
+    expect(own.status).toBe("expired");
+  });
+
+  it("leave another click's page alone if their own can't be expired", async () => {
+    const { loser: other, own, finish } = await findLoser();
+    // The other click's session is the newest after all, so it's the one kept.
+    other.created += 10;
+    stripe.fail(`${SESSIONS}/${own.id}/expire`, 500);
+    expect(await finish()).toBe(CHECKING);
+    expect(other.status).toBe("open");
   });
 });
 
@@ -334,10 +427,11 @@ describe("a session still open in another tab", () => {
     expect(await finish()).toBe(open()[0].url);
   });
 
-  it("stops the sale if it can't be expired", async () => {
+  it.each(["says there's none", "can't say"])("stops the sale if it can't be expired and Stripe, asked for a subscription, %s", async (says) => {
     const { older, finish } = await clickAgain();
     stripe.fail(/\/expire$/, 500);
-    expect(await finish()).toBe(PROBLEM);
+    if (says === "can't say") stripe.fail("/v1/subscriptions", 500);
+    expect(await finish()).toBe(CHECKING);
     expect(created()).toHaveLength(1);
     expectLogged(older.id);
   });
@@ -345,7 +439,7 @@ describe("a session still open in another tab", () => {
   it("stops the sale if it was completed but there's no subscription yet", async () => {
     const { older, finish } = await clickAgain();
     older.status = "complete";
-    expect(await finish()).toBe(PROBLEM);
+    expect(await finish()).toBe(CHECKING);
     expect(created()).toHaveLength(1);
   });
 });

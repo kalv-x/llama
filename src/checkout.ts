@@ -1,13 +1,18 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { ensureCustomer, getBilling, isLive, syncCustomer } from "./billing";
+import { ensureCustomer, getBilling, isLive, type Synced, syncCustomer } from "./billing";
 import { COUNTRIES, type CountryCode, type Env, LOOKUP_KEYS, type PlanName, TRIAL_DAYS } from "./config";
 import { errorForLog, findPrice, stripeFor } from "./stripe";
 
 /** Someone is waiting for the page, so Stripe gets one quick retry. */
 const RETRIES = 1;
 
-type Started = { url: string } | { problem: "subscribed" | "failed" };
+/**
+ * - subscribed: they already have a subscription.
+ * - checking: an earlier payment page couldn't be closed, so it may have just been paid.
+ * - failed: anything else.
+ */
+type Started = { url: string } | { problem: "subscribed" | "checking" | "failed" };
 
 /**
  * Makes a payment page for the plan at the price that was shown. The order of the steps is what stops someone paying
@@ -21,11 +26,10 @@ export async function startCheckout(
   try {
     const stripe = stripeFor(env, RETRIES);
     const id = customer = await ensureCustomer(env, user, o.country, RETRIES);
-    const sync = async () => (await syncCustomer(env, id, RETRIES))?.billing;
-    const subscribed = async () => isLive((await sync())?.status ?? null);
+    const sync = () => syncCustomer(env, id, RETRIES);
 
-    const billing = await sync();
-    if (isLive(billing?.status ?? null)) return { problem: "subscribed" };
+    const before = await sync();
+    if (subscribed(before)) return { problem: "subscribed" };
 
     const price = await findPrice(stripe, o.plan, currency);
     if (price?.amount !== shown) {
@@ -35,18 +39,25 @@ export async function startCheckout(
       return { problem: "failed" };
     }
 
+    // If Stripe can't say whether they've paid, that's still being checked, not a failure.
+    const syncAfterDoubt = () => sync().catch((error) => {
+      console.error(`Customer ${id} couldn't be synced after a session couldn't be expired:`, errorForLog(error));
+      return null;
+    });
     if (!(await expireAll(stripe, await openSessions(stripe, id)))) {
-      return { problem: (await subscribed()) ? "subscribed" : "failed" };
+      return { problem: subscribed(await syncAfterDoubt()) ? "subscribed" : "checking" };
     }
 
     const session = await stripe.checkout.sessions.create({
       mode: "subscription", customer: id, client_reference_id: user.id, currency,
+      // Read below, to tell which plan a session is for.
+      metadata: { plan: o.plan },
       line_items: [{ price: price.id, quantity: 1 }],
       billing_address_collection: "required", payment_method_collection: "always",
       allowed_payment_method_types: ["card", "link"], adaptive_pricing: { enabled: false },
       subscription_data: {
         billing_mode: { type: "flexible" }, metadata: { user_id: user.id },
-        ...(billing?.trialUsedAt == null && { trial_period_days: TRIAL_DAYS }),
+        ...(before?.billing.trialUsedAt == null && { trial_period_days: TRIAL_DAYS }),
       },
       // Stripe fills in the braces, so they must stay as they are.
       success_url: `${o.origin}/premium/welcome?session_id={CHECKOUT_SESSION_ID}${o.tripId ? `&trip=${o.tripId}` : ""}`,
@@ -57,11 +68,22 @@ export async function startCheckout(
     const [kept, ...others] = await openSessions(stripe, id);
     const expired = await expireAll(stripe, others);
     // Asked last, because any page but the kept one could have been paid until now.
-    if (await subscribed()) {
+    const after = await (expired ? sync() : syncAfterDoubt());
+    if (subscribed(after)) {
       if (kept) await expireAll(stripe, [kept]);
       return { problem: "subscribed" };
     }
-    if (!expired || !kept?.url) {
+    if (!expired) {
+      // If the kept one is another click's, that click deals with it.
+      if (kept.id === session.id) await expireAll(stripe, [kept]);
+      return { problem: "checking" };
+    }
+    // The other click was for a different price. Its page is left open for it.
+    if (kept && (kept.metadata?.plan !== o.plan || kept.currency !== currency)) {
+      console.error(`Checkout ${session.id} for customer ${id} gave way to ${kept.id}, which is for another plan or currency`);
+      return { problem: "failed" };
+    }
+    if (!kept?.url) {
       console.error(`Checkout ${session.id} for customer ${id} has no page to send them to`);
       return { problem: "failed" };
     }
@@ -71,6 +93,10 @@ export async function startCheckout(
     return { problem: "failed" };
   }
 }
+
+/** Whether Stripe has just listed a live subscription, or another sync has saved one since. Either could be the newer. */
+const subscribed = (synced: Synced | null): boolean =>
+  synced !== null && (synced.live || isLive(synced.billing.status));
 
 /** The customer's payment pages that could still be paid, newest first. */
 async function openSessions(stripe: Stripe, customer: string): Promise<Stripe.Checkout.Session[]> {
