@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "wrangler d1 migrations apply DB --local && wrangler dev --var DEV_MODE:true",
     "deploy": "wrangler deploy && wrangler d1 migrations apply DB --remote",
-    "check": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "check": "tsc --noEmit && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
     "test": "vitest run"
   },
   "dependencies": {
@@ -16,6 +16,7 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.13.2",
     "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^26.6.12",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.177.0"

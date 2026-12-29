@@ -1,0 +1,57 @@
+import Stripe from "stripe";
+import { type Currency, type Env, isDev, LOOKUP_KEYS, type PlanName, STRIPE_API_VERSION } from "./config";
+import { LEGAL } from "./legal";
+
+/** A new client for each request. Workers have no Node sockets, so it uses fetch. */
+export const stripeFor = (env: Env, maxRetries = 2) =>
+  new Stripe(env.STRIPE_SECRET_KEY!, {
+    apiVersion: STRIPE_API_VERSION, httpClient: Stripe.createFetchHttpClient(), maxNetworkRetries: maxRetries,
+  });
+
+/** Why Premium must not be sold although Stripe is set up. Null if nothing is wrong, or it isn't set up. */
+export function salesProblem(env: Env): string | null {
+  if (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET) return null;
+  if (/^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY)) {
+    if (env.SHOW_CODES === "true") return "A live Stripe key can't be used while SHOW_CODES is \"true\": anyone can sign in as anyone.";
+    if (isDev(env)) return "A live Stripe key can't be used on your own computer. Use a sandbox key.";
+    if (Object.values(LEGAL).some((page) => !page.text?.trim())) {
+      return "A live Stripe key can't be used until the terms, privacy and refund pages are written.";
+    }
+  }
+  if (!env.SITE_URL && !isDev(env)) return "SITE_URL isn't set, so emails couldn't link back to the site.";
+  return null;
+}
+
+export const salesOn = (env: Env): boolean =>
+  Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET) && salesProblem(env) === null;
+
+/** The site's address without a trailing slash, for links in emails. */
+export function siteUrl(env: Env): string {
+  const url = env.SITE_URL || (isDev(env) ? "http://localhost:8787" : "");
+  if (!url) throw new Error("SITE_URL isn't set");
+  return url.replace(/\/+$/, "");
+}
+
+/** The plan's price in Stripe, or null if it isn't one we can sell at the amount shown. */
+export async function findPrice(
+  stripe: Stripe, plan: PlanName, currency: Currency,
+): Promise<{ id: string; amount: number } | null> {
+  const { data } = await stripe.prices.list({
+    lookup_keys: [LOOKUP_KEYS[plan]], active: true, expand: ["data.currency_options"],
+  });
+  const price = data[0];
+  const option = price?.currency_options?.[currency];
+  const interval = plan === "monthly" ? "month" : "year";
+  if (!price || price.recurring?.interval !== interval || price.recurring.interval_count !== 1) return null;
+  // Prices are shown with tax included, so one that adds it at Checkout would charge more than shown.
+  if (option?.tax_behavior !== "inclusive" || option.unit_amount == null) return null;
+  return { id: price.id, amount: option.unit_amount };
+}
+
+/** The customer portal setup made by scripts/stripe-setup.ts for one of its two jobs. */
+export async function portalConfig(stripe: Stripe, use: "manage" | "cancel_now"): Promise<string> {
+  const { data } = await stripe.billingPortal.configurations.list({ active: true, limit: 100 });
+  const found = data.find((c) => c.metadata?.llama_portal === use);
+  if (!found) throw new Error(`No "${use}" portal configuration in Stripe. Run scripts/stripe-setup.ts.`);
+  return found.id;
+}

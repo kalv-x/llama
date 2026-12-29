@@ -1,0 +1,277 @@
+import { onTestFinished, vi } from "vitest";
+import { COUNTRIES, type Currency, LOOKUP_KEYS, type PlanName } from "../src/config";
+
+// A small in-memory Stripe (and Resend), reached the same way the real ones are: through fetch.
+
+type Obj = Record<string, any>;
+export type FakePrice = Obj & {
+  id: string; active: boolean; currency: string; unit_amount: number; lookup_key: string | null;
+  recurring: { interval: string; interval_count: number };
+  currency_options: Record<string, { unit_amount: number; tax_behavior: string }>;
+};
+type NewSubscription = Obj & {
+  customer: string; plan?: PlanName; currency?: Currency; status?: string; periodEnd?: number;
+};
+
+export type FakeStripe = {
+  calls: { method: string; path: string; params: URLSearchParams; idempotencyKey: string | null }[];
+  emails: { to: string; subject: string; text: string }[];
+  customers: Obj[];
+  products: Obj[];
+  prices: FakePrice[];
+  sessions: Obj[];
+  subscriptions: Obj[];
+  schedules: Obj[];
+  configurations: Obj[];
+  portalSessions: Obj[];
+  testClocks: Obj[];
+  /** Seconds are used for times, as Stripe does. */
+  addSubscription(o: NewSubscription): Obj;
+  /** Makes matching requests fail, `times` times or for the rest of the test. */
+  fail(path: string | RegExp, status: number, times?: number): void;
+};
+
+class StripeFailure extends Error {
+  constructor(readonly status: number, message: string, readonly code?: string) {
+    super(message);
+  }
+}
+
+/** Turns `items[0][price]=x` back into nested objects and arrays. */
+function nest(params: URLSearchParams): Obj {
+  const out: Obj = {};
+  for (const [name, value] of params) {
+    const keys = name.replaceAll("]", "").split("[");
+    let at: any = out;
+    keys.forEach((key, i) => {
+      if (i === keys.length - 1) at[key] = value;
+      else at = at[key] ??= /^\d+$/.test(keys[i + 1]) ? [] : {};
+    });
+  }
+  return out;
+}
+
+const now = () => Math.floor(Date.now() / 1000);
+
+function catalogue() {
+  const products: Obj[] = [{
+    id: "prod_llama", object: "product", active: true, name: "Llama Premium", tax_code: "txcd_10103000",
+  }];
+  const prices: FakePrice[] = (["monthly", "yearly"] as const).map((plan) => ({
+    id: `price_${plan}`, object: "price", active: true, product: "prod_llama", type: "recurring",
+    currency: COUNTRIES.AU.currency, unit_amount: COUNTRIES.AU[plan], tax_behavior: "inclusive",
+    lookup_key: LOOKUP_KEYS[plan],
+    recurring: { interval: plan === "monthly" ? "month" : "year", interval_count: 1 },
+    currency_options: Object.fromEntries(Object.values(COUNTRIES).map(
+      (c) => [c.currency, { unit_amount: c[plan], tax_behavior: "inclusive" }])),
+  }));
+  const configurations: Obj[] = ["manage", "cancel_now"].map((use) => ({
+    id: `bpc_${use}`, object: "billing_portal.configuration", active: true, metadata: { llama_portal: use },
+  }));
+  return { products, prices, configurations };
+}
+
+export function fakeStripe(): FakeStripe {
+  const failures: { path: string | RegExp; status: number; times: number }[] = [];
+  const replies = new Map<string, { body: string; result: Obj }>();
+  const emailKeys = new Set<string>();
+  let made = 0;
+  const newId = (prefix: string) => `${prefix}_${String(++made).padStart(4, "0")}`;
+
+  const fake: FakeStripe = {
+    calls: [], emails: [], customers: [], sessions: [], subscriptions: [], schedules: [],
+    portalSessions: [], testClocks: [], ...catalogue(),
+    addSubscription({ customer, plan = "yearly", currency = "aud", status = "active", periodEnd, ...rest }) {
+      const price = fake.prices.find((p) => p.lookup_key === LOOKUP_KEYS[plan])!;
+      const created = rest.created ?? now();
+      const id = rest.id ?? newId("sub");
+      const subscription: Obj = {
+        id, object: "subscription", customer, status, currency, created, metadata: {},
+        cancel_at: null, cancel_at_period_end: false, schedule: null,
+        items: { object: "list", has_more: false, data: [{
+          id: `si_${id}`, object: "subscription_item", quantity: 1,
+          current_period_end: periodEnd ?? created + (plan === "monthly" ? 30 : 365) * 86_400,
+          price: withoutOptions(price),
+        }] },
+        ...rest,
+      };
+      fake.subscriptions.push(subscription);
+      return subscription;
+    },
+    fail: (path, status, times = Infinity) => void failures.push({ path, status, times }),
+  };
+
+  /** Stripe leaves currency_options out unless it is asked to expand it. */
+  function withoutOptions({ currency_options: _, ...price }: FakePrice): Obj {
+    return price;
+  }
+
+  const byId = (list: Obj[], id: string, what: string) => {
+    const found = list.find((o) => o.id === id);
+    if (!found) throw new StripeFailure(404, `No such ${what}: '${id}'`, "resource_missing");
+    return found;
+  };
+
+  /** Newest first, as Stripe lists things. */
+  const listOf = (items: Obj[], path: string, limit = "10") => ({
+    object: "list", url: path, has_more: items.length > Number(limit), data: [...items].reverse().slice(0, Number(limit)),
+  });
+
+  const add = (list: Obj[], object: Obj) => {
+    list.push(object);
+    return object;
+  };
+
+  function answer(method: string, path: string, p: Obj): Obj {
+    const route = `${method} ${path.replace(/^\/v1\//, "")}`;
+    const expand: string[] = p.expand ?? [];
+    const showPrice = (price: FakePrice, asked: boolean) => (asked ? price : withoutOptions(price));
+    let match: RegExpMatchArray | null;
+
+    if (route === "POST customers") {
+      return add(fake.customers, {
+        id: newId("cus"), object: "customer", created: now(), email: p.email ?? null,
+        name: p.name ?? null, metadata: p.metadata ?? {}, test_clock: p.test_clock ?? null,
+      });
+    }
+    if ((match = route.match(/^GET customers\/([^/]+)$/))) return byId(fake.customers, match[1], "customer");
+
+    if (route === "GET prices") {
+      const keys: string[] | undefined = p.lookup_keys;
+      const found = fake.prices.filter((price) => (!keys || keys.includes(price.lookup_key!))
+        && (p.active === undefined || String(price.active) === p.active));
+      return listOf(found.map((price) => showPrice(price, expand.includes("data.currency_options"))), path, p.limit);
+    }
+    if ((match = route.match(/^GET prices\/([^/]+)$/))) {
+      return showPrice(byId(fake.prices, match[1], "price") as FakePrice, expand.includes("currency_options"));
+    }
+    if (route === "POST prices") {
+      if (p.lookup_key && fake.prices.some((price) => price.active && price.lookup_key === p.lookup_key)) {
+        throw new StripeFailure(400, `A price already uses the lookup key ${p.lookup_key}`);
+      }
+      const option = (o: Obj) => ({ unit_amount: Number(o.unit_amount), tax_behavior: o.tax_behavior ?? "unspecified" });
+      const price: FakePrice = {
+        id: newId("price"), object: "price", active: true, product: p.product, type: "recurring",
+        currency: p.currency, unit_amount: Number(p.unit_amount), tax_behavior: p.tax_behavior ?? "unspecified",
+        lookup_key: p.lookup_key ?? null,
+        recurring: { interval: p.recurring.interval, interval_count: Number(p.recurring.interval_count ?? 1) },
+        currency_options: Object.fromEntries([[p.currency, option(p)],
+          ...Object.entries<Obj>(p.currency_options ?? {}).map(([currency, o]) => [currency, option(o)])]),
+      };
+      fake.prices.push(price);
+      return withoutOptions(price);
+    }
+
+    if (route === "GET products") {
+      return listOf(fake.products.filter((o) => p.active === undefined || String(o.active) === p.active), path, p.limit);
+    }
+    if (route === "POST products") {
+      return add(fake.products, {
+        id: newId("prod"), object: "product", active: true, name: p.name, tax_code: p.tax_code ?? null,
+      });
+    }
+
+    if (route === "POST checkout/sessions") {
+      const id = newId("cs_test");
+      return add(fake.sessions, {
+        id, object: "checkout.session", status: "open", created: now(), url: `https://checkout.stripe.com/c/pay/${id}`,
+        mode: p.mode, customer: p.customer ?? null, client_reference_id: p.client_reference_id ?? null,
+        currency: p.currency ?? null, metadata: p.metadata ?? {}, success_url: p.success_url ?? null,
+        cancel_url: p.cancel_url ?? null, subscription: null, customer_details: null,
+      });
+    }
+    if (route === "GET checkout/sessions") {
+      return listOf(fake.sessions.filter((s) => (!p.customer || s.customer === p.customer)
+        && (!p.status || s.status === p.status)), path, p.limit);
+    }
+    if ((match = route.match(/^GET checkout\/sessions\/([^/]+)$/))) {
+      return byId(fake.sessions, match[1], "checkout.session");
+    }
+    if ((match = route.match(/^POST checkout\/sessions\/([^/]+)\/expire$/))) {
+      const session = byId(fake.sessions, match[1], "checkout.session");
+      if (session.status !== "open") throw new StripeFailure(400, "Only open sessions can be expired.");
+      session.status = "expired";
+      return session;
+    }
+
+    if (route === "GET subscriptions") {
+      const found = fake.subscriptions.filter((s) => (!p.customer || s.customer === p.customer)
+        && (p.status === "all" || (p.status ? s.status === p.status : s.status !== "canceled")));
+      return listOf(found.map((s) => (s.schedule && expand.includes("data.schedule")
+        ? { ...s, schedule: byId(fake.schedules, s.schedule, "subscription_schedule") } : s)), path, p.limit);
+    }
+
+    if (route === "POST billing_portal/sessions") {
+      const id = newId("bps");
+      return add(fake.portalSessions, {
+        id, object: "billing_portal.session", url: `https://billing.stripe.com/p/session/${id}`,
+        customer: p.customer, configuration: p.configuration ?? null, return_url: p.return_url ?? null,
+        flow: p.flow_data ?? null,
+      });
+    }
+    if (route === "GET billing_portal/configurations") {
+      return listOf(fake.configurations.filter((c) => p.active === undefined || String(c.active) === p.active), path, p.limit);
+    }
+    if (route === "POST billing_portal/configurations") {
+      return add(fake.configurations, {
+        id: newId("bpc"), object: "billing_portal.configuration", active: true,
+        metadata: p.metadata ?? {}, features: p.features,
+      });
+    }
+
+    if (route === "POST test_helpers/test_clocks") {
+      return add(fake.testClocks, {
+        id: newId("clock"), object: "test_helpers.test_clock", status: "ready",
+        frozen_time: Number(p.frozen_time), name: p.name ?? null,
+      });
+    }
+    throw new Error(`The fake Stripe doesn't answer ${method} ${path}`);
+  }
+
+  async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    const isStripe = url.host === "api.stripe.com";
+    if (!isStripe && request.url !== "https://api.resend.com/emails") {
+      throw new Error(`Unexpected request in a test: ${request.url}`);
+    }
+    const body = await request.text();
+    const params = isStripe ? new URLSearchParams(request.method === "GET" ? url.search : body) : new URLSearchParams();
+    const key = request.headers.get("idempotency-key");
+    fake.calls.push({ method: request.method, path: url.pathname, params, idempotencyKey: key });
+
+    const failure = failures.find((f) => f.times > 0
+      && (typeof f.path === "string" ? f.path === url.pathname : f.path.test(url.pathname)));
+    if (failure) {
+      failure.times--;
+      return Response.json({ error: { type: "api_error", message: "The fake was told to fail" } }, { status: failure.status });
+    }
+
+    if (!isStripe) {
+      if (!key || !emailKeys.has(key)) {
+        const { to, subject, text } = JSON.parse(body) as { to: string | string[]; subject: string; text: string };
+        fake.emails.push({ to: [to].flat().join(", "), subject, text });
+        if (key) emailKeys.add(key);
+      }
+      return Response.json({ id: newId("email") });
+    }
+
+    try {
+      const earlier = key ? replies.get(key) : undefined;
+      if (earlier && earlier.body !== body) {
+        throw new StripeFailure(400, "This idempotency key was used with different parameters.");
+      }
+      const result = earlier?.result ?? answer(request.method, url.pathname, nest(params));
+      if (key && request.method === "POST") replies.set(key, { body, result });
+      return Response.json(result);
+    } catch (error) {
+      if (!(error instanceof StripeFailure)) throw error;
+      const { status, message, code } = error;
+      return Response.json({ error: { type: "invalid_request_error", message, code } }, { status });
+    }
+  }
+
+  vi.stubGlobal("fetch", fakeFetch);
+  onTestFinished(() => void vi.unstubAllGlobals());
+  return fake;
+}

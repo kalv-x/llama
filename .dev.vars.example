@@ -2,3 +2,6 @@
 # Without it, `npm run dev` shows sign-in codes on screen and makes sample plans.
 ANTHROPIC_API_KEY=
 RESEND_API_KEY=
+# Stripe sandbox keys only (sk_test_ and whsec_). Premium is on sale only when both are set.
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=

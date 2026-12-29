@@ -7,6 +7,9 @@ export type Env = {
   ANTHROPIC_API_KEY?: string;
   RESEND_API_KEY?: string;
   ANTHROPIC_BASE_URL?: string; // only for testing against a stand-in
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  SITE_URL?: string; // the site's address, for links in emails
 };
 
 export const MINUTE = 60_000;
@@ -34,6 +37,12 @@ export type CountryCode = "AU" | "NZ" | "SG";
 export type Currency = "aud" | "nzd" | "sgd";
 
 export const TRIAL_DAYS = 7;
+
+/** The version the stripe package is built for. The webhook must use the same one. */
+export const STRIPE_API_VERSION = "2026-12-16.endive";
+
+/** How the site finds each price in Stripe, so no price IDs are written down here. */
+export const LOOKUP_KEYS: Record<PlanName, string> = { monthly: "premium_monthly", yearly: "premium_yearly" };
 
 /** Where Premium is sold. Prices are in cents and include tax. */
 export const COUNTRIES: Record<CountryCode, {
