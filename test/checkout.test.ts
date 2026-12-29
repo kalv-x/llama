@@ -69,6 +69,17 @@ const created = () => requests("POST", SESSIONS);
 const open = () => stripe.sessions.filter((s) => s.status === "open");
 /** Another machine saved the row, and its clock is 5 seconds ahead. */
 const runAhead = () => env.DB.prepare("UPDATE billing SET updated_at = ?").bind(Date.now() + 5000).run();
+/**
+ * Presses the button, and stops just before a session is made. By then, someone who has been here before has been looked
+ * up, and someone new has a customer and is only waiting for the price.
+ */
+async function stopBeforeMaking(isNew: boolean, form: Record<string, string> = {}, popup = inPage) {
+  const slow = stripe.holdNextAnswer(isNew ? "GET /v1/prices" : `GET ${SESSIONS}`);
+  const click = choose(form, {}, popup);
+  await slow.answered;
+  if (isNew) await vi.waitFor(async () => expect(await getBilling(env, user.id)).not.toBeNull());
+  return { click, arrive: slow.arrive };
+}
 const newTrip = (owner = user) => addTrip(env, owner.id, "Kyoto", "2027-04-02", "2027-04-03", blankPlan(2));
 
 /** What Stripe does when someone pays on a session's page. */
@@ -535,9 +546,143 @@ bothWays("the first time someone buys", () => {
   });
 });
 
-bothWays("two clicks at once", () => {
-  // Someone who has been here before. For the first time, see "the first time someone buys".
-  beforeEach(async () => void await ensureCustomer(env, user, "AU"));
+const PEOPLE = [["someone who has been here before", false], ["someone new", true]] as const;
+
+for (const [who, isNew] of PEOPLE) bothWays(`another click's page, paid around the time ${who} is given one`, () => {
+  beforeEach(async () => void (isNew || await ensureCustomer(env, user, "AU")));
+
+  /** When it's paid, by which of Stripe's answers has been worked out: about subscriptions, and about pages. */
+  const MOMENTS = {
+    "before this click's page is made": [], "before either answer": [], "between the subscriptions and the pages": ["subscriptions"],
+    "between the pages and the subscriptions": ["pages"], "after both answers": ["subscriptions", "pages"],
+  };
+  const cases = Object.keys(MOMENTS).flatMap((moment) => [true, false].map((newest) => [moment as keyof typeof MOMENTS, newest] as const));
+
+  it.each(cases)("leaves none that can be paid: %s (the paid page is the newest: %s)", async (moment, newest) => {
+    const { click, arrive } = await stopBeforeMaking(isNew);
+    await choose();
+    const [theirs] = stripe.sessions;
+    if (newest) theirs.created += 10;
+    if (moment === "before this click's page is made") pay(theirs);
+    const making = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    arrive();
+    await making.answered;
+    if (moment === "before either answer") pay(theirs);
+    const held = ([["subscriptions", "GET /v1/subscriptions"], ["pages", `GET ${SESSIONS}`]] as const).map(([name, route]) => {
+      if ((MOMENTS[moment] as string[]).includes(name)) {
+        const { answered, arrive } = stripe.holdNextAnswer(route);
+        return { reached: answered, arrive };
+      }
+      const { sent, arrive } = stripe.holdNextRequest(route);
+      return { reached: sent, arrive };
+    });
+    making.arrive();
+    await Promise.all(held.map((h) => h.reached));
+    if (theirs.status === "open") pay(theirs);
+    for (const h of held) h.arrive();
+    expect(await click).toBe("/account");
+    expect(theirs.status).toBe("complete");
+    expect(open()).toEqual([]);
+    expect(stripe.subscriptions).toHaveLength(1);
+    expect((await row()).status).toBe("trialing");
+  });
+
+  /** Another click's page is paid between the two answers, after `change` has been made to what Stripe then says. */
+  async function paidBetween(change: (theirs: Record<string, any>) => void = () => {}) {
+    const { click, arrive } = await stopBeforeMaking(isNew);
+    await choose();
+    const [theirs] = stripe.sessions, making = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    arrive();
+    await making.answered;
+    const checked = stripe.holdNextAnswer("GET /v1/subscriptions"), listing = stripe.holdNextRequest(`GET ${SESSIONS}`);
+    making.arrive();
+    await Promise.all([checked.answered, listing.sent]);
+    pay(theirs);
+    change(theirs);
+    checked.arrive();
+    listing.arrive();
+    return click;
+  }
+
+  it("knows if it's their own page that was paid, because the other click gave it to them", async () => {
+    const { click, arrive } = await stopBeforeMaking(isNew);
+    const theirs = stripe.holdNextAnswer(`POST ${SESSIONS}`), other = choose();
+    await theirs.answered;
+    const making = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    arrive();
+    await making.answered;
+    const own = stripe.sessions[1];
+    own.created += 10;
+    theirs.arrive();
+    expect(await other).toBe(wayInto(own));
+    const checked = stripe.holdNextAnswer("GET /v1/subscriptions"), listing = stripe.holdNextRequest(`GET ${SESSIONS}`);
+    making.arrive();
+    await Promise.all([checked.answered, listing.sent]);
+    pay(own);
+    checked.arrive();
+    listing.arrive();
+    expect(await click).toBe("/account");
+    expect(stripe.sessions.map((s) => s.status)).toEqual(["expired", "complete"]);
+  });
+
+  it("says it's being checked, and closes the new page, if there's no subscription for the paid one yet", async () => {
+    expect(await paidBetween((theirs) => {
+      theirs.subscription = null;
+      stripe.subscriptions.length = 0;
+    })).toBe(CHECKING);
+    expect(open()).toEqual([]);
+  });
+
+  it("says the same if Stripe can't be asked again", async () => {
+    expect(await paidBetween(() => stripe.fail("/v1/subscriptions", 500))).toBe(CHECKING);
+    expect(open()).toEqual([]);
+    expectLogged();
+  });
+});
+
+bothWays("someone coming back with old pages", () => {
+  /** They have subscribed and left before. */
+  async function boughtBefore(times: number) {
+    const customer = await ensureCustomer(env, user, "AU");
+    for (let i = 0; i < times; i++) {
+      const { id } = stripe.addSubscription({ customer, status: "canceled", trial_start: 1_790_000_000, created: 1_790_000_000 + i });
+      stripe.sessions.push({ id: `cs_test_old${i}`, mode: "subscription", status: "complete", customer, subscription: id, created: 1_790_000_000 + i });
+    }
+    // Entering a card doesn't make a subscription.
+    stripe.sessions.push({ id: "cs_test_card", mode: "setup", status: "complete", customer, subscription: null, created: 1_790_000_099 });
+    return customer;
+  }
+  const again = () => choose({ terms: offerTerms("AU", false) });
+
+  it("waits no longer than anyone else", async () => {
+    await boughtBefore(3);
+    stripe.calls.length = 0;
+    expect(await again()).toEqual(opened());
+    expect(requests("GET", "/v1/subscriptions")).toHaveLength(2);
+    expect(requests("GET", SESSIONS)).toHaveLength(2);
+  });
+
+  it("finds a page that was just paid among more than Stripe lists at once", async () => {
+    const customer = await boughtBefore(1);
+    for (let i = 0; i < 150; i++) stripe.sessions.push({ id: `cs_test_e${i}`, mode: "subscription", status: "expired", customer, created: 1_790_000_100 + i });
+    const { click, arrive } = await stopBeforeMaking(false, { terms: offerTerms("AU", false) });
+    await again();
+    const theirs = stripe.sessions.at(-1)!, making = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    arrive();
+    await making.answered;
+    const checked = stripe.holdNextAnswer("GET /v1/subscriptions"), listing = stripe.holdNextRequest(`GET ${SESSIONS}`);
+    making.arrive();
+    await Promise.all([checked.answered, listing.sent]);
+    pay(theirs, { status: "active" });
+    checked.arrive();
+    listing.arrive();
+    expect(await click).toBe("/account");
+    expect(open()).toEqual([]);
+  });
+});
+
+for (const [who, isNew] of PEOPLE) bothWays(`two clicks at once by ${who}`, () => {
+  beforeEach(async () => void (isNew || await ensureCustomer(env, user, "AU")));
 
   /**
    * Two clicks that each make a session before either looks for the other's, then both see both. `newest` is the one
@@ -548,14 +693,12 @@ bothWays("two clicks at once", () => {
     [firstPopup, secondPopup] = [inPage, inPage],
   ) {
     // Hold the first click just before it makes a session, so that neither sees the other's to begin with.
-    const slowLook = stripe.holdNextAnswer(`GET ${SESSIONS}`);
-    const first = choose(firstForm, {}, firstPopup);
-    await slowLook.answered;
+    const { click: first, arrive } = await stopBeforeMaking(isNew, firstForm, firstPopup);
     const slowSecond = stripe.holdNextAnswer(`POST ${SESSIONS}`);
     const second = choose(secondForm, {}, secondPopup);
     await slowSecond.answered;
     const slowFirst = stripe.holdNextAnswer(`POST ${SESSIONS}`);
-    slowLook.arrive();
+    arrive();
     await slowFirst.answered;
     const [ofSecond, ofFirst] = open();
     (newest === "first" ? ofFirst : ofSecond).created += 10;
@@ -643,14 +786,12 @@ bothWays("two clicks at once", () => {
   });
 
   it("stop at Premium if the losing session is paid just before it's expired", async () => {
-    // An older session is made while the first click is between looking and making its own.
-    const slowLook = stripe.holdNextAnswer(`GET ${SESSIONS}`);
-    const first = choose();
-    await slowLook.answered;
+    // An older session is made while the first click is about to make its own.
+    const { click: first, arrive } = await stopBeforeMaking(isNew);
     await choose();
     const [older] = stripe.sessions;
     const slowMake = stripe.holdNextAnswer(`POST ${SESSIONS}`);
-    slowLook.arrive();
+    arrive();
     await slowMake.answered;
     const sees = stripe.holdNextAnswer(`GET ${SESSIONS}`);
     slowMake.arrive();
@@ -666,12 +807,10 @@ bothWays("two clicks at once", () => {
 
   /** The first click finds an older session once it has made its own, and is stopped before trying to expire it. */
   async function findLoser() {
-    const slowLook = stripe.holdNextAnswer(`GET ${SESSIONS}`);
-    const first = choose();
-    await slowLook.answered;
+    const { click: first, arrive } = await stopBeforeMaking(isNew);
     await choose();
     const sees = stripe.holdNextAnswer(`POST ${SESSIONS}`);
-    slowLook.arrive();
+    arrive();
     await sees.answered;
     const [loser, own] = stripe.sessions;
     return { loser, own, finish: () => (sees.arrive(), first) };

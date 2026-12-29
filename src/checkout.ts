@@ -8,7 +8,7 @@ import { askTogether, errorForLog, findPrice, RETRIES, stripeFor } from "./strip
 /**
  * - subscribed: they already have a subscription.
  * - changed: the page they came from showed a price or free trial that no longer applies.
- * - checking: an earlier payment page couldn't be closed, so it may have just been paid.
+ * - checking: another payment page couldn't be closed, or was just paid but shows no subscription yet.
  * - failed: anything else.
  */
 type Started = { url: string } | { clientSecret: string } | { problem: "subscribed" | "changed" | "checking" | "failed" };
@@ -22,8 +22,9 @@ export const offerTerms = (country: CountryCode, trial: boolean): string =>
 
 /**
  * Makes a payment page for the plan at the price that was shown. Gives its secret, to open it in the pop-up, or its
- * address at Stripe. The order of the steps is what stops someone paying twice: once every click has been answered, one
- * page at most can be paid, and none if they have already paid.
+ * address at Stripe. The order of the steps is there to stop someone paying twice, whatever other clicks do meanwhile: a
+ * page is only given out once every other page Stripe has listed is closed, or known to have led to no live subscription.
+ * A page made after that list was read is found by the click that made it, which lists them after making its own.
  */
 export async function startCheckout(
   env: Env, user: User,
@@ -41,8 +42,8 @@ export async function startCheckout(
 
     // Each answer takes a while, so all are asked for now. They're read in the order that decides what happens, and no page
     // is made before that. Earlier pages are closed once the price is known to be right, or if the first can't be told.
-    // A customer that this very request has just made has nothing yet, so then only the price is waited for. If another
-    // click finds the same customer meanwhile, it's like any two clicks at once, which the check after making a page is for.
+    // A customer that this very request has just saved had nothing until then, so only the price is waited for. If another
+    // click finds the same customer from then on, it's like any two clicks at once, which the check after making a page is for.
     const [syncing, listing] = await askTogether(
       isNew ? Promise.resolve(null) : sync(), isNew ? Promise.resolve([]) : openSessions(stripe, id), pricing,
     );
@@ -67,7 +68,7 @@ export async function startCheckout(
 
     // If Stripe can't say whether they've paid, that's still being checked, not a failure.
     const syncAfterDoubt = () => sync().catch((error) => {
-      console.error(`Customer ${id} couldn't be synced after a session couldn't be expired:`, errorForLog(error));
+      console.error(`Customer ${id} couldn't be synced to see whether another session was paid:`, errorForLog(error));
       return null;
     });
     if (!(await expireAll(stripe, await listing))) {
@@ -98,16 +99,26 @@ export async function startCheckout(
       }),
     });
 
-    const [listingAgain, syncingAgain] = await askTogether(openSessions(stripe, id), sync());
+    const [listingAgain, syncingAgain] = await askTogether(newestSessions(stripe, id), sync());
+    const newest = await listingAgain;
     // Another click may have made one too. Both keep the newest, so they agree.
-    const [kept, ...others] = await listingAgain;
+    const [kept, ...others] = newest.filter((s) => s.status === "open");
     const expired = await expireAll(stripe, others);
-    // Usually there are no others, and then the check made with the list is enough: every earlier page was closed or paid
-    // before this one was made, so that check knows. Any others could have been paid until now, so then it's made again.
-    const after = await (others.length === 0 ? syncingAgain : expired ? sync() : syncAfterDoubt());
+    // Whether a page has been paid that these subscriptions don't show yet. The two questions were answered separately, so
+    // another click's page may have been paid in between. Old pages don't count, because their subscriptions are listed.
+    const missesPayment = (synced: Synced | null) => newest.some(({ mode, status, subscription }) =>
+      mode === "subscription" && status === "complete" && !(subscription && synced?.listed.includes(idOf(subscription))));
+    // Usually nothing else was open or has just been paid, and then nobody waits for another answer. Otherwise it's asked
+    // again, now that the list has been read and the others are closed.
+    const doubt = !expired || (others.length === 0 && missesPayment(await syncingAgain));
+    const after = await (doubt ? syncAfterDoubt() : others.length > 0 ? sync() : syncingAgain);
     if (subscribed(after)) {
       if (kept) await expireAll(stripe, [kept]);
       return { problem: "subscribed" };
+    }
+    if (missesPayment(after)) {
+      if (kept) await expireAll(stripe, [kept]);
+      return { problem: "checking" };
     }
     if (!expired) {
       // If the kept one is another click's, that click deals with it.
@@ -130,7 +141,8 @@ export async function startCheckout(
     return { problem: "failed" };
   } catch (error) {
     console.error(`Checkout failed for ${customer ? `customer ${customer}` : "someone with no customer yet"}:`, errorForLog(error));
-    // Nobody has been given it, and whether it may be paid couldn't be checked.
+    // Whether they have paid couldn't be checked, so it mustn't stay open. If another click has given it to them, they have
+    // to open the form again, but they can't pay twice.
     if (made) await expireAll(stripe, [made]);
     return { problem: "failed" };
   }
@@ -140,11 +152,19 @@ export async function startCheckout(
 const subscribed = (synced: Synced | null): boolean =>
   synced !== null && (synced.live || isLive(synced.billing.status));
 
+const byNewest = (a: Stripe.Checkout.Session, b: Stripe.Checkout.Session) => b.created - a.created || (a.id < b.id ? 1 : -1);
+
 /** The customer's pages at Stripe that could still be paid, or take a card, newest first. */
 export async function openSessions(stripe: Stripe, customer: string): Promise<Stripe.Checkout.Session[]> {
-  const { data } = await stripe.checkout.sessions.list({ customer, status: "open", limit: 100 });
-  return data.sort((a, b) => b.created - a.created || (a.id < b.id ? 1 : -1));
+  return (await stripe.checkout.sessions.list({ customer, status: "open", limit: 100 })).data.sort(byNewest);
 }
+
+/**
+ * The customer's latest pages, whether open, paid or closed, newest first. One list, so that a page paid meanwhile can't be
+ * missing from both of two. Stripe gives the newest 100, which is plenty for those made since the open ones were closed.
+ */
+const newestSessions = async (stripe: Stripe, customer: string): Promise<Stripe.Checkout.Session[]> =>
+  (await stripe.checkout.sessions.list({ customer, limit: 100 })).data.sort(byNewest);
 
 /** Makes sure none of these can be used. False if one was used first, or might still be. */
 export async function expireAll(stripe: Stripe, sessions: Stripe.Checkout.Session[]): Promise<boolean> {
