@@ -1,12 +1,9 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import {
-  type Bill, billOf, type Billing, getBilling, idOf, inSeconds, isDue, isLive, type LiveSubscription, ms, type Synced, syncCustomer,
-} from "./billing";
-import { type Currency, type Env, HOUR, LOOKUP_KEYS, MINUTE, type PlanName } from "./config";
-import { countryOf } from "./countries";
+import { type Billing, getBilling, idOf, isDue, isLive, type LiveSubscription, ms, type Synced, syncCustomer } from "./billing";
+import type { Env, PlanName } from "./config";
 import { premiumState } from "./premium";
-import { errorForLog, findPrice, RETRIES, stripeFor } from "./stripe";
+import { errorForLog, RETRIES, stripeFor } from "./stripe";
 
 /** Someone's row, and their live subscriptions if Stripe has just been asked. `live` is null if it couldn't be. */
 export type Latest = { billing: Billing | null; live: LiveSubscription[] | null };
@@ -73,11 +70,11 @@ export type Changed = "done" | "nothing" | "failed" | "unknown";
  */
 export type Cancelled = Changed | "different" | "partly" | "switch-removed";
 
-const logFor = (customer: string | undefined, what: string, error: unknown) =>
+export const logFor = (customer: string | undefined, what: string, error: unknown) =>
   console.error(`${what} for ${customer ? `customer ${customer}` : "someone"}:`, errorForLog(error));
 
 /** What Stripe says they have now, to decide by. Never a stale row: "failed" if Stripe can't be asked. */
-async function syncBefore(env: Env, user: User): Promise<Synced | "nothing" | "failed"> {
+export async function syncBefore(env: Env, user: User): Promise<Synced | "nothing" | "failed"> {
   let customer: string | undefined;
   try {
     customer = (await getBilling(env, user.id))?.stripeCustomerId;
@@ -89,7 +86,7 @@ async function syncBefore(env: Env, user: User): Promise<Synced | "nothing" | "f
 }
 
 /** Saves the result, so that the next page is right without waiting for the webhook. Null if Stripe can't be asked. */
-async function syncAfter(env: Env, customer: string): Promise<Synced | null> {
+export async function syncAfter(env: Env, customer: string): Promise<Synced | null> {
   try {
     return await syncCustomer(env, customer, RETRIES);
   } catch (error) {
@@ -141,7 +138,6 @@ export async function cancelMembership(env: Env, user: User, shown: string): Pro
   return released ? "switch-removed" : "failed";
 }
 
-/** Takes a schedule off its subscription. It's fine if something else has done so already. */
 /** Ends whatever someone has straight away, with no questions. Only for testing on your own computer. */
 export async function endForTesting(env: Env, user: User): Promise<void> {
   const billing = await getBilling(env, user.id);
@@ -156,7 +152,8 @@ export async function endForTesting(env: Env, user: User): Promise<void> {
   await syncCustomer(env, billing.stripeCustomerId);
 }
 
-async function release(stripe: Stripe, subscription: string, schedule: string): Promise<void> {
+/** Takes a schedule off its subscription. It's fine if something else has done so already. */
+export async function release(stripe: Stripe, subscription: string, schedule: string): Promise<void> {
   try {
     await stripe.subscriptionSchedules.release(schedule);
   } catch (error) {
@@ -189,237 +186,8 @@ export async function keepMembership(env: Env, user: User): Promise<Changed> {
   return after.billing.cancelAt === null ? "done" : "failed";
 }
 
-/**
- * What switching would do, worked out for one moment. Times are in milliseconds and amounts in cents.
- * - now: they pay today, and a new year starts.
- * - trial: the plan changes now, and nothing is charged until the trial ends.
- * - period_end: they stay as they are until the year they've paid for ends.
- */
-export type SwitchQuote = {
-  to: PlanName; when: "now" | "trial" | "period_end";
-  /** What the new plan costs each time. */
-  amount: number; currency: Currency;
-  /** What is charged today, and the credit for time not used that has been taken off. */
-  dueNow: number; credit: number;
-  /** The moment it was worked out for. */
-  at: number;
-  /** When they first pay for the new plan. */
-  startsAt: number;
-};
-
-/**
- * - nothing: there's no switch to make, such as to the plan they have, or while cancelling.
- * - due: a payment hasn't gone through yet.
- * - several: they have more than one subscription.
- * - failed: it couldn't be worked out.
- */
-export type NoSwitch = "nothing" | "due" | "several" | "failed";
-
-type Ready = { quote: SwitchQuote; priceId: string; main: LiveSubscription };
-
-/** What the confirmation page needs, or why there is no switch. Changes nothing. */
-export async function quoteSwitch(env: Env, user: User, to: PlanName): Promise<{ billing: Billing; quote: SwitchQuote } | NoSwitch> {
-  const synced = await syncBefore(env, user);
-  if (typeof synced === "string") return synced;
-  const ready = await workOut(stripeFor(env, RETRIES), synced, to);
-  return typeof ready === "string" ? ready : { billing: synced.billing, quote: ready.quote };
-}
-
-/** Works out a switch from what Stripe has just said, for now or for the moment that a page showed. */
-async function workOut(stripe: Stripe, { billing, subscriptions }: Synced, to: PlanName, shownAt?: number): Promise<Ready | NoSwitch> {
-  const { stripeCustomerId: customer, status, plan, currency, currentPeriodEnd: periodEnd } = billing;
-  const { kind } = premiumState(billing);
-  if (kind === "offer" || kind === "ending" || kind === "switching" || !plan || plan === to) return "nothing";
-  const refuse = (why: string) => {
-    console.error(`Switch refused for customer ${customer}: ${why}`);
-    return "failed" as const;
-  };
-  if (subscriptions.length > 1) {
-    refuse(`they have ${subscriptions.length} live subscriptions`);
-    return "several";
-  }
-  if (kind === "failed") return "due";
-  const main = subscriptions.find((s) => s.id === billing.stripeSubscriptionId), country = countryOf(currency);
-  if (!main || periodEnd === null || !country) return refuse("their subscription isn't one that Llama can switch");
-  // About to be charged for. If a trial ended on the way to Stripe, a change that should be free would be charged.
-  if (periodEnd - Date.now() < MINUTE) return "due";
-
-  try {
-    if (await hasBillDue(stripe, main.id)) return "due";
-    const price = await findPrice(stripe, to, country.currency);
-    if (price?.amount !== country[to]) {
-      return refuse(price ? `${price.id} is ${price.amount} ${currency} in Stripe, but the site shows ${country[to]}`
-        : `Stripe has no price ${LOOKUP_KEYS[to]} in ${currency} that can be sold`);
-    }
-    // Whole seconds, as Stripe counts. Its clock can be ahead for someone who has only just subscribed.
-    const at = shownAt ?? Math.max(Math.floor(Date.now() / 1000) * 1000, main.periodStart);
-    const quote = { to, amount: price.amount, currency: country.currency, at };
-    if (status === "trialing" || to === "monthly") {
-      const when = status === "trialing" ? "trial" : "period_end";
-      return { main, priceId: price.id, quote: { ...quote, when, dueNow: 0, credit: 0, startsAt: periodEnd } };
-    }
-
-    const { amount_due: due, lines } = await stripe.invoices.createPreview({
-      subscription: main.id, subscription_details: paidSwitch(main.itemId, price.id, at),
-    });
-    const credit = lines.data.reduce((sum, { amount }) => sum - Math.min(amount, 0), 0), dueNow = Math.max(due, 0);
-    const most = Math.max(price.amount - credit, 0);
-    // Such as money they owe from before. The page couldn't say what it's for.
-    if (dueNow > most) return refuse(`Stripe would charge ${dueNow} ${currency} instead of ${most}`);
-    return { main, priceId: price.id, quote: { ...quote, when: "now", dueNow, credit, startsAt: at } };
-  } catch (error) {
-    logFor(customer, `A switch to ${to} couldn't be worked out`, error);
-    return "failed";
-  }
-}
-
-/** Whether anything is still to be paid for a subscription, however old the bill is. */
-async function hasBillDue(stripe: Stripe, subscription: string): Promise<boolean> {
-  const lists = await Promise.all((["draft", "open"] as const).map(
-    (status) => stripe.invoices.list({ subscription, status, limit: 100 })));
-  return lists.some(({ data }) => data.some(isDue));
-}
-
-/** Starts a year now, less credit for the rest of the month as it was at `at`. The same for the preview and the change. */
-const paidSwitch = (itemId: string, priceId: string, at: number) => ({
-  items: [{ id: itemId, price: priceId }], proration_behavior: "always_invoice" as const,
-  billing_cycle_anchor: { type: "now" as const }, proration_date: inSeconds(at),
-});
-
-/**
- * - changed: what they were shown is out of date, so they must be asked again.
- * - declined: their card couldn't be charged, so nothing has changed.
- * - approve: their bank wants them to approve the payment. Stripe refuses instead of leaving it half done.
- */
-export type Switched = Changed | Exclude<NoSwitch, Changed> | "changed" | "declined" | "approve";
-
-/** How far ahead of this clock the one that made the page may have been. */
-const CLOCK_DIFFERENCE = 10_000;
-
-/**
- * Switches plan as the confirmation page said it would. `shown` is only compared with what applies by then, worked out
- * for the same moment: if anything differs, nothing is changed.
- */
-export async function switchPlan(
-  env: Env, user: User, shown: { to: PlanName; at: number; dueNow: number; amount: number },
-): Promise<Switched> {
-  const { to, at } = shown, age = Date.now() - at;
-  // Written so that it also catches a time that isn't a number.
-  if (!(age <= HOUR && age >= -CLOCK_DIFFERENCE && at % 1000 === 0)) return "changed";
-  const before = await syncBefore(env, user);
-  if (typeof before === "string") return before;
-  // A new period has started since, so the dates have changed even if the amounts haven't.
-  if (before.subscriptions.some((s) => s.id === before.billing.stripeSubscriptionId && at < s.periodStart)) return "changed";
-  const stripe = stripeFor(env, RETRIES), customer = before.billing.stripeCustomerId;
-  const ready = await workOut(stripe, before, to, at);
-  if (typeof ready === "string") return ready;
-  const { quote, priceId, main } = ready;
-  if (quote.dueNow !== shown.dueNow || quote.amount !== shown.amount) return "changed";
-
-  // Two clicks on one page send the same key, so Stripe does it once and gives both the same answer.
-  const idempotencyKey = `llama-switch-${main.id}-${to}-${at}`;
-  let bill: Bill | null = null, failure: { error: unknown } | null = null;
-  try {
-    if (quote.when === "period_end") {
-      await scheduleSwitch(stripe, { main, priceId, quote, customer, idempotencyKey });
-    } else {
-      // One can still be attached in the month after an earlier switch, and Stripe refuses some changes until it's gone.
-      if (main.scheduleId) await release(stripe, main.id, main.scheduleId);
-      const paid = quote.when === "now";
-      const { latest_invoice } = await stripe.subscriptions.update(main.id, paid
-        ? { ...paidSwitch(main.itemId, priceId, at), payment_behavior: "error_if_incomplete", expand: ["latest_invoice"] }
-        : { items: [{ id: main.itemId, price: priceId }], proration_behavior: "none" }, { idempotencyKey });
-      if (paid) bill = billOf(latest_invoice);
-    }
-  } catch (error) {
-    logFor(customer, `Subscription ${main.id} couldn't be switched to ${to}`, error);
-    failure = { error };
-  }
-
-  const after = await syncAfter(env, customer);
-  // After an error, another click may have done it first, or only Stripe's answer was lost.
-  if (!failure || (after && hasChosen(after.billing, to))) {
-    if (quote.when === "now") {
-      bill ??= after?.subscriptions.find((s) => s.id === main.id)?.latestBill ?? null;
-      checkBill(bill, quote, `subscription ${main.id} of customer ${customer}`);
-    }
-    return "done";
-  }
-  if (quote.when !== "now") return after ? "failed" : "unknown";
-  const refusal = refusalOf(failure.error);
-  // Only a clear answer from Stripe means that nothing was charged.
-  return refusal === "refused" ? (after ? "failed" : "unknown") : refusal ?? "unknown";
-}
-
 /** Whether they are on this plan, or will be once a switch that is waiting happens. */
-const hasChosen = ({ status, plan, nextPlan }: Billing, to: PlanName): boolean => isLive(status) && (nextPlan ?? plan) === to;
-
-/** What Stripe's refusal of a paid switch means. Null if it may still go through, or already has. */
-function refusalOf(error: unknown): "declined" | "approve" | "refused" | null {
-  const { statusCode, code, decline_code: reason, param } = error as Partial<Stripe.errors.StripeError>;
-  if (/requires_action|action_required|authentication_required/.test(`${code} ${reason}`)) return "approve";
-  // Everything the request names was found just before, so what is missing is a card.
-  if (statusCode === 402 || (code === "resource_missing" && !param)) return "declined";
-  // 409 is for a second click while the first is still being answered.
-  return statusCode && statusCode >= 400 && statusCode < 500 && statusCode !== 409 ? "refused" : null;
-}
-
-/** Tells the owner if someone was charged anything but what they were shown. It isn't undone. */
-function checkBill(bill: Bill | null, { dueNow, currency }: SwitchQuote, whose: string): void {
-  if (!bill) console.error(`The bill for switching ${whose} couldn't be read. They were shown ${dueNow} ${currency}`);
-  else if (bill.amountDue !== dueNow) {
-    console.error(`Invoice ${bill.id} for switching ${whose} is ${bill.amountDue} ${currency}, but they were shown ${dueNow}`);
-  }
-}
-
-/** Has the new plan start when the period they've paid for ends. */
-async function scheduleSwitch(
-  stripe: Stripe,
-  { main, priceId, quote, customer, idempotencyKey }: Ready & { customer: string; idempotencyKey: string },
-): Promise<void> {
-  // One without a change waiting is left from a try that failed halfway, or was made by another click just now.
-  const schedule = await (main.scheduleId ? stripe.subscriptionSchedules.retrieve(main.scheduleId)
-    : stripe.subscriptionSchedules.create({ from_subscription: main.id }, { idempotencyKey }));
-  try {
-    const now = schedule.phases.find((phase) => phase.start_date === schedule.current_phase?.start_date);
-    if (!now || ms(now.end_date) !== quote.startsAt) throw new Error(`Schedule ${schedule.id} doesn't end with the period`);
-    const { currency } = now;
-    await stripe.subscriptionSchedules.update(schedule.id, {
-      end_behavior: "release",
-      phases: [
-        { items: [{ price: idOf(now.items[0].price) }], currency, start_date: now.start_date, end_date: now.end_date },
-        { items: [{ price: priceId }], currency, duration: { interval: "month", interval_count: 1 } },
-      ],
-    }, { idempotencyKey: `${idempotencyKey}-phases` });
-  } catch (error) {
-    // Nobody is left half switched. If another click is still being answered, it does this itself.
-    if ((error as Partial<Stripe.errors.StripeError>).statusCode !== 409) {
-      await release(stripe, main.id, schedule.id).catch((e) => logFor(customer, `Schedule ${schedule.id} couldn't be released`, e));
-    }
-    throw error;
-  }
-}
-
-/** Calls off a switch that is waiting, so that they stay on the plan they have. */
-export async function keepPlan(env: Env, user: User): Promise<Changed> {
-  const before = await syncBefore(env, user);
-  if (typeof before === "string") return before;
-  const { billing, subscriptions } = before, { stripeCustomerId: customer, stripeSubscriptionId: id } = billing;
-  const schedule = subscriptions.find((s) => s.id === id)?.scheduleId;
-  if (!id || !schedule || (billing.nextPlan === null && billing.nextChangeAt === null)) return "nothing";
-
-  let worked = true;
-  try {
-    await release(stripeFor(env, RETRIES), id, schedule);
-  } catch (error) {
-    logFor(customer, `Schedule ${schedule} couldn't be released`, error);
-    worked = false;
-  }
-  const after = await syncAfter(env, customer);
-  if (worked) return "done";
-  if (!after) return "unknown";
-  return after.subscriptions.some((s) => s.scheduleId === schedule) ? "failed" : "done";
-}
+export const hasChosen = ({ status, plan, nextPlan }: Billing, to: PlanName): boolean => isLive(status) && (nextPlan ?? plan) === to;
 
 /** How a change went, as the address of the Account page says it. */
 const CHANGE_RESULTS = [

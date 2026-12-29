@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../src/auth";
 import { ensureCustomer, getBilling } from "../src/billing";
 import { type CountryCode, HOUR, type PlanName } from "../src/config";
-import { keepPlan, quoteSwitch, switchPlan } from "../src/membership";
 import { stripeFor } from "../src/stripe";
+import { keepPlan, quoteSwitch, switchPlan } from "../src/switching";
 import { type FakePrice, type FakeStripe, fakeStripe } from "./fake-stripe";
 import {
   brokenDb, catchLogs, get, IN_A_WEEK, NEXT_YEAR, NOW, post, readPage, resetDb, signIn, stopClock, subscribe, switching,

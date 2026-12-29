@@ -10,8 +10,8 @@ import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
 import {
-  cancelMembership, type ChangeResult, endForTesting, isChangeResult, keepMembership, keepPlan, latestBilling,
-  membershipDetails, previewCancel, quoteSwitch, refreshBilling, sayChange, switchPlan,
+  cancelMembership, type ChangeResult, endForTesting, isChangeResult, keepMembership, latestBilling, membershipDetails,
+  previewCancel, refreshBilling, sayChange,
 } from "./membership";
 import {
   CodePage, ComingSoonPage, EditDayPage, LandingPage, LoginPage, MessagePage, NewTripPage, PlaceholderPage, PricingPage,
@@ -21,6 +21,7 @@ import { blankPlan, makePlan } from "./planner";
 import { hasPremium, isFeature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
 import { PremiumPage, WelcomePage } from "./premium-pages";
 import { errorForLog, salesOn } from "./stripe";
+import { keepPlan, quoteSwitch, switchPlan } from "./switching";
 import { addTrip, claimPlan, deleteTrip, getTrip, isTripId, listTrips, plansLeft, plansReset, refundPlan, saveDay, type Trip } from "./trips";
 import { handleWebhook } from "./webhook";
 

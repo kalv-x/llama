@@ -4,9 +4,10 @@ import { type Billing, givesPremium, isLive } from "./billing";
 import { COUNTRIES, type PlanName } from "./config";
 import { aMonth, money, priceOf, yearlySaving } from "./countries";
 import { localDate, localFullDate, yearAfter } from "./dates";
-import { type Ending, endingsShown, type MembershipDetails, type Said, type SwitchQuote } from "./membership";
+import { type Ending, endingsShown, type MembershipDetails, type Said } from "./membership";
 import { Layout, Problem, type Site } from "./pages";
 import { type PremiumState, premiumState } from "./premium";
+import type { SwitchQuote } from "./switching";
 
 const UNKNOWN = "We couldn't check whether that change went through. Check again in a minute.";
 const FAILED = "We couldn't make that change. Nothing has changed.";
