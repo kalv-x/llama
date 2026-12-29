@@ -147,7 +147,7 @@ Each of these was tried in the owner's sandbox on 29 December 2026.
 | Cancel when a payment has failed | End it straight away, so the card isn't tried again |
 | Cancel just after a trial ends or a plan renews | Stripe waits about an hour before charging. Until the new bill is paid, end it straight away, because ending with the period would still charge them |
 | Cancel with more than one subscription | End all of them, so "You won't be charged again" is true |
-| Change card | Collect the card in the pop-up without charging, then use it for this subscription. If a payment is owed, pay it with the new card |
+| Change card | Collect the card in the pop-up without charging, then use it for this subscription. If the page showed a payment that's owed, pay that bill with the new card, and never more than was shown |
 
 - **Nobody pays more than the amount they confirmed.** Stripe works out the credit at the moment of the switch and won't take a fixed moment. So Llama checks the amount again when they press the button. If it's the same or less, it goes ahead. If it's more, even by a cent, or the page is over an hour old, Llama shows the new amount and asks again. The credit falls by about a cent every half hour, so this is rare.
 - **What the cancel page promises is what happens.** If the answer has changed since the page opened, Llama shows the page again. If Stripe can't confirm a change, Llama says so rather than "Nothing has changed".

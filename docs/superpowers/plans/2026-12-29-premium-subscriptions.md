@@ -622,7 +622,7 @@ it("asks Stripe for exactly what the page showed", async () => {
   - `finishCardChange(env: Env, user: User, sessionId: string): Promise<"done" | "paid" | "declined" | "open" | "unknown" | "later" | { approve: string }>`
   - Routes `POST /account/card`, `GET /account/card/done?session_id=`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - Starting creates a session with `mode: "setup"`, the stored customer, the subscription's currency, and cards and Link only, for both kinds of page.
   - Finishing checks the session is theirs, finished and in `setup` mode. It makes the card the default for the subscription and the customer. Another person's session, or a payment session, gives 404.
   - With an open bill after a failed payment, it's paid with the new card, and `/account` shows Premium as active. A decline says so and keeps the new card. A payment needing approval goes to that bill's page.
@@ -634,13 +634,13 @@ it("asks Stripe for exactly what the page showed", async () => {
   - Works while new sales are closed. With no valid publishable key, it uses Stripe's own page and the key never reaches the browser.
   - After a failed payment, the Account page also has "Approve or pay this bill", leading to the open invoice's page.
   - The portal is gone: no `/premium/manage`, `portalConfig`, `openPortal`, **Manage billing** or `billing.stripe.com` in the code. The setup script creates only the product and prices, and leaves existing portal configurations alone.
-- [ ] **Step 2: Run** `npm test -- card stripe`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Pay only invoices of the stored subscription, never another open bill. Every message that points to **Manage billing** now points to **Change card**. In `src/switching.ts`, a 400 `resource_missing` counts as a declined card only when the error has no `param`: Stripe's no-card error has none.
+- [x] **Step 2: Run** `npm test -- card stripe`. Expected: FAIL.
+- [x] **Step 3: Implement.** Pay only invoices of the stored subscription, never another open bill. Every message that points to **Manage billing** now points to **Change card**. In `src/switching.ts`, a 400 `resource_missing` counts as a declined card only when the error has no `param`: Stripe's no-card error has none.
 
 Seen in the sandbox: setup sessions accept `ui_mode: "form"` with `return_url`, and `hosted_page` with `success_url` and `cancel_url`, with `currency`, `allowed_payment_method_types: ["card", "link"]` and `customer_update`. Updating the subscription's card also updates the waiting schedule's. `invoices.pay` with the new card makes a `past_due` subscription `active`. A decline is a 402 `card_declined`; a card needing approval is a 402 `invoice_payment_intent_requires_action`, and the bill stays open with a `hosted_invoice_url`.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Try it in the sandbox:** change card while active, and recover from a failed renewal on a test clock.
-- [ ] **Step 6: Commit** as `feat: change card in Llama, and drop Stripe's portal`.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Try it in the sandbox:** change card while active, and recover from a failed renewal on a test clock.
+- [x] **Step 6: Commit** as `feat: change card in Llama, and drop Stripe's portal`.
 
 **Stop 3:** the owner tries the whole journey before Task 14.
 

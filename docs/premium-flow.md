@@ -7,8 +7,6 @@ A map of what's built, as of 29 December 2026, on the branch `premium-subscripti
 | Colour | Meaning |
 |---|---|
 | Green | Built and reviewed. The main paths were tried in the Stripe sandbox; rarer ones are covered by automated tests |
-| Yellow | Built, and being fixed right now |
-| Grey, dashed | Planned, not built |
 | Red | Something is refused or goes wrong, and what Llama does about it |
 
 ## 1. The whole journey
@@ -32,11 +30,7 @@ flowchart TD
     ST["Stripe: renewals, failed payments,<br/>changes"] -- "webhook (diagram 4)" --> M
 
     classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
-    classDef fixing fill:#fff0b8,stroke:#9a7400,color:#111
-    classDef planned fill:#eeeeee,stroke:#777,stroke-dasharray:5 5,color:#111
-    class V,P,S,L,P2,C,K,F,W,M,A,X,R,ST built
-    class Y fixing
-    class Z planned
+    class V,P,S,L,P2,C,K,F,W,M,A,X,Y,Z,R,ST built
 ```
 
 ## 2. Pressing the button: checks before anyone can pay
@@ -200,7 +194,7 @@ flowchart TD
 
 ## 7. Switching between monthly and yearly
 
-*Being fixed now (Task 12). The diagram shows the version being finished.* In code: `src/switching.ts`.
+In code: `src/switching.ts`.
 
 ```mermaid
 flowchart TD
@@ -223,9 +217,9 @@ flowchart TD
     R -- "No clear answer" --> U["We couldn't check whether<br/>that went through"]
     OK --> KY["Keep yearly: undoes a<br/>switch that's waiting"]
 
-    classDef fixing fill:#fff0b8,stroke:#9a7400,color:#111
+    classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
     classDef stop fill:#fbd9d9,stroke:#a11,color:#111
-    class A,Q0,K,T,M,Y,C,Q1,GO,R,OK,KY fixing
+    class A,Q0,K,T,M,Y,C,Q1,GO,R,OK,KY built
     class X0,N,D,B,U stop
 ```
 
@@ -236,27 +230,38 @@ Two tabs switching at the same moment can't charge twice: in the sandbox, the se
 ```mermaid
 flowchart TD
     F["A renewal fails"] --> P["Premium stays on while<br/>Stripe retries for about 2 weeks"]
-    P --> A["/account: we couldn't take your payment"]
-    A --> C1["Cancel: ends today,<br/>the card isn't tried again"]
-    A --> C2["Today: Manage billing opens<br/>Stripe's portal to change card"]
-    A --> C3["Task 13: change card in the pop-up"]
-    C3 --> Q{"Is a bill owed?"}
-    Q -- No --> S1["New card saved, nothing charged"]
-    Q -- Yes --> PAY["Pay it with the new card"]
-    PAY -- Works --> OK["Premium carries on"]
-    PAY -- Declined --> D["Say so, keep the new card"]
-    PAY -- "Bank must approve" --> B["Stripe's page for that one bill"]
+    P --> A["/account: we couldn't take your payment,<br/>and the amount owed"]
     P -- "Retries run out" --> E["Subscription ends, back to Free"]
+    A --> C1["Cancel: ends today,<br/>the card isn't tried again"]
+    A --> C2["Approve or pay this bill:<br/>Stripe's page for that one bill"]
+    A --> C3["Change card"]
+    N["Any member: Change card"] --> C3
+    C3 --> Q0{"Is the amount owed still<br/>what the page showed?"}
+    Q0 -- No --> X["Show the new amount,<br/>charge nothing"]
+    Q0 -- Yes --> FM["Card form in a pop-up. Older open<br/>card pages are closed"]
+    FM --> Q1{"Is it theirs, finished, and<br/>the newest card they entered?"}
+    Q1 -- No --> OLD["Nothing changes. An old link<br/>can't bring back an old card"]
+    Q1 -- Yes --> SV["New card saved for the membership<br/>and any switch that's waiting"]
+    SV --> Q{"Was a bill shown?"}
+    Q -- No --> S1["Nothing charged"]
+    Q -- Yes --> PAY["Pay only that bill,<br/>never more than was shown"]
+    PAY -- Works --> OK["Premium carries on"]
+    PAY -- Declined --> D["Say so. The bill stays<br/>open to try again"]
+    PAY -- "Bank must approve" --> C2
+    PAY -- "Only some paid" --> PT["Say what was paid<br/>and what's still owed"]
+    C2 --> OK
 
     classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
-    classDef planned fill:#eeeeee,stroke:#777,stroke-dasharray:5 5,color:#111
-    class F,P,A,C1,C2,E built
-    class C3,Q,S1,PAY,OK,D,B planned
+    classDef stop fill:#fbd9d9,stroke:#a11,color:#111
+    class F,P,A,N,C1,C2,C3,Q0,FM,Q1,SV,Q,S1,PAY,OK,E built
+    class X,OLD,D,PT stop
 ```
 
-A failed renewal, a new card and paying the bill were tried directly in the sandbox. Llama's own pages for it aren't built. The portal goes when they are.
+In code: `src/card.ts`. Stripe's form always says "Total due NZ$0.00" when it saves a card, and that can't be hidden, so Llama puts the real amount right below it. Stripe's page for one bill is the only time a member leaves Llama. It has no link back, so they return by themselves.
 
 ## 9. Edge cases at a glance
+
+**Closing new sales:** set `PREMIUM_SALES` to `"closed"` in `wrangler.jsonc` and publish. New people see "Premium isn't open to new members right now." Members keep Premium, their account and Stripe's updates. Never remove the Stripe keys instead: that locks members out while Stripe keeps charging them.
 
 | What could go wrong | What Llama does | Status |
 |---|---|---|
@@ -274,8 +279,13 @@ A failed renewal, a new card and paying the bill were tried directly in the sand
 | Cancelling while a switch is waiting | Removes the switch first | Built |
 | Two subscriptions by accident | One cancel ends both, owner is alerted | Built |
 | Customer deleted in Stripe | Loses Premium correctly. Can't buy again on the same account yet | Decide in Task 17 |
-| Switch costs a cent more than shown | Asks again before charging | Being fixed |
-| Cancel and switch pressed together | The cancel wins | Being fixed |
+| Switch costs a cent more than shown | Asks again before charging | Built |
+| Cancel and a switch to monthly pressed together | The cancel wins | Built |
+| Cancel and a switch to yearly at the same instant | They could pay for a year that's also set to end | Final review |
+| A new bill appears while changing card | Isn't charged, and the new amount is shown | Built |
+| Old card-change link reopened | The newer card stays | Built |
+| Something goes wrong after opening | Close new sales. Members notice nothing | Built |
+| The close-sales setting is mistyped | Sales close, and a warning is logged | Built |
 | Bank debits that take days to clear | Not offered: cards, wallets and Link only | Built |
 | Live key used on a computer or open test site | Refused | Built |
 | Refund or dispute | Premium stays on | Owner to decide |
@@ -284,17 +294,15 @@ A failed renewal, a new card and paying the bill were tried directly in the sand
 
 - **Switch to a new customer:** signs in as someone new who has never subscribed.
 - **End this subscription:** ends it straight away, to test coming back with the same email.
-- **Test cards:** `4242 4242 4242 4242` works, `4000 0025 0000 3155` needs bank approval, `4000 0000 0000 0002` is declined.
+- **Test cards:** `4242 4242 4242 4242` works, `4000 0025 0000 3155` needs bank approval, `4000 0000 0000 0002` is declined, `4000 0000 0000 0341` saves but can't be charged.
 
 Neither button exists on a site online.
 
 ## 11. What's left
 
-1. **Finish switching plans** (Task 12), then repeat the sandbox test with five members.
-2. **A setting to close new sales.** New people can't buy, but members keep Premium, their account and their updates. Approved by the owner. Today there's only one switch, and it would lock members out too.
-3. **Change card in Llama, and remove Stripe's portal** (Task 13). Then **Stop 3**, where the owner tries everything.
-4. **Emails** (14), **AI plan limits** (15), **legal pages** (16), **setup guide** (17). Then Stop 4.
-5. **Full sandbox walk-through and final review** (18). Then Stop 5: merge, and put it on GitHub.
+1. **Stop 3:** the owner tries everything built so far.
+2. **Emails** (14), **AI plan limits** (15), **legal pages** (16), **setup guide** (17). Then Stop 4.
+3. **Full sandbox walk-through and final review** (18). Then Stop 5: merge, and put it on GitHub.
 
 ## 12. Where things are in the code
 
@@ -307,6 +315,7 @@ Neither button exists on a site online.
 | `src/webhook.ts` | Updates from Stripe |
 | `src/membership.ts` | Cancel, keep, card and receipts |
 | `src/switching.ts` | Switching plan |
+| `src/card.ts` | Changing card, and paying a bill with the new one |
 | `src/premium-pages.tsx`, `src/account-pages.tsx` | The pages people see |
 | `scripts/stripe-setup.ts` | Creates the product and prices in Stripe |
 | `.superpowers/sdd/2026-12-29-premium-subscriptions/progress.md` | Build log: every decision, sandbox fact and leftover (not in git) |
