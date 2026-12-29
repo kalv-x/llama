@@ -496,24 +496,24 @@ it("asks Stripe for exactly what the page showed", async () => {
   - `POST /premium/checkout` answers `{ clientSecret }` or `{ redirect }` as JSON when the request's `Accept` is `application/json`, and redirects as today otherwise
   - `public/pay.js` handles any `form[data-pay]`, so Task 13 reuses it
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - In the page: the session is the same as today's except `ui_mode: "form"` and `return_url` in place of `success_url` and `cancel_url`. Without it: `ui_mode: "hosted_page"`, unchanged.
   - Every double-payment, wrong-plan and changed-terms test from Tasks 6 and 8 runs for both kinds. A kept session of the other kind counts as not matching.
   - Each problem gives a `redirect` to the same address the browser would have been sent to. The origin check, sign-in and sales-off rules apply to the JSON request too.
   - `salesProblem` reports a publishable key that isn't `pk_`, and a sandbox key paired with a live one. When it's missing, sales stay on, the button uses Stripe's full page, and one line is logged.
   - Only `/premium` and `/account` allow Stripe's addresses in the security policy: `script-src` and `frame-src` for `https://js.stripe.com` and `https://*.js.stripe.com`, `frame-src` for `https://hooks.stripe.com`, `connect-src` for `https://api.stripe.com`. Other pages' policies are unchanged.
   - The page has the pop-up's markup, hidden, with a label, a close button, the plan, what is due today and the first charge date.
-- [ ] **Step 2: Run** `npm test -- checkout pay-page stripe`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Decisions the tests don't show:
+- [x] **Step 2: Run** `npm test -- checkout pay-page stripe`. Expected: FAIL.
+- [x] **Step 3: Implement.** Decisions the tests don't show:
   - Load `https://js.stripe.com/endive/stripe.js` from Stripe, never a copy. Use `stripe.initCheckoutFormSdk({ clientSecret })`, then `createForm` and `mount`. Take exact names from Stripe's embedded form quickstart.
   - **Don't use `<dialog>` with `showModal()`.** It covers everything else on the page, including the bank approval step Stripe opens. Use a fixed panel with `role="dialog"` and `aria-modal="true"`, move focus in and back, and close on Escape.
   - If Stripe's script, the request or the form fails, submit the form normally, so the browser goes to Stripe's page.
   - The button is disabled while the form loads. Closing the pop-up unmounts the form.
   - `pay=1` opens the pop-up once after sign-in, then is removed from the address.
   - Match Llama's colours, corners and font size through Stripe's appearance settings, with no inline styles of our own.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Try it in the sandbox,** at desktop and phone size: a normal card, `4000 0025 0000 3155` (needs approval), a declined card, closing half way, a double click, and Stripe's script blocked. If the form can't show the trial's terms, or the approval step is hidden, switch `ui_mode` to `embedded_page` and tell the owner why.
-- [ ] **Step 6: Commit** as `feat: pay for Premium without leaving the page`.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Try it in the sandbox,** at desktop and phone size: a normal card, `4000 0025 0000 3155` (needs approval), a declined card, closing half way, a double click, and Stripe's script blocked. Result, 29 December 2026: passed with `ui_mode: form`, including a failed and a completed bank approval. Still to check online: Google Pay, Apple Pay and Link windows.
+- [x] **Step 6: Commit** as `feat: pay for Premium without leaving the page`.
 
 ---
 
@@ -703,7 +703,7 @@ it("asks Stripe for exactly what the page showed", async () => {
 
 Needs the owner's Stripe sandbox. Follow the new README from the start, so this tests the instructions too. Record each result here.
 
-- [ ] **Through Checkout:** the first list in the spec's "Testing". Include the traveller check with `test+location_SG@example.com`, and confirm bank debits aren't offered and Google Pay is, in a browser that has it set up. Confirm the Stripe customer has the name and address entered.
+- [ ] **Through Checkout:** the first list in the spec's "Testing". Include the traveller check with `test+location_SG@example.com`, and confirm bank debits aren't offered. Google Pay, Apple Pay and Link need a secure, registered address, so check them once a test site is online. Confirm the Stripe customer has the name and address entered.
 - [ ] **With test clocks:** the second list, running the email job from `/dev` at matching times.
 - [ ] **Switch monthly to yearly** part way through a month: a full year starts that day at the full yearly price, less credit for the unused month. Repeat during a trial and confirm the trial continues and nothing is charged.
 - [ ] **Cancel while a payment is failing:** move the clock forward another 3 weeks and confirm no further charge was attempted.
