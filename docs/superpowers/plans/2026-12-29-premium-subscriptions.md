@@ -80,9 +80,9 @@ The owner enters every key themselves, in `.dev.vars`, never in chat. Going live
 
 - [x] **Step 1: Start version control.** Done: `main` holds Llama as it was, and this work is on the branch `premium-subscriptions`.
 
-- [ ] **Step 2: Install.** `npm install -E stripe@23.4.0` and `npm install -D vitest@^5.1.2 @cloudflare/vitest-plugin@^1.13.2`.
+- [x] **Step 2: Install.** `npm install -E stripe@23.4.0` and `npm install -D vitest@^5.1.2 @cloudflare/vitest-plugin@^1.13.2`.
 
-- [ ] **Step 3: Configure.** This setup was tried in a scratch copy and works. `vitest.config.ts`:
+- [x] **Step 3: Configure.** This setup was tried in a scratch copy and works. `vitest.config.ts`:
 
 ```ts
 import path from "node:path";
@@ -105,7 +105,7 @@ export default defineConfig({
 
 `test/setup.ts` calls `applyD1Migrations(env.DB, env.TEST_MIGRATIONS)` from `cloudflare:test`, with `env` from `cloudflare:workers`. `tsconfig.test.json` extends `tsconfig.json`, sets `types` to `["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"]` and includes `src` and `test`. Scripts: `"test": "vitest run"`, `"check": "tsc --noEmit && tsc -p tsconfig.test.json"`.
 
-- [ ] **Step 4: Write tests of today's behaviour** in `test/site.test.ts`, calling `exports.default.fetch` from `cloudflare:workers`:
+- [x] **Step 4: Write tests of today's behaviour** in `test/site.test.ts`, calling `exports.default.fetch` from `cloudflare:workers`:
 
 ```ts
 it("shows the Australian prices", async () => expect(await (await get("/pricing")).text()).toContain("A$12"));
@@ -115,9 +115,9 @@ it("sends signed-out people to sign in", async () => expect((await get("/trips")
 it("keeps someone signed in", async () => { const { cookie } = await signIn(); expect((await get("/trips", { cookie })).status).toBe(200); });
 ```
 
-- [ ] **Step 5: Run** `npm test && npm run check`. Expected: 4 passed, no type errors. Harmless "Sourcemap for…" lines from the Stripe package can be ignored.
+- [x] **Step 5: Run** `npm test && npm run check`. Expected: 4 passed, no type errors. Harmless "Sourcemap for…" lines from the Stripe package can be ignored.
 
-- [ ] **Step 6: Commit** as `test: add Vitest on the Workers runtime`.
+- [x] **Step 6: Commit** as `test: add Vitest on the Workers runtime`.
 
 ---
 
@@ -133,7 +133,7 @@ it("keeps someone signed in", async () => { const { cookie } = await signIn(); e
 - Produces, in `countries.ts`: `isCountry(v: string | undefined): v is CountryCode`; `isPlan(v: string | undefined): v is PlanName`; `money(amount: number, currency: string): string`; `perMonth(c: CountryCode): string`; `saving(c: CountryCode): number`; `visitorCountry(chosen: string | undefined, header: string | undefined): CountryCode | null` (null means a known country where Premium isn't sold)
 - Produces, in `dates.ts`: `localDate(ms: number, timeZone: string, now?: number): string`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 it("formats money", () => {
@@ -158,10 +158,10 @@ it("uses the customer's own date", () => {
 });
 ```
 
-- [ ] **Step 2: Run** `npm test -- countries`. Expected: FAIL, `src/countries.ts` not found.
-- [ ] **Step 3: Implement.** `money` drops `.00`, keeps two decimals otherwise, and falls back to the upper-case currency code for a currency not in `COUNTRIES`.
-- [ ] **Step 4: Run** `npm test -- countries && npm run check`. Expected: PASS.
-- [ ] **Step 5: Commit** as `feat: add launch countries and prices`.
+- [x] **Step 2: Run** `npm test -- countries`. Expected: FAIL, `src/countries.ts` not found.
+- [x] **Step 3: Implement.** `money` drops `.00`, keeps two decimals otherwise, and falls back to the upper-case currency code for a currency not in `COUNTRIES`.
+- [x] **Step 4: Run** `npm test -- countries && npm run check`. Expected: PASS.
+- [x] **Step 5: Commit** as `feat: add launch countries and prices`.
 
 ---
 
@@ -181,7 +181,7 @@ it("uses the customer's own date", () => {
 - Produces, in `legal.ts`: `LEGAL: Record<"terms" | "privacy" | "refunds", { title: string; text: string | null }>`, every `text` null for now
 - Produces, in `test/fake-stripe.ts`: `fakeStripe(): FakeStripe`. It replaces `globalThis.fetch` with `vi.stubGlobal`, answers the `api.stripe.com` calls this plan names from in-memory lists, captures Resend emails, and throws on any other address. Members: `calls: { method: string; path: string; params: URLSearchParams; idempotencyKey: string | null }[]`, `emails: { to: string; subject: string; text: string }[]`, `customers`, `prices`, `sessions`, `subscriptions`, `schedules`, `addSubscription(o)`, `fail(path: string | RegExp, status: number, times?: number)`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 it("is off until both secrets are set", () => {
@@ -202,22 +202,22 @@ it("finds the amount in the customer's currency", async () => {
 });
 ```
 
-- [ ] **Step 2: Run** `npm test -- stripe`. Expected: FAIL, `src/stripe.ts` not found.
+- [x] **Step 2: Run** `npm test -- stripe`. Expected: FAIL, `src/stripe.ts` not found.
 
-- [ ] **Step 3: Implement `src/stripe.ts` and the fake.** `findPrice` lists prices with `lookup_keys`, `active: true` and `expand: ["data.currency_options"]`, then reads `currency_options[currency].unit_amount`. It returns null if the price is missing, isn't tax-inclusive, or has the wrong billing interval. `salesProblem` returns null when a secret is simply missing (sales are off, which isn't an error). In `npm run dev`, `SITE_URL` defaults to `http://localhost:8787`.
+- [x] **Step 3: Implement `src/stripe.ts` and the fake.** `findPrice` lists prices with `lookup_keys`, `active: true` and `expand: ["data.currency_options"]`, then reads `currency_options[currency].unit_amount`. It returns null if the price is missing, isn't tax-inclusive, or has the wrong billing interval. `salesProblem` returns null when a secret is simply missing (sales are off, which isn't an error). In `npm run dev`, `SITE_URL` defaults to `http://localhost:8787`.
 
-- [ ] **Step 4: Run** `npm test -- stripe && npm run check`. Expected: PASS.
+- [x] **Step 4: Run** `npm test -- stripe && npm run check`. Expected: PASS.
 
-- [ ] **Step 5: Write `scripts/stripe-setup.ts`,** run with `node --env-file=.dev.vars scripts/stripe-setup.ts` (Node 22.18 or newer runs TypeScript directly). It imports `COUNTRIES`, so Stripe and the site start with the same amounts. Running it twice must create nothing new. It creates:
+- [x] **Step 5: Write `scripts/stripe-setup.ts`,** run with `node --env-file=.dev.vars scripts/stripe-setup.ts` (Node 22.18 or newer runs TypeScript directly). It imports `COUNTRIES`, so Stripe and the site start with the same amounts. Running it twice must create nothing new. It creates:
   - product "Llama Premium" with the tax code, and two recurring prices with the lookup keys and `currency_options` for `nzd` and `sgd`
   - portal configuration `llama_portal=manage`: payment method update, invoice history, cancel `at_period_end`, and switching between the two prices with `proration_behavior: "always_invoice"`, `schedule_at_period_end.conditions: [{ type: "shortening_interval" }]` and `trial_update_behavior: "continue_trial"`
   - portal configuration `llama_portal=cancel_now`: cancel with `mode: "immediately"`, `proration_behavior: "none"`
 
-- [ ] **Step 6: Write `scripts/check-test-clock.ts`.** It creates a test clock and a customer on it, then prints a Checkout URL for a yearly plan with a 7-day trial.
+- [x] **Step 6: Write `scripts/check-test-clock.ts`.** It creates a test clock and a customer on it, then prints a Checkout URL for a yearly plan with a 7-day trial.
 
 - [ ] **Step 7: Owner check, needs a Stripe sandbox.** The owner puts the sandbox key in `.dev.vars`, runs both scripts, and pays with card 4242 4242 4242 4242. Record in this file whether Checkout accepted the test-clock customer. If it didn't, Task 13 creates those subscriptions in the Stripe Dashboard instead. Tasks 4 to 12 don't wait for this.
 
-- [ ] **Step 8: Commit** as `feat: add Stripe client and setup script`.
+- [x] **Step 8: Commit** as `feat: add Stripe client and setup script`.
 
 ---
 
