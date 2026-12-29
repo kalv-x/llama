@@ -216,7 +216,7 @@ it("finds the amount in the customer's currency", async () => {
 
 - [x] **Step 6: Write `scripts/check-test-clock.ts`.** It creates a test clock and a customer on it, then prints a Checkout URL for a yearly plan with a 7-day trial.
 
-- [ ] **Step 7: Owner check, needs a Stripe sandbox.** The owner puts the sandbox key in `.dev.vars`, runs both scripts, and pays with card 4242 4242 4242 4242. Record in this file whether Checkout accepted the test-clock customer. If it didn't, Task 13 creates those subscriptions in the Stripe Dashboard instead. Tasks 4 to 12 don't wait for this.
+- [x] **Step 7: Owner check, needs a Stripe sandbox.** Result, 29 December 2026: both scripts worked, and Checkout accepted the test-clock customer. The subscription is `trialing`, on the clock, with flexible billing. Task 13 can use test clocks with Checkout. The owner puts the sandbox key in `.dev.vars`, runs both scripts, and pays with card 4242 4242 4242 4242. Record in this file whether Checkout accepted the test-clock customer. If it didn't, Task 13 creates those subscriptions in the Stripe Dashboard instead. Tasks 4 to 12 don't wait for this.
 
 - [x] **Step 8: Commit** as `feat: add Stripe client and setup script`.
 
