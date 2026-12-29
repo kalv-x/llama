@@ -561,7 +561,7 @@ it("asks Stripe for exactly what the page showed", async () => {
   - `switchPlan(env: Env, user: User, shown: { to: PlanName; at: number; dueNow: number; amount: number }): Promise<Changed | "changed" | "declined" | { approve: string }>`
   - Routes `GET` and `POST /account/switch`, `POST /account/keep-yearly`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - Monthly to yearly: the page says "You'll pay NZ$60 today: NZ$75 for a year from today, less NZ$15 for the rest of this month." The change sends the yearly price, `proration_behavior: "always_invoice"`, `billing_cycle_anchor: { type: "now" }`, and `payment_behavior: "error_if_incomplete"`. It sends no `proration_date`: Stripe refuses one with a new billing date.
   - During a trial, either way: the page says nothing is charged today and gives the first charge and its date. The change sends only the new price and `proration_behavior: "none"`, with no billing date.
   - Yearly to monthly: the page gives the date and the monthly price. The change creates a schedule from the subscription, with the current phase kept, then monthly, ending with `release`. "Keep yearly" releases it.
@@ -570,11 +570,11 @@ it("asks Stripe for exactly what the page showed", async () => {
   - Not offered, and refused if posted: to the plan they already have, while cancelling, with a switch waiting, after a failed payment, while any bill for the subscription is still due (such as the hour after a renewal), or without a membership.
   - An old-price subscriber is quoted today's price for the other plan, in their own currency. If Stripe's price differs from `COUNTRIES`, the switch is refused and logged.
   - Two clicks at once charge once: both carry the idempotency key `llama-switch-<subscription>-<plan>-<at>`.
-- [ ] **Step 2: Run** `npm test -- switch`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `quoteSwitch` uses `invoices.createPreview` for a paid switch, and no Stripe preview for the other two. The fake must refuse a new billing date during a trial, as Stripe does. If creating the schedule works but adding the monthly phase fails, release it, so nobody is left half switched.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Compare with real Stripe.** In the sandbox, switch each way, paid and during a trial, and check each quoted amount against Stripe's invoice.
-- [ ] **Step 6: Commit** as `feat: switch between monthly and yearly`.
+- [x] **Step 2: Run** `npm test -- switch`. Expected: FAIL.
+- [x] **Step 3: Implement.** `quoteSwitch` uses `invoices.createPreview` for a paid switch, and no Stripe preview for the other two. The fake must refuse a new billing date during a trial, as Stripe does. If creating the schedule works but adding the monthly phase fails, release it, so nobody is left half switched.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Compare with real Stripe.** In the sandbox, switch each way, paid and during a trial, and check each quoted amount against Stripe's invoice.
+- [x] **Step 6: Commit** as `feat: switch between monthly and yearly`.
 
 ---
 
