@@ -17,6 +17,9 @@
     "PLAN_MODEL": "claude-sonnet-5-6",
     // Who sign-in emails come from. Use an address on a domain you have verified in Resend.
     "EMAIL_FROM": "Llama <onboarding@resend.dev>",
+    // The live site's own address, such as "https://llama.example.com", for the links in emails. Premium can't be sold
+    // online until it's filled in. On your own computer it isn't used.
+    "SITE_URL": "",
     // Test sites only. "true" shows sign-in codes on screen instead of emailing them,
     // which means anyone can sign in as anyone.
     "SHOW_CODES": "false",

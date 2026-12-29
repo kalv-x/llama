@@ -61,6 +61,7 @@ export function Layout({ site, title, children, wide, popup }: {
           <form class="test-site" method="post" action="/dev/new-customer">
             Testing on your computer. <button class="link">Switch to a new customer</button>
             {site.user && <button class="link" formaction="/dev/end-subscription">End this subscription</button>}
+            <a href="/dev/emails">See the emails</a>
           </form>
         )}
         <header class="top">

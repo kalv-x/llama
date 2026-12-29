@@ -9,6 +9,7 @@ import { finishCheckout, startCheckout } from "./checkout";
 import { DAY, type Env, isDev, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
+import { EmailsPage, forFrame, previewEmails } from "./dev-emails";
 import { runEmailJob } from "./emails";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
 import { LEGAL, type LegalName } from "./legal";
@@ -24,12 +25,15 @@ import {
 import { blankPlan, makePlan } from "./planner";
 import { hasPremium, isFeature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
 import { PremiumPage, SoonPage, WelcomePage } from "./premium-pages";
-import { errorForLog, membersOn, publishableKey, salesOn, salesProblem } from "./stripe";
+import { errorForLog, isLive, membersOn, publishableKey, salesOn, salesProblem } from "./stripe";
 import { keepPlan, quoteSwitch, switchPlan } from "./switching";
 import { addTrip, claimPlan, deleteTrip, getTrip, isTripId, listTrips, plansLeft, plansReset, refundPlan, saveDay, type Trip } from "./trips";
 import { handleWebhook } from "./webhook";
 
-type App = { Bindings: Env; Variables: { user: User | null; /** Set by a page that shows Stripe's form. */ showsStripe?: boolean } };
+type App = {
+  Bindings: Env;
+  Variables: { user: User | null; /** What the answer is, if it needs other headers than usual. */ shows?: "stripe-form" | "email" };
+};
 type Ctx = Context<App>;
 
 const app = new Hono<App>();
@@ -60,10 +64,20 @@ const headersWithStripe = headers({
   imgSrc: ["'self'", "https://*.link.com"],
 });
 
+// An email has its styles written on it, so it's kept apart from Llama's pages: it can't run or fetch anything, and has no
+// access to the site it came from. Its button may open a new tab.
+const headersForEmail = secureHeaders({
+  contentSecurityPolicy: {
+    defaultSrc: ["'none'"], styleSrc: ["'unsafe-inline'"], baseUri: ["'none'"], formAction: ["'none'"], frameAncestors: ["'self'"],
+    sandbox: ["allow-popups", "allow-popups-to-escape-sandbox"],
+  },
+});
+
 app.use(async (c, next) => {
   await next();
-  // Chosen now, because only the page itself knows whether it shows Stripe's form.
-  await (c.get("showsStripe") ? headersWithStripe : usualHeaders)(c, async () => {});
+  // Chosen now, because only the page itself knows what it shows.
+  const shows = c.get("shows");
+  await (shows === "stripe-form" ? headersWithStripe : shows === "email" ? headersForEmail : usualHeaders)(c, async () => {});
 });
 
 app.use(async (c, next) => {
@@ -133,7 +147,7 @@ function chosen(c: Ctx) {
 /** The key for a page about to show Stripe's form, which it lets onto the page. Without one, Stripe's own page is used. */
 function keyForPopup(c: Ctx): string | undefined {
   const key = publishableKey(c.env);
-  if (key) c.set("showsStripe", true);
+  if (key) c.set("shows", "stripe-form");
   else console.warn("STRIPE_PUBLISHABLE_KEY isn't set or isn't the right one, so people use Stripe's page instead of a pop-up.");
   return key;
 }
@@ -218,6 +232,26 @@ app.post("/dev/end-subscription", async (c) => {
   // Members are never on here with a live key, so this can't end a real subscription.
   if (user && membersOn(c.env)) await endForTesting(c.env, user);
   return c.redirect("/premium", 303);
+});
+
+/** Only on your own computer, and never beside a live key: every email Llama sends, without sending any. */
+const emailsToSee = async (c: Ctx) => {
+  if (!isDev(c.env) || isLive(c.env)) return null;
+  const user = c.get("user");
+  return previewEmails(c.env, user && await getBilling(c.env, user.id), Date.now());
+};
+
+app.get("/dev/emails", async (c) => {
+  const found = await emailsToSee(c);
+  return found ? page(c, <EmailsPage site={site(c)} {...found} />) : c.notFound();
+});
+
+/** One email on its own, for its frame on the page above. */
+app.get("/dev/emails/:name", async (c) => {
+  const email = (await emailsToSee(c))?.emails.find((e) => e.name === c.req.param("name"));
+  if (!email) return c.notFound();
+  c.set("shows", "email");
+  return email.html ? c.html(forFrame(email.html)) : c.text(email.text);
 });
 
 app.post("/logout", async (c) => {

@@ -28,7 +28,7 @@ export function errorForLog(error: unknown): string {
 
 const hasSecrets = (env: Env) => Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
 /** Any key that isn't plainly a sandbox one counts, so that a typo such as a space in front can't get past what is checked for live keys. */
-const isLive = ({ STRIPE_SECRET_KEY: key }: Env) => Boolean(key) && !/^(sk|rk)_test_/.test(key!);
+export const isLive = ({ STRIPE_SECRET_KEY: key }: Env) => Boolean(key) && !/^(sk|rk)_test_/.test(key!);
 
 /** For the log, because a sandbox key with a typo is treated as live. */
 const SANDBOX_HINT = "A sandbox key must start with sk_test_ or rk_test_, with nothing before it.";
@@ -82,9 +82,9 @@ export const membersOn = (env: Env): boolean => hasSecrets(env) && unsafeKey(env
 /** Whether someone new may pay. */
 export const salesOn = (env: Env): boolean => membersOn(env) && salesProblem(env) === null && !salesClosed(env);
 
-/** The site's address without a trailing slash, for links in emails. */
+/** The site's address without a trailing slash, for links in emails. On your own computer it's never the live site's. */
 export function siteUrl(env: Env): string {
-  const url = env.SITE_URL || (isDev(env) ? "http://localhost:8787" : "");
+  const url = isDev(env) ? "http://localhost:8787" : env.SITE_URL;
   if (!url) throw new Error("SITE_URL isn't set");
   return url.replace(/\/+$/, "");
 }

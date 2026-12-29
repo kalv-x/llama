@@ -1,11 +1,20 @@
-# Copy this file to .dev.vars to use real services on your own computer.
-# Without it, `npm run dev` shows sign-in codes on screen and makes sample plans.
+# The keys for running Llama on your own computer. docs/setup-guide.md says where to get each one.
+# Copy this file to .dev.vars, and paste each key straight after its =, with no spaces or quotes.
+# Llama works without any of them. Leave a line as it is until you need it.
+
+# For real AI plans. Without it, plans are filler text.
 ANTHROPIC_API_KEY=
+
+# To send real emails. Without it, sign-in codes are shown on screen and other emails are printed in Terminal.
 RESEND_API_KEY=
-# Stripe sandbox keys only (sk_test_ and whsec_). Premium is on sale only when both are set.
+
+# Stripe sandbox keys only. Premium is on sale only when the first two are set.
+# Starts with sk_test_ or rk_test_
 STRIPE_SECRET_KEY=
+# Starts with whsec_. `npm run stripe:listen` shows it.
 STRIPE_WEBHOOK_SECRET=
-# Starts with pk_test_. Without it, the button to pay leads to Stripe's own page instead of opening a pop-up.
+# Starts with pk_test_. Without it, people pay on Stripe's own page instead of in a pop-up.
 STRIPE_PUBLISHABLE_KEY=
-# Uncomment to see the site with new sales closed, as PREMIUM_SALES in wrangler.jsonc does.
+
+# Remove the # to see the site with new sales closed, as PREMIUM_SALES in wrangler.jsonc does.
 # PREMIUM_SALES=closed

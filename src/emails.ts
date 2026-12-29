@@ -203,8 +203,7 @@ async function sendAbout(
   const next = await nextPayment(env, billing, main, now);
   if (!next) return;
 
-  const message = write(next), url = `${siteUrl(env)}/login?next=/account`;
-  const email = { subject: message.subject, text: asText(message, url), html: await asHtml(message, url), key: `${kind}/${value}` };
+  const email = { ...await compose(env, write(next)), key: `${kind}/${value}` };
   const claimed = await claim(env, billing, kind, value);
   if (!claimed) return;
   if (isPrinted(env, claimed.to)) return print(email);
@@ -214,7 +213,7 @@ async function sendAbout(
 }
 
 /** The next payment, as Stripe will take it. */
-type Payment = {
+export type Payment = {
   amount: number; currency: string; plan: PlanName;
   /** What the plan costs each time, and what this bill comes to before the balance. */
   price: number; total: number;
@@ -235,13 +234,9 @@ async function nextPayment(env: Env, billing: Billing, main: LiveSubscription, n
     console.error(`No email was sent about subscription ${main.id}, because its next payment isn't known: ${why}`);
     return null;
   };
-  const { currentPeriodEnd: end, nextChangeAt, currency, country } = billing;
-  const switches = end !== null && nextChangeAt !== null && nextChangeAt <= end;
-  const plan = switches ? billing.nextPlan : billing.plan, price = switches ? billing.nextAmount : billing.amount;
+  const saved = savedPayment(billing, now);
   // With the second, a switch is waiting to a price that Stripe no longer has.
-  if (end === null || (main.nextPriceId !== null && nextChangeAt === null) || !plan || price === null || !currency) {
-    return unknown("its plan or price is missing");
-  }
+  if (!saved || (main.nextPriceId !== null && billing.nextChangeAt === null)) return unknown("its plan or price is missing");
   let bill: Stripe.Invoice;
   try {
     bill = await stripeFor(env, 0).invoices.createPreview({ subscription: main.id }, { timeout: PATIENCE });
@@ -251,11 +246,17 @@ async function nextPayment(env: Env, billing: Billing, main: LiveSubscription, n
     return unknown(errorForLog(error));
   }
   // The period has only just ended, so this is the bill after the one that the email would be about.
-  if (Math.abs(ms(bill.next_payment_attempt ?? bill.period_end) - end) > DAY) return unknown("Stripe has moved on to a later one");
-  return {
-    amount: bill.amount_due, currency, plan, price, total: bill.total, balance: bill.starting_balance, switches,
-    day: localDate(end, COUNTRIES[country].timeZone, now),
-  };
+  if (Math.abs(ms(bill.next_payment_attempt ?? bill.period_end) - billing.currentPeriodEnd!) > DAY) return unknown("Stripe has moved on to a later one");
+  return { ...saved, amount: bill.amount_due, total: bill.total, balance: bill.starting_balance };
+}
+
+/** The next payment going by what is saved, so without any credit or money owed. Null if not all of it is known. */
+export function savedPayment(billing: Billing, now: number): Payment | null {
+  const { currentPeriodEnd: end, nextChangeAt, currency, country } = billing;
+  const switches = end !== null && nextChangeAt !== null && nextChangeAt <= end;
+  const plan = switches ? billing.nextPlan : billing.plan, price = switches ? billing.nextAmount : billing.amount;
+  if (end === null || !plan || price === null || !currency) return null;
+  return { amount: price, currency, plan, price, total: price, balance: 0, switches, day: localDate(end, COUNTRIES[country].timeZone, now) };
 }
 
 /** Why the amount isn't the price of what it's for, to go straight after it. Empty if it is. */
@@ -283,12 +284,12 @@ function newPlanPayment(next: Payment): string {
   return `We'll charge you ${money(amount, currency)} then${because(next, first)}. ${usually(next)}`;
 }
 
-type Message = { subject: string; heading: string; paragraphs: string[]; button: string };
+export type Message = { subject: string; heading: string; paragraphs: string[]; button: string };
 
 const FEATURES = `You can now open your trips in Google Maps and make ${PLANS_PER_USER_PER_DAY} AI plans a day.`;
 const NOTHING_TO_DO = "To keep Premium, you don't need to do anything.";
 
-function startedEmail(billing: Billing, { latestBill }: LiveSubscription, next: Payment): Message {
+export function startedEmail(billing: Billing, { latestBill }: Pick<LiveSubscription, "latestBill">, next: Payment): Message {
   const { amount, price, plan, currency, day, switches } = next, period = PERIOD[plan];
   const heading = "You're on Premium", button = "Go to your account";
   if (billing.status === "trialing") {
@@ -326,7 +327,7 @@ function paidToday({ plan, amount: price, currency }: Billing, bill: LiveSubscri
 /** The end of how to avoid the next charge, which isn't said if there is none. */
 const uncharged = ({ amount }: Payment): string => (amount === 0 ? "." : " and you won't be charged.");
 
-function trialEmail(next: Payment, when: "today" | "tomorrow"): Message {
+export function trialEmail(next: Payment, when: "today" | "tomorrow"): Message {
   const { day, plan, amount } = next, heading = `Your free trial ends ${when}`, what = `a ${PERIOD[plan]} of Llama Premium`;
   return {
     subject: heading, heading, button: "Keep or cancel Premium",
@@ -338,7 +339,7 @@ function trialEmail(next: Payment, when: "today" | "tomorrow"): Message {
   };
 }
 
-function renewalEmail(next: Payment): Message {
+export function renewalEmail(next: Payment): Message {
   const { day, plan, amount, switches } = next, what = `another ${PERIOD[plan]} of Llama Premium`;
   const happens = switches ? `plan changes to ${plan} on ${day}` : `plan renews on ${day}`;
   return {
@@ -350,6 +351,12 @@ function renewalEmail(next: Payment): Message {
       NOTHING_TO_DO, `If you don't want ${switches ? "Premium" : `another ${PERIOD[plan]}`}, cancel before ${day}${uncharged(next)}`,
     ],
   };
+}
+
+/** The email itself. Its button leads to the Account page, by way of signing in. */
+export async function compose(env: Env, message: Message): Promise<{ subject: string; text: string; html: string }> {
+  const url = `${siteUrl(env)}/login?next=/account`;
+  return { subject: message.subject, text: asText(message, url), html: await asHtml(message, url) };
 }
 
 const asText = ({ heading, paragraphs, button }: Message, url: string): string =>

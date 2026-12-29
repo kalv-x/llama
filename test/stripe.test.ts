@@ -106,7 +106,10 @@ describe("whether sales are on", () => {
   it("knows the site's address", () => {
     expect(siteUrl(env)).toBe("https://llama.test");
     expect(siteUrl({ ...env, SITE_URL: "https://llama.test/" })).toBe("https://llama.test");
-    expect(siteUrl({ ...env, SITE_URL: undefined, DEV_MODE: "true" })).toBe("http://localhost:8787");
+    // Whatever wrangler.jsonc says, so that an email from your own computer never leads to the live site.
+    for (const SITE_URL of [undefined, "", "https://llama.test"]) {
+      expect(siteUrl({ ...env, SITE_URL, DEV_MODE: "true" })).toBe("http://localhost:8787");
+    }
     expect(() => siteUrl({ ...env, SITE_URL: undefined })).toThrow("SITE_URL");
   });
 });

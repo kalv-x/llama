@@ -29,7 +29,7 @@ export type SendResult = { ok: true; code?: string } | { ok: false; message: str
 export async function sendCode(env: Env, email: string, ip: string): Promise<SendResult> {
   const onScreen = showsCodes(env);
   if (!onScreen && !env.RESEND_API_KEY) {
-    console.error("Sign-in needs RESEND_API_KEY. See README.md.");
+    console.error("Sign-in needs RESEND_API_KEY. See docs/setup-guide.md.");
     return { ok: false, message: "Sign-in isn't set up on this site yet." };
   }
 
@@ -56,12 +56,14 @@ export async function sendCode(env: Env, email: string, ip: string): Promise<Sen
 
   if (onScreen) return { ok: true, code };
 
-  const sent = await sendEmail(env, {
-    to: email, subject: `${code} is your Llama sign-in code`,
-    text: `Your Llama sign-in code is ${code}\n\nIt works for 10 minutes. If you didn't ask for it, you can ignore this email.`,
-  });
+  const sent = await sendEmail(env, { to: email, ...codeEmail(code) });
   return sent ? { ok: true } : { ok: false, message: "We couldn't send the email. Check the address, then try again." };
 }
+
+export const codeEmail = (code: string) => ({
+  subject: `${code} is your Llama sign-in code`,
+  text: `Your Llama sign-in code is ${code}\n\nIt works for 10 minutes. If you didn't ask for it, you can ignore this email.`,
+});
 
 /** Checks a code. A right code works once, and signs the person in (creating their account the first time). */
 export async function checkCode(env: Env, email: string, code: string): Promise<string | null> {

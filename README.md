@@ -1,81 +1,61 @@
 # Llama
 
-A trip planner. People sign in with their email, say where they're going and when, and get a day-by-day plan they can edit. There are no payments yet.
+A trip planner. People sign in with their email, say where they're going and when, and get a day-by-day plan they can edit. Premium is a subscription, paid through Stripe, with a 7-day free trial.
 
-## What's free, what's Premium, what's a placeholder
+**Setting something up?** Follow the [setup guide](docs/setup-guide.md), step by step: your computer, Stripe, emails, putting Llama online and taking real payments.
+
+## What works
 
 | Feature | Plan | Works? |
 |---|---|---|
 | Unlimited trips, editing, blank trips | Free | Yes |
 | 5 AI plans a month | Free | Yes |
-| 10 AI plans a day | Premium | Yes |
-| Open a day in Google Maps | Premium | Yes |
 | Map of each day, inviting friends | Free | Placeholder |
+| 10 AI plans a day | Premium | Yes |
+| Directions in Google Maps | Premium | Yes |
 | Optimised routes, offline trips | Premium | Placeholder |
+| Buying Premium in Australia, New Zealand or Singapore, by the month or year | | Yes |
+| Account page: switch plan, cancel, change card, receipts | | Yes |
+| Emails when Premium starts, before a trial ends and before a yearly renewal | | Yes |
+| Terms, privacy and refund pages | | Placeholder text |
 
-Nobody can buy Premium yet. `hasPremium` in `src/premium.ts` decides who has it, and always says no.
+Without Stripe keys, the site says Premium is coming soon. It can't take real payments until the terms, privacy and refund pages are final.
 
-## Try it on your computer
+## Run it
 
-You need [Node.js](https://nodejs.org) 22 or newer. In this folder, run:
+You need [Node.js](https://nodejs.org) 22.19 or newer. In this folder, run:
 
 ```
 npm install
 npm run dev
 ```
 
-Then open http://localhost:8787. Nothing else is needed: signing in is two clicks, with the email and code filled in, and plans are filler text. Change the email to be a different customer. For real plans, copy `.dev.vars.example` to `.dev.vars` and add your Anthropic API key.
+Answer yes if it asks to update the local database, then open http://localhost:8787. No keys are needed: signing in is two clicks, and AI plans are filler text.
 
-## Put it online
-
-Llama runs on Cloudflare, which hosts both the site and its database. The free plan is enough to start.
-
-1. **Connect your Cloudflare account.** This opens your browser. You can create an account there.
-
-   ```
-   npx wrangler login
-   ```
-
-2. **Publish the site.** The first time, this also creates the database and asks you to pick a web address. Say yes when it asks to set up or change the database tables.
-
-   ```
-   npm run deploy
-   ```
-
-   It prints your link, which ends in `workers.dev`.
-
-3. **Turn on trip planning.** Create an API key in the [Claude Console](https://platform.claude.com), and set a monthly spend limit there too. Then run this and paste the key when asked:
-
-   ```
-   npx wrangler secret put ANTHROPIC_API_KEY
-   ```
-
-4. **Turn on sign-in.** Pick one:
-
-   - **Test site, no email needed.** In `wrangler.jsonc`, change `SHOW_CODES` to `"true"`, then run `npm run deploy`. The email and code are filled in for you, so anyone can sign in as anyone. A banner says so on every page. Don't use this with real customers.
-   - **Real emails.** You need a domain you own. Add it in [Resend](https://resend.com) and wait until it's verified. In `wrangler.jsonc`, change `EMAIL_FROM` to an address on that domain and keep `SHOW_CODES` as `"false"`. Run `npm run deploy`, then `npx wrangler secret put RESEND_API_KEY`. Without your own domain, Resend only delivers to the address you signed up with.
-
-To publish a change later, run `npm run deploy` again.
-
-## Things you might change
-
-| What | Where |
+| Command | What it does |
 |---|---|
-| Free AI plan limit, prices shown, longest trip, daily plan caps | `src/config.ts` |
-| Which Claude model writes plans | `PLAN_MODEL` in `wrangler.jsonc` |
-| What the plans are like | `instructions` in `src/planner.ts` |
-| Page wording | `src/pages.tsx` |
-| Colours and layout | `public/styles.css` |
-
-If something breaks on the live site, `npx wrangler tail` shows errors as they happen.
+| `npm run dev` | Runs Llama on this computer |
+| `npm run stripe:listen` | Passes updates from your Stripe sandbox to it |
+| `npm test` and `npm run check` | Run the tests, and check the types |
+| `npm run deploy:first` | Puts Llama online for the very first time |
+| `npm run deploy` | Publishes changes after that |
 
 ## How it's organised
 
 - `src/index.tsx`: every page address and form
-- `src/auth.ts`: email codes and sessions
-- `src/planner.ts`: asks Claude for a plan and checks the answer
-- `src/trips.ts`: trips, the monthly AI limit and the daily caps
-- `src/premium.ts`: who has Premium, and the features it unlocks
-- `src/map.tsx`: the placeholder map and the Google Maps link
-- `src/art.tsx`: the woven llamas
+- `src/pages.tsx`, `src/premium-pages.tsx`, `src/account-pages.tsx`: the pages and their wording
+- `src/config.ts`: limits, prices and countries
+- `src/auth.ts`: sign-in codes and sessions
+- `src/planner.ts`, `src/trips.ts`: writing plans with Claude, saving trips, and the limits on AI plans
+- `src/premium.ts`: who has Premium, and what it unlocks
+- `src/checkout.ts`, `public/pay.js`: buying Premium, and the payment pop-up
+- `src/billing.ts`, `src/webhook.ts`: staying in step with Stripe
+- `src/membership.ts`, `src/switching.ts`, `src/card.ts`: cancelling, switching plan and changing card
+- `src/stripe.ts`: which Stripe keys may be used, and when Premium is on sale
+- `src/emails.ts`: the emails, and the job that sends them. `src/dev-emails.tsx` shows them all on your own computer
+- `src/legal.ts`: the terms, privacy policy and refund policy
 - `migrations/`: the database tables
+- `scripts/`: sets up Stripe's product and prices
+- `wrangler.jsonc`: settings for the live site
+
+[How Premium works](docs/premium-flow.md) has diagrams of the whole journey.

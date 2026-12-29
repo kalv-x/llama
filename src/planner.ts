@@ -49,7 +49,7 @@ export async function makePlan(env: Env, destination: string, start: string, end
 
   if (!env.ANTHROPIC_API_KEY) {
     if (isDev(env)) return { ok: true, place: destination, plan: samplePlan(destination, dates.length) };
-    console.error("Trip planning needs ANTHROPIC_API_KEY. See README.md.");
+    console.error("Trip planning needs ANTHROPIC_API_KEY. See docs/setup-guide.md.");
     return { ok: false, message: "Trip planning isn't set up on this site yet." };
   }
 
