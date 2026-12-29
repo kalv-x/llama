@@ -431,6 +431,7 @@ it("asks Stripe for exactly what the page showed", async () => {
   - From a locked feature: the explanation still shows, and the checkout form carries the trip.
   - `?problem=checkout` shows "We couldn't open the payment page. Try again in a minute." It doesn't say they haven't been charged, because an earlier payment may have gone through. `?problem=checking` syncs first, like `?updated=1`. If they now have Premium the page shows that; otherwise the offer still shows, with "We're still checking an earlier payment. Wait a minute, then try again." `?problem=portal` shows "We couldn't open the billing page. Try again in a minute."
   - Leaving Checkout, or a `?problem=` redirect, comes back with the chosen country, plan and trip: a traveller in Singapore who chose Australia yearly sees A$59 again, with yearly selected.
+  - The checkout form posts the terms it showed (trial, and both amounts). If they no longer apply, no session is created, and `/premium?problem=changed` shows "The price or free trial has changed since you opened this page. Check it below, then try again."
   - Signed-in people see a "Premium" link in the header when sales are on.
   - **Sales off:** `/premium` and `/pricing` still say "coming soon", there's no header link, and the checkout, welcome and manage routes return 404.
 
