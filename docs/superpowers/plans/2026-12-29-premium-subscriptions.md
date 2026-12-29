@@ -800,22 +800,36 @@ From the owner's notes at the second Stop 3, and drawn in `docs/design/account-w
 
 ---
 
-### Task 17: Development tools, release order and README
+### Task 17: The setup guide
+
+For the owner, who isn't a developer and has said they get lost in long processes. Rewritten on 29 December 2026: the test clock page in the first version is dropped, because the sandbox scripts already cover it.
 
 **Files:**
-- Modify: `src/index.tsx`, `src/premium-pages.tsx`, `src/billing.ts`, `package.json`, `wrangler.jsonc`, `.dev.vars.example`, `README.md`
+- Create: `docs/setup-guide.md`
+- Modify: `README.md`, `package.json`, `wrangler.jsonc`, `.dev.vars.example`, `src/index.tsx`, `src/pages.tsx` (testing bar)
 - Test: `test/dev.test.ts`
 
 **Interfaces:**
-- Produces: `GET /dev`, `POST /dev/clock` (field `time`) and `POST /dev/emails` (field `time`); `ensureCustomer` gains an optional `testClock?: string`
+- Produces: `GET /dev/emails`, only on a computer: all the emails as they'd look for the signed-in member, or with sample details for someone without a membership. It sends nothing
 
-- [ ] **Step 1: Write the failing tests.** Without `DEV_MODE`, all three routes return 404, even with a sandbox key. With it, `/dev/clock` puts the signed-in person's new Stripe customer on a test clock (and refuses if they already have a customer), and `/dev/emails` runs `runEmailJob` at the given time.
-- [ ] **Step 2: Run** `npm test -- dev`. Expected: FAIL.
-- [ ] **Step 3: Implement** the routes and one plain page with both forms.
-- [ ] **Step 4: Fix the release order.** `deploy` updates the database, then publishes. `deploy:first` publishes, then updates the database, for the very first release only. Add `stripe:listen`, which forwards exactly `WEBHOOK_EVENTS` to `localhost:8787/stripe/webhook`. Add `SITE_URL` to `wrangler.jsonc`.
-- [ ] **Step 5: Update the README:** the features table, `deploy:first`, the new files, and "Sell Premium" steps for the sandbox and then live. Cover the setup script, webhook address, events and API version, then each Dashboard-only setting in "Stripe setup": payment methods (check Google Pay is on, in both the sandbox and live: it was off in the owner's sandbox), retries, emails (linking to `/account`), card statement name, branding, Adaptive Pricing off, and the one-subscription limit redirecting to `/account`. For live, register the site's address so Apple Pay, Google Pay and Link appear in the form, and add tax threshold monitoring (head office address and product tax category; it doesn't cover Australia, the home country) and automatic card updates. Explain how to close new sales in a hurry, that `npm run deploy` puts back the value in `wrangler.jsonc`, and why not to remove the secrets instead. Add the owner's launch checklist from "Before charging real customers". Note that deleting a test clock deletes its customer, so use a new email address afterwards.
-- [ ] **Step 6: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 7: Commit** as `docs: explain Stripe setup and releases`.
+- [ ] **Step 1: Write the failing tests.** `/dev/emails` gives 404 without `DEV_MODE`, even with a sandbox key, and with a live key. With it, it shows each email's subject and body using the real code, and never calls Resend or marks anything as sent. The testing bar links to it as "See the emails".
+- [ ] **Step 2: Run** `npm test -- dev`. Expected: FAIL. Then implement it.
+- [ ] **Step 3: Fix the release order.** `deploy` updates the database, then publishes. `deploy:first` publishes, then updates the database, for the very first release only. `stripe:listen` forwards exactly `WEBHOOK_EVENTS` to `localhost:8787/stripe/webhook`: a test compares the two lists. Add `SITE_URL` to `wrangler.jsonc`, empty, with a comment.
+- [ ] **Step 4: Write the guide.** It starts with a table: what each part is for, whether they need it now, and what they'll have at the end. Each part is short, numbered, says what they should see after each step, and what to do if they don't. Parts:
+  1. Try Llama on your computer.
+  2. Connect your Stripe sandbox: keys, `scripts/stripe-setup.ts`, updates, and each Dashboard setting in the spec's "Stripe setup", with why it matters in a few words.
+  3. Send real emails with Resend.
+  4. Put Llama online, as a test site or a real one.
+  5. Take real payments: a checklist from "Before charging real customers", the live setup (new keys, script, webhook address, the site's address for Apple Pay, Google Pay and Link), and one real payment and refund by the owner.
+  6. Day to day: find a customer, refund, cancel for someone, read the logs.
+  7. In a hurry: close new sales, and why not to remove the Stripe keys instead. `npm run deploy` puts back the value in `wrangler.jsonc`.
+  8. What Llama doesn't do yet: the open decisions, placeholder features, one shared cap on AI plans, and what a refund doesn't do.
+- [ ] **Step 5: Shorten the README** to what Llama is, what works, how to run it, a link to the guide, and how the code is organised. Correct everything that's out of date, such as "There are no payments yet."
+- [ ] **Step 6: Check every command and setting.** Run each local command that is safe to run. Check each Dashboard name against Stripe's, Cloudflare's or Resend's current documentation, and mark any that couldn't be checked.
+- [ ] **Step 7: Run** `npm test && npm run check`. Expected: PASS.
+- [ ] **Step 8: Commit** as `docs: a setup guide, step by step`.
+
+**Stop 4:** the owner tries the new pages, sees the emails, reads the legal pages and follows the guide's Resend part.
 
 ---
 
