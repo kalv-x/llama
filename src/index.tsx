@@ -2,10 +2,10 @@ import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
 import { AccountPage } from "./account-pages";
-import { checkCode, cleanEmail, endSession, sendCode, type User, userFromToken } from "./auth";
+import { checkCode, cleanEmail, endSession, sendCode, startSession, type User, userFromToken } from "./auth";
 import { getBilling, givesPremium } from "./billing";
 import { finishCheckout, latestBilling, openPortal, startCheckout } from "./checkout";
-import { DAY, type Env, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
+import { DAY, type Env, isDev, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
@@ -69,7 +69,9 @@ app.use(async (c, next) => {
   await next();
 });
 
-const site = (c: Ctx): Site => ({ user: c.get("user"), testSite: showsCodes(c.env), selling: salesOn(c.env) });
+const site = (c: Ctx): Site => ({
+  user: c.get("user") ?? null, testSite: showsCodes(c.env), selling: salesOn(c.env), newCustomer: isDev(c.env) && salesOn(c.env),
+});
 // Yesterday in UTC, so that "today" is accepted in every time zone.
 const earliest = () => isoDate(Date.now() - DAY);
 
@@ -156,6 +158,11 @@ app.post("/login", async (c) => {
     : page(c, <LoginPage site={site(c)} next={next} email={email} problem={result.message} />, 400);
 });
 
+const keepSession = (c: Ctx, token: string) => setCookie(c, COOKIE, token, {
+  httpOnly: true, sameSite: "Lax", path: "/", maxAge: SESSION_LIFETIME / 1000,
+  secure: new URL(c.req.url).protocol === "https:",
+});
+
 app.post("/login/code", async (c) => {
   const next = safeNext(await field(c, "next"));
   const email = cleanEmail(await field(c, "email"));
@@ -164,11 +171,16 @@ app.post("/login/code", async (c) => {
   if (!token) {
     return page(c, <CodePage site={site(c)} next={next} email={email} problem="That code is wrong or has expired. Check it, or get a new one." />, 400);
   }
-  setCookie(c, COOKIE, token, {
-    httpOnly: true, sameSite: "Lax", path: "/", maxAge: SESSION_LIFETIME / 1000,
-    secure: new URL(c.req.url).protocol === "https:",
-  });
+  keepSession(c, token);
   return c.redirect(next, 303);
+});
+
+// Only on your own computer: becomes someone who has never subscribed, to try buying Premium again.
+app.post("/dev/new-customer", async (c) => {
+  if (!isDev(c.env)) return c.notFound();
+  await endSession(c.env, getCookie(c, COOKIE));
+  keepSession(c, await startSession(c.env, `test-${crypto.randomUUID().slice(0, 8)}@example.com`));
+  return c.redirect("/premium", 303);
 });
 
 app.post("/logout", async (c) => {
@@ -373,8 +385,7 @@ app.notFound((c) => page(c, (
 
 app.onError((error, c) => {
   console.error(error);
-  const known = { user: c.get("user") ?? null, testSite: showsCodes(c.env), selling: salesOn(c.env) };
-  return page(c, <MessagePage site={known} title="Something went wrong">Go back and try again.</MessagePage>, 500);
+  return page(c, <MessagePage site={site(c)} title="Something went wrong">Go back and try again.</MessagePage>, 500);
 });
 
 export default app;

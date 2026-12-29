@@ -10,7 +10,13 @@ import type { Plan, Stop } from "./planner";
 import { type Feature, PREMIUM_FEATURES } from "./premium";
 import type { Trip } from "./trips";
 
-export type Site = { user: User | null; testSite: boolean; /** Whether Premium can be bought. */ selling: boolean };
+export type Site = {
+  user: User | null; testSite: boolean;
+  /** Whether Premium can be bought. */
+  selling: boolean;
+  /** Whether to offer switching to a new customer, to try buying Premium. Only ever on your own computer. */
+  newCustomer: boolean;
+};
 export type TripInput = { to: string; start: string; end: string };
 
 const tripName = (trip: Trip) => `${daysLabel(eachDay(trip.start, trip.end).length)} in ${trip.place}`;
@@ -50,6 +56,11 @@ export function Layout({ site, title, children, wide, popup }: {
         <a class="skip" href="#main">Skip to content</a>
         {site.testSite && (
           <p class="test-site">This is a test site. Anyone can sign in as anyone, so don't save anything private.</p>
+        )}
+        {site.newCustomer && (
+          <form class="test-site" method="post" action="/dev/new-customer">
+            Testing on your computer. <button class="link">Switch to a new customer</button>
+          </form>
         )}
         <header class="top">
           <a class="logo" href="/"><Mark />Llama</a>

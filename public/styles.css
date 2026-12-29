@@ -41,6 +41,7 @@ a:hover { color: var(--red); }
 .skip { position: absolute; left: -999rem; }
 .skip:focus { left: 1rem; top: 1rem; z-index: 1; background: #fff; padding: 0.5rem 1rem; }
 .test-site { max-width: none; padding: 0.5rem var(--edge); background: var(--ink); color: #fff; font-size: 0.95rem; }
+.test-site .link:hover { color: inherit; }
 
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1.5rem; padding: 0.9rem var(--edge); position: relative; background: var(--marigold); }
 .top nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.4rem; }

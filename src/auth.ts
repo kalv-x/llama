@@ -87,7 +87,12 @@ export async function checkCode(env: Env, email: string, code: string): Promise<
   const used = await env.DB.prepare("DELETE FROM login_codes WHERE email = ? AND code_hash = ?")
     .bind(email, row.code_hash).run();
   if (used.meta.changes === 0) return null;
+  return startSession(env, email);
+}
 
+/** Signs someone in, creating their account the first time. Only for an email that has been checked, or made up in development. */
+export async function startSession(env: Env, email: string): Promise<string> {
+  const now = Date.now();
   await env.DB.prepare("INSERT INTO users (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT (email) DO NOTHING")
     .bind(crypto.randomUUID(), email, now).run();
   const user = await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first<{ id: string }>();
