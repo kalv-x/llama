@@ -59,6 +59,18 @@ function holdNextAnswer(path: string) {
   return { answered, arrive };
 }
 
+/** As if Stripe ignored the request to expand things in the list of subscriptions. */
+function dontExpand() {
+  const real = globalThis.fetch;
+  vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) => {
+    const request = new Request(...args);
+    const url = new URL(request.url);
+    if (url.pathname !== "/v1/subscriptions") return real(request);
+    url.searchParams.delete("expand[0]");
+    return real(new Request(url, request));
+  });
+}
+
 /** Adds a schedule to a subscription. The current phase ends a year after T, and the next one runs for 30 days. */
 function schedule(subscription: Record<string, any>, nextPrice: unknown, overrides = {}) {
   const end = T + 365 * DAY;
@@ -235,6 +247,40 @@ describe("syncing", () => {
     stripe.fail(path, 400);
     await expect(syncCustomer(env, customer)).rejects.toThrow("told to fail");
     expect(await row()).toEqual(before);
+  });
+
+  it("throws and changes nothing for a customer Stripe doesn't have", async () => {
+    const customer = await customerIn();
+    stripe.addSubscription({ customer });
+    await syncCustomer(env, customer);
+    const before = await row();
+    stripe.customers.length = 0;
+    await expect(syncCustomer(env, customer)).rejects.toThrow("No such customer");
+    expect(await row()).toEqual(before);
+  });
+
+  it("saves the status and dates when the price is gone, and logs an error", async () => {
+    const errors = loggedErrors();
+    const customer = await customerIn();
+    const subscription = stripe.addSubscription({ customer, created: T, periodEnd: T + 365 * DAY });
+    await syncCustomer(env, customer);
+    subscription.status = "past_due";
+    subscription.cancel_at = T + 365 * DAY;
+    stripe.prices.splice(stripe.prices.findIndex((p) => p.id === "price_yearly"), 1);
+    expect((await syncCustomer(env, customer))!.billing).toMatchObject({
+      status: "past_due", plan: null, amount: null, currency: "aud",
+      currentPeriodEnd: (T + 365 * DAY) * 1000, cancelAt: (T + 365 * DAY) * 1000,
+    });
+    expect(errors).toHaveBeenCalledOnce();
+    expect(JSON.stringify(errors.mock.calls)).toContain("price_yearly");
+  });
+
+  it.each([400, 404])("still throws for a price Stripe answers %i about without saying it's missing", async (status) => {
+    const customer = await customerIn();
+    stripe.addSubscription({ customer });
+    stripe.fail(/^\/v1\/prices\//, status);
+    await expect(syncCustomer(env, customer)).rejects.toThrow("told to fail");
+    expect((await row()).status).toBeNull();
   });
 
   it("only touches that customer's row", async () => {
@@ -483,6 +529,28 @@ describe("changes waiting to happen", () => {
     stripe.schedules[0].phases.unshift(
       { start_date: T - 30 * DAY, end_date: T, currency: "aud", items: [{ price: "price_monthly", quantity: 1 }] });
     expect((await syncCustomer(env, customer))!.billing).toMatchObject({ nextPlan: null, nextChangeAt: null });
+  });
+
+  it("records no switch to a price that is gone, and logs an error", async () => {
+    const errors = loggedErrors();
+    const customer = await customerIn();
+    schedule(stripe.addSubscription({ customer, created: T }), "price_gone");
+    expect((await syncCustomer(env, customer))!.billing).toMatchObject({
+      status: "active", plan: "yearly", amount: 5900, nextPlan: null, nextAmount: null, nextChangeAt: null,
+    });
+    expect(errors).toHaveBeenCalledOnce();
+    expect(JSON.stringify(errors.mock.calls)).toContain("price_gone");
+  });
+
+  it("logs a schedule that arrives as only an ID", async () => {
+    const errors = loggedErrors();
+    const customer = await customerIn();
+    const subscription = stripe.addSubscription({ customer, created: T });
+    schedule(subscription, "price_monthly");
+    dontExpand();
+    expect((await syncCustomer(env, customer))!.billing).toMatchObject({ status: "active", nextPlan: null });
+    expect(errors).toHaveBeenCalledOnce();
+    expect(JSON.stringify(errors.mock.calls)).toContain("sub_sched_1");
   });
 
   it("ignores a schedule that isn't running", async () => {

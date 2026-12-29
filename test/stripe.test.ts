@@ -302,9 +302,10 @@ describe("the fake", () => {
   it("lists a customer's subscriptions with their schedules", async () => {
     const stripe = fakeStripe();
     stripe.schedules.push({ id: "sub_sched_1", object: "subscription_schedule", status: "active" });
-    stripe.addSubscription({ customer: "cus_a", currency: "nzd", schedule: "sub_sched_1" });
-    stripe.addSubscription({ customer: "cus_b" });
-    const { data } = await stripeFor(env).subscriptions.list({ customer: "cus_a", status: "all", expand: ["data.schedule"] });
+    const [{ id: a }, { id: b }] = [await stripeFor(env).customers.create({}), await stripeFor(env).customers.create({})];
+    stripe.addSubscription({ customer: a, currency: "nzd", schedule: "sub_sched_1" });
+    stripe.addSubscription({ customer: b });
+    const { data } = await stripeFor(env).subscriptions.list({ customer: a, status: "all", expand: ["data.schedule"] });
     expect(data).toHaveLength(1);
     expect(data[0]).toMatchObject({ currency: "nzd", status: "active", schedule: { id: "sub_sched_1" } });
     expect(data[0].items.data[0].price.unit_amount).toBe(5900); // the default currency, as Stripe shows it

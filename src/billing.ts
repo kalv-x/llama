@@ -143,7 +143,8 @@ async function describe(stripe: Stripe, subscription: Stripe.Subscription) {
   // Stripe has two ways to say that it ends with the period.
   const cancelAt = subscription.cancel_at ?? (subscription.cancel_at_period_end ? item.current_period_end : null);
   return {
-    ...price,
+    plan: price?.plan ?? null,
+    amount: price?.amount ?? null,
     currentPeriodEnd: ms(item.current_period_end),
     cancelAt: cancelAt === null ? null : ms(cancelAt),
     next: change && nextPrice && { ...nextPrice, at: ms(change.start) },
@@ -153,8 +154,13 @@ async function describe(stripe: Stripe, subscription: Stripe.Subscription) {
 /** The first later phase of the subscription's schedule that changes its price. */
 function nextChange(subscription: Stripe.Subscription, priceId: string): { priceId: string; start: number } | null {
   const { schedule } = subscription;
-  // The list was asked to expand schedules, so this is never only an ID. One that isn't running has no current phase.
-  if (!schedule || typeof schedule === "string" || !schedule.current_phase) return null;
+  // The list was asked to expand schedules, so only an ID means something is wrong.
+  if (typeof schedule === "string") {
+    console.error(`Schedule ${schedule} of subscription ${subscription.id} wasn't expanded, so any switch is unknown`);
+    return null;
+  }
+  // One that isn't running has no current phase.
+  if (!schedule?.current_phase) return null;
   const { end_date: end } = schedule.current_phase;
   return schedule.phases
     .filter((phase) => phase.start_date >= end && phase.items.length > 0)
@@ -163,11 +169,23 @@ function nextChange(subscription: Stripe.Subscription, priceId: string): { price
     .find((phase) => phase.priceId !== priceId) ?? null;
 }
 
-/** What a price means for this subscription. Its own currency has to be asked for: a price shows only its default one. */
+/**
+ * What a price means for this subscription, or null if Stripe no longer has it. Its own currency has to be asked for:
+ * a price shows only its default one.
+ */
 async function readPrice(
   stripe: Stripe, id: string, { id: subscriptionId, currency }: Stripe.Subscription,
-): Promise<{ plan: PlanName | null; amount: number | null }> {
-  const price = await stripe.prices.retrieve(id, { expand: ["currency_options"] });
+): Promise<{ plan: PlanName | null; amount: number | null } | null> {
+  let price: Stripe.Price;
+  try {
+    price = await stripe.prices.retrieve(id, { expand: ["currency_options"] });
+  } catch (error) {
+    // A missing price mustn't stop the status and dates being saved. Anything else might work next time.
+    const { statusCode, code } = error as Stripe.errors.StripeError;
+    if (statusCode !== 404 || code !== "resource_missing") throw error;
+    console.error(`Price ${id} of subscription ${subscriptionId} is no longer in Stripe`);
+    return null;
+  }
   // Not from the lookup key, which moves to the new price when a price is replaced.
   const interval = price.recurring?.interval;
   const plan = interval === "month" ? "monthly" : interval === "year" ? "yearly" : null;

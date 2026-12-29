@@ -215,6 +215,9 @@ export function fakeStripe(): FakeStripe {
     }
 
     if (route === "GET subscriptions") {
+      if (p.customer && !fake.customers.some((c) => c.id === p.customer)) {
+        throw new StripeFailure(400, `No such customer: '${p.customer}'`, "resource_missing");
+      }
       const found = fake.subscriptions.filter((s) => (!p.customer || s.customer === p.customer)
         && (p.status === "all" || (p.status ? s.status === p.status : s.status !== "canceled")));
       return listOf(found.map((s) => (s.schedule && expand.includes("data.schedule")
