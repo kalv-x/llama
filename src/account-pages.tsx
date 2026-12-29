@@ -51,7 +51,7 @@ const Changed = ({ result }: { result: Said }) => {
   return worked ? <p class="notice" role="status">{text}</p> : <Problem>{text}</Problem>;
 };
 
-export const AccountPage = ({ site, user, billing, details, problem, change, showRow = true }: {
+export const AccountPage = ({ site, user, billing, details, problem, change, showRow = true, selling }: {
   site: Site; user: User; billing: Billing | null; problem?: string;
   /** Null if they can't be shown, and undefined if there are none to ask for. */
   details?: MembershipDetails | null;
@@ -59,6 +59,8 @@ export const AccountPage = ({ site, user, billing, details, problem, change, sho
   change?: Said | null;
   /** False if the row may be from before that change. */
   showRow?: boolean;
+  /** Whether someone new can buy Premium. */
+  selling: boolean;
 }) => {
   const state = premiumState(billing);
   return (
@@ -70,7 +72,7 @@ export const AccountPage = ({ site, user, billing, details, problem, change, sho
       <section class="membership">
         <h2>Membership</h2>
         {!showRow ? <p>We can't show your membership right now. Check again in a minute.</p>
-          : state.kind === "offer" ? <NoSubscription billing={billing} /> : (
+          : state.kind === "offer" ? <NoSubscription billing={billing} selling={selling} /> : (
             <Subscription billing={billing!} kind={state.kind} billDue={details?.billDue ?? false} />
           )}
       </section>
@@ -221,14 +223,14 @@ export const NoSwitchPage = ({ site, why }: { site: Site; why: "due" | "several"
 );
 
 /** For someone who never had Premium, or no longer does. */
-const NoSubscription = ({ billing }: { billing: Billing | null }) => {
+const NoSubscription = ({ billing, selling }: { billing: Billing | null; selling: boolean }) => {
   // A date still to come is when it was set to end before something else ended it, so when it did isn't known.
   const ended = billing?.cancelAt && billing.cancelAt <= Date.now()
     ? ` ${localDate(billing.cancelAt, COUNTRIES[billing.country].timeZone)}` : "";
   return (
     <>
       <p class="lead">{billing?.status === "canceled" ? `Premium ended${ended}.` : "You're on the free plan."}</p>
-      <p><a class="button" href="/premium">Get Premium</a></p>
+      <p><a class="button" href="/premium">{selling ? "Get Premium" : "About Premium"}</a></p>
     </>
   );
 };

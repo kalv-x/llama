@@ -13,6 +13,7 @@ import {
 } from "./helpers";
 
 const CLOSED_TEXT = "Premium isn't open to new members right now.";
+const CHECKING_TEXT = "We're still checking an earlier payment. If it went through, Premium will appear shortly.";
 const POLICY = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
   + "form-action 'self' https://checkout.stripe.com https://billing.stripe.com";
 const LIVE = { STRIPE_SECRET_KEY: "sk_live_x", STRIPE_PUBLISHABLE_KEY: "pk_live_x" };
@@ -63,11 +64,32 @@ describe.each(CLOSURES)("while %s", (_, closed, reason) => {
           const main = html.match(/<main.*<\/main>/s)![0];
           expect(main).toContain(CLOSED_TEXT);
           expect(main).toContain("<li>Export to Google Maps</li>");
-          expect(main).not.toMatch(/<form|<input|<select|<button|\$\d|role="alert"/);
+          expect(main).not.toMatch(/<form|<input|<select|<button|\$\d/);
+          expect(main.includes('role="alert"')).toBe(path.endsWith("problem=checking"));
+          expect(main.includes(CHECKING_TEXT)).toBe(path.endsWith("problem=checking"));
           for (const part of ["js.stripe.com", "pay.js", "data-pay", "pk_", "sk_", "coming soon"]) expect(html).not.toContain(part);
           expectReason();
         }
       });
+
+    it.each<[string, () => void]>([
+      ["Stripe shows no subscription yet", () => {}],
+      ["Stripe can't be reached", () => stripe.fail("/v1/subscriptions", 500)],
+    ])("is told an earlier payment is still being checked if %s", async (_, arrange) => {
+      await ensureCustomer(env, user, "AU");
+      arrange();
+      const { main, text } = await readPage("/premium?problem=checking", o(cookie));
+      expect(stripe.calls.some((c) => c.path === "/v1/subscriptions")).toBe(true);
+      expect(text).toContain(CHECKING_TEXT);
+      expect(text).toContain(CLOSED_TEXT);
+      expect(main).not.toMatch(/<form|<input|<select|<button|\$\d/);
+    });
+
+    it("is offered only a read about Premium on their account", async () => {
+      const { main } = await readPage("/account", o(cookie));
+      expect(main).toContain('<a class="button" href="/premium">About Premium</a>');
+      expect(main).not.toContain("Get Premium");
+    });
 
     it("is still led to /premium from /pricing", async () => {
       const response = await get("/pricing?country=NZ", o());
@@ -122,7 +144,7 @@ describe.each(CLOSURES)("while %s", (_, closed, reason) => {
       return response.headers.get("location")!;
     }
 
-    it.each(["active", "past_due"])("sees the Premium page as while open (%s)", async (status) => {
+    it.each(["active", "past_due", "unpaid", "paused"])("sees the Premium page as while open (%s)", async (status) => {
       await subscribe(stripe, user, { status });
       for (const path of ["/premium", "/premium?feature=route&problem=checking"]) {
         const open = await get(path, { cookie, env: { PREMIUM_SALES: "open" } });
@@ -198,8 +220,28 @@ describe("the PREMIUM_SALES setting", () => {
     expect(logs.text()).toContain("PREMIUM_SALES");
   });
 
-  it("leaves the front page offering Premium while open", async () => {
+  it("leaves the front page and Account offering Premium while open", async () => {
     expect((await readPage("/")).main).toContain('<a href="/premium">Get Llama Premium</a>');
+    expect((await readPage("/account", { cookie })).main).toContain('<a class="button" href="/premium">Get Premium</a>');
+  });
+
+  // Typed without quotes in wrangler.jsonc, it arrives as it is rather than as text.
+  it.each([false, true, 0, 1])("closes sales, and breaks nothing, when it's %j", async (value) => {
+    const o = { cookie, env: { PREMIUM_SALES: value } };
+    expect((await readPage("/", o)).main).toContain("About Premium");
+    expect((await readPage("/premium", o)).text).toContain(CLOSED_TEXT);
+    const started = await post("/premium/checkout", { plan: "yearly", country: "AU", terms: offerTerms("AU", true) }, o);
+    expect(started.status).toBe(303);
+    expect(started.headers.get("location")).toBe("/premium");
+    expect(stripe.calls).toEqual([]);
+    expect(logs.text()).toContain("PREMIUM_SALES");
+    await subscribe(stripe, user);
+    expect((await readPage("/account", o)).main).toContain('href="/account/cancel"');
+  });
+
+  it("leaves sales open when it's null", async () => {
+    expect((await readPage("/premium", { env: { PREMIUM_SALES: null } })).main).toContain('action="/premium/start"');
+    expect(logs.text()).toBe("");
   });
 });
 

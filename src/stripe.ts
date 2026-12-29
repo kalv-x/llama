@@ -50,7 +50,8 @@ export function salesProblem(env: Env): string | null {
 
 /** The owner's switch for new sales. Anything but "open" or nothing closes them, so a typo made in a hurry fails safe. */
 function salesClosed(env: Env): boolean {
-  const setting = (env.PREMIUM_SALES ?? "").trim().toLowerCase();
+  const value = env.PREMIUM_SALES ?? "";
+  const setting = typeof value === "string" ? value.trim().toLowerCase() : null;
   if (setting === "" || setting === "open") return false;
   // The value isn't repeated, in case something secret was pasted here.
   if (setting !== "closed") console.warn('PREMIUM_SALES should be "open" or "closed", so new sales are closed.');

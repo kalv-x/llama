@@ -11,7 +11,7 @@ export type Env = {
   STRIPE_WEBHOOK_SECRET?: string;
   STRIPE_PUBLISHABLE_KEY?: string; // sent to browsers, for the payment form in the page
   SITE_URL?: string; // the site's address, for links in emails
-  PREMIUM_SALES?: string; // "closed" stops new people buying, and nothing else
+  PREMIUM_SALES?: unknown; // "closed" stops new people buying. Typed without quotes, it arrives as a boolean or number.
 };
 
 export const MINUTE = 60_000;

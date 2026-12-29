@@ -49,6 +49,10 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
           {problem === "checking" && <Problem>We're still checking an earlier payment. Wait a minute, then try again.</Problem>}
         </>
       )}
+      {/* They may have paid just before sales closed. */}
+      {closed && problem === "checking" && state.kind === "offer" && (
+        <Problem>We're still checking an earlier payment. If it went through, Premium will appear shortly.</Problem>
+      )}
       {choices.feature && <FeaturePitch feature={choices.feature} />}
       {/* Premium comes first because it's what the page is for. Beside each other, the free plan is on the left. */}
       <div class="plans premium-first">

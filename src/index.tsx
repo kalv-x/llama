@@ -250,7 +250,7 @@ app.get("/account", whenMembers, signedIn, async (c) => {
   const { billing } = latest;
   return page(c, (
     <AccountPage
-      site={site(c)} user={user} billing={billing} problem={problem} change={say} showRow={showRow}
+      site={site(c)} user={user} billing={billing} problem={problem} change={say} showRow={showRow} selling={salesOn(c.env)}
       details={billing ? await membershipDetails(c.env, billing) : undefined}
     />
   ));
