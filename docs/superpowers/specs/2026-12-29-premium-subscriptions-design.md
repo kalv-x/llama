@@ -220,6 +220,17 @@ Stripe holds the prices, found by the lookup keys `premium_monthly` and `premium
 
 If the Stripe secrets aren't set, Llama keeps today's "coming soon" pages. Adding the secrets starts sales, so local development still needs no setup.
 
+### Closing new sales
+
+An escape hatch for when something goes wrong after opening (approved by the owner). `PREMIUM_SALES` in `wrangler.jsonc` is `"open"` or `"closed"`. Unset or empty means open. Any other value closes sales and logs a warning, so a typo made in a hurry fails safe.
+
+- **While closed, nobody new can start paying.** `/premium` says "Premium isn't open to new members right now." and still lists what's in it, with no prices to buy at and no button. Starting a checkout, or pressing a button on a page opened earlier, leads to that same page.
+- **Members notice nothing.** Premium features, `/account` and everything on it, the welcome page and Stripe's updates all carry on. These need only the two Stripe secrets.
+- **Setup problems close new sales only:** `SITE_URL` missing, a wrong publishable key, or a live key without the legal text. The reason is logged. None of them may lock out a member or drop Stripe's updates.
+- **A live key with `SHOW_CODES` or on a computer still turns everything off,** members included, because anyone could sign in as them.
+- **It isn't instant for a payment page that's already open.** Stripe lets that one be paid until it expires, within a day. Whoever pays gets Premium as normal. To stop those too, expire them in Stripe.
+- Removing the secrets is not the way to stop sales once there are members: it would lock them out while Stripe kept charging them.
+
 ## Emails
 
 The demo shows two versions of the sign-up email side by side (decided by the owner):

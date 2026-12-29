@@ -578,6 +578,35 @@ it("asks Stripe for exactly what the page showed", async () => {
 
 ---
 
+### Task 12b: Close new sales without locking out members
+
+**Files:**
+- Modify: `src/config.ts`, `src/stripe.ts`, `src/webhook.ts`, `src/index.tsx`, `src/pages.tsx`, `src/premium-pages.tsx`, `wrangler.jsonc`, `.dev.vars.example`
+- Test: `test/sales.test.ts`, `test/stripe.test.ts`
+
+**Interfaces:**
+- Consumes: `salesProblem`, `salesOn`, `premiumState`
+- Produces:
+  - `Env.PREMIUM_SALES?: string`
+  - `membersOn(env: Env): boolean`: both Stripe secrets are set, and it isn't a live key with `SHOW_CODES` or `DEV_MODE`
+  - `salesOn(env: Env): boolean`: `membersOn`, no `salesProblem`, and sales not closed
+  - `Site.selling` is renamed `Site.members` and follows `membersOn`
+
+- [ ] **Step 1: Write the failing tests**
+  - `PREMIUM_SALES`: unset, `""`, `"open"`, `" Open "` are open. `"closed"`, `"close"`, `"off"`, `"false"` are closed. An unknown value logs a warning that names the setting.
+  - Closed, signed out and signed in without a membership: `/premium` says "Premium isn't open to new members right now.", with no form, price, country picker or `js.stripe.com` in the page or its security policy. `/pricing` still leads to `/premium`. `/premium/start` leads to `/premium`. `POST /premium/checkout` leads to `/premium` by redirect, or by JSON for the script, and asks Stripe for nothing.
+  - Closed, as a member: `/premium` is as it is while open. `/account`, cancel, keep, switch, keep yearly, `/premium/manage` and `/premium/welcome` work, and Premium features stay on. Someone who paid on a page opened before closing gets Premium.
+  - Closed: a signed webhook is processed and gives 200.
+  - The same three groups pass with `PREMIUM_SALES` open and `SITE_URL` missing, with a wrong publishable key, and with a live key and no legal text. `/premium` logs the reason.
+  - A live key with `SHOW_CODES` or `DEV_MODE`: "coming soon", `/account` and changes to it give 404, the webhook gives 503, and `/dev/end-subscription` asks Stripe for nothing.
+  - No secrets: today's "coming soon" pages, and `/account` gives 404.
+- [ ] **Step 2: Run** `npm test -- sales stripe`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Only `/premium/start`, `POST /premium/checkout` and the offer on `/premium` ask `salesOn`. Everything else that asks it today asks `membersOn`. While closed, no page says Premium is "coming soon", and the link on the front page reads "About Premium". Add `"PREMIUM_SALES": "open"` to `wrangler.jsonc` with a comment saying what `"closed"` does.
+- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [ ] **Step 5: Commit** as `feat: close new sales without locking out members`.
+
+---
+
 ### Task 13: Change card, pay a failed bill, and remove the portal
 
 **Files:**
@@ -693,7 +722,7 @@ it("asks Stripe for exactly what the page showed", async () => {
 - [ ] **Step 2: Run** `npm test -- dev`. Expected: FAIL.
 - [ ] **Step 3: Implement** the routes and one plain page with both forms.
 - [ ] **Step 4: Fix the release order.** `deploy` updates the database, then publishes. `deploy:first` publishes, then updates the database, for the very first release only. Add `stripe:listen`, which forwards exactly `WEBHOOK_EVENTS` to `localhost:8787/stripe/webhook`. Add `SITE_URL` to `wrangler.jsonc`.
-- [ ] **Step 5: Update the README:** the features table, `deploy:first`, the new files, and "Sell Premium" steps for the sandbox and then live. Cover the setup script, webhook address, events and API version, then each Dashboard-only setting in "Stripe setup": payment methods (check Google Pay is on, in both the sandbox and live: it was off in the owner's sandbox), retries, emails (linking to `/account`), card statement name, branding, Adaptive Pricing off, and the one-subscription limit redirecting to `/account`. For live, register the site's address so Apple Pay, Google Pay and Link appear in the form, and add tax threshold monitoring (head office address and product tax category; it doesn't cover Australia, the home country) and automatic card updates. Add the owner's launch checklist from "Before charging real customers". Note that deleting a test clock deletes its customer, so use a new email address afterwards.
+- [ ] **Step 5: Update the README:** the features table, `deploy:first`, the new files, and "Sell Premium" steps for the sandbox and then live. Cover the setup script, webhook address, events and API version, then each Dashboard-only setting in "Stripe setup": payment methods (check Google Pay is on, in both the sandbox and live: it was off in the owner's sandbox), retries, emails (linking to `/account`), card statement name, branding, Adaptive Pricing off, and the one-subscription limit redirecting to `/account`. For live, register the site's address so Apple Pay, Google Pay and Link appear in the form, and add tax threshold monitoring (head office address and product tax category; it doesn't cover Australia, the home country) and automatic card updates. Explain how to close new sales in a hurry, that `npm run deploy` puts back the value in `wrangler.jsonc`, and why not to remove the secrets instead. Add the owner's launch checklist from "Before charging real customers". Note that deleting a test clock deletes its customer, so use a new email address afterwards.
 - [ ] **Step 6: Run** `npm test && npm run check`. Expected: PASS.
 - [ ] **Step 7: Commit** as `docs: explain Stripe setup and releases`.
 
@@ -709,6 +738,7 @@ Needs the owner's Stripe sandbox. Follow the new README from the start, so this 
 - [ ] **Cancel while a payment is failing:** move the clock forward another 3 weeks and confirm no further charge was attempted.
 - [ ] **One-subscription limit:** confirm whether Stripe's own setting blocks a second subscription during a trial.
 - [ ] **Stripe's trial reminder:** check whether it arrives from the sandbox. If not, describe it in the demo.
+- [ ] **Close sales:** set `PREMIUM_SALES` to `"closed"`. Confirm a new person can't buy, a member can still cancel and switch, and a renewal still reaches Llama.
 - [ ] **Sales off:** remove the secrets and confirm today's "coming soon" pages return.
 - [ ] **Commit** any fixes, each with a test that failed first.
 
