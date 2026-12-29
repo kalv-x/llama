@@ -194,7 +194,7 @@ describe("the offer", () => {
 
   it("explains AI plans with the limits that the site keeps to", async () => {
     expect((await visit("/premium?feature=plans")).text)
-      .toContain(`More AI plans is part of Premium. Get ${PLANS_PER_USER_PER_DAY} a day instead of ${FREE_PLANS_PER_MONTH} a month.`);
+      .toContain(`Get Llama Premium Paying from Australia New Zealand Singapore Change Premium includes ${PLANS_PER_USER_PER_DAY} AI plans a day, instead of ${FREE_PLANS_PER_MONTH} a month. Premium`);
   });
 
   it("carries nobody else's trip", async () => {
@@ -338,7 +338,15 @@ describe("someone who already has a subscription", () => {
     expect(page.text).toContain("You're on Premium");
   });
 
-  it.each(["past_due", "unpaid", "paused"])("(%s) is told about the payment instead", async (status) => {
+  it("(paused) is told so, without blaming a payment", async () => {
+    await subscriber({ status: "paused" });
+    const page = await visit("/premium");
+    expectMember(page);
+    expect(page.text).toContain("Premium is paused.");
+    expect(page.text).not.toMatch(/payment|You're on Premium/);
+  });
+
+  it.each(["past_due", "unpaid"])("(%s) is told about the payment instead", async (status) => {
     await subscriber({ status });
     const page = await visit("/premium");
     expectMember(page);

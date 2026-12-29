@@ -24,7 +24,7 @@ const busy = (html: string) => popupOf(html).match(/data-pay-busy="([^"]*)"/)?.[
 const button = ({ owed = "", quiet = true, popup = true } = {}) => `${FORM}${popup ? ' data-pay="true"' : ""}><input type="hidden" name="owed" value="${owed}"/>`
   + `<button class="${quiet ? "button quiet small" : "button small"}">Change card</button></form>`;
 const OWING = "Card changed, but a payment is still due.";
-const PARTLY = "Card changed and a payment made, but you still owe more.";
+const PARTLY = "Card changed and a payment made, but another is still due.";
 const REPLACED = "You've added a newer card since then, so nothing has changed.";
 const AMOUNT_CHANGED = "What you owe has changed. Check it below, then change your card.";
 const NOTHING_OWED = "You don't owe anything now, so your card wasn't changed.";
@@ -33,12 +33,12 @@ const ONLY_CARD = "We can't check what you owe right now. You won't be charged w
 const CHANGED = "Card changed.";
 const PAID = "Card changed and payment made.";
 const DECLINED = "Card changed, but we couldn't charge it, so your payment is still due. Try another card.";
-const UNKNOWN = "We couldn't check if that went through. Look at your card and plan again in a minute.";
+const UNKNOWN = "We couldn't check if that went through. Check your card and plan in a minute, and try again if they're wrong.";
 const NOT_OPENED = "We couldn't open the card form. Try again in a minute.";
 const FAILED = "We couldn't take your A$59 payment. Change your card and we'll try again.";
 const FAILED_UNREAD = "We couldn't take your payment. Change your card to keep Premium.";
 /** What the page says the new card will be charged, for a member whose plan is paid up. */
-const owes = (amount: string) => `You owe ${amount}. Change your card and we'll charge the new one.`;
+const owes = (amount: string) => `You owe ${amount}. Change your card to pay it.`;
 const [CARD_CHANGED, CARD_PAID, CARD_DECLINED, CARD_UNKNOWN, CARD_NOT_OPENED, CARD_PARTLY, CARD_REPLACED, CARD_AMOUNT_CHANGED] =
   ["changed", "paid", "declined", "unknown", "not-opened", "partly-paid", "replaced", "amount-changed"].map((how) => `/account?change=card-${how}`);
 
@@ -492,7 +492,7 @@ describe("what the page showed is all that is paid", () => {
     const page = await visit(back);
     expect(page.main).toContain(`<p class="notice" role="status">${NOTHING_OWED}</p>`);
     expect(page.text).toContain("Plan Yearly A$59 a year Next payment");
-    expect(page.text).not.toMatch(/has changed|below|gone through/);
+    expect(page.text).not.toMatch(/has changed|below|goes through/);
   });
 
   it("doesn't point to an amount that the page can't show", async () => {
@@ -675,7 +675,7 @@ describe("when Stripe's answer isn't clear", () => {
     expect(cardsInUse(subscription)).toEqual([card.id, card.id]);
     const page = await visit(back);
     expect(page.text).toContain(UNKNOWN);
-    expect(page.text).not.toMatch(/nothing|wasn't charged/i);
+    expect(page.text).not.toMatch(/nothing|wasn't changed|won't be charged/i);
     expectLogged(bill.id, String(status));
   });
 
@@ -798,7 +798,7 @@ describe("the Account page", () => {
     await member({ status, ...o });
     const { main, html } = await visit("/account");
     expect(main.split("Change card</button>")).toHaveLength(2);
-    expect(main).toContain(button({ quiet: !["past_due", "unpaid", "paused"].includes(status) }));
+    expect(main).toContain(button({ quiet: !["past_due", "unpaid"].includes(status) }));
     expect(html).toContain('<script src="/pay.js" defer=""></script>');
     const [security, opener] = await policy();
     expect(security).toContain("script-src 'self' https://js.stripe.com");
@@ -897,10 +897,10 @@ describe("the Account page", () => {
   it("has no bill to lead to otherwise", async () => {
     const subscription = await member();
     stripe.addDraft(subscription, 5900);
-    expect((await visit("/account")).main).not.toMatch(/Approve or pay|you owe/);
+    expect((await visit("/account")).main).not.toMatch(/Approve or pay|you owe|couldn't take your A\$/i);
     subscription.status = "past_due";
     openBill({ ...subscription, id: undefined });
-    expect((await visit("/account?updated=1")).main).not.toMatch(/Approve or pay|you owe/);
+    expect((await visit("/account?updated=1")).main).not.toMatch(/Approve or pay|you owe|couldn't take your A\$/i);
   });
 
   it("still offers it if there's no card on file, or it can't be shown", async () => {

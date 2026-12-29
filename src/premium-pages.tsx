@@ -64,7 +64,7 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
       <div class="plans premium-first">
         <section class="plan-premium">
           <h2>Premium</h2>
-          {state.kind !== "offer" ? <Member failed={state.kind === "failed"} />
+          {state.kind !== "offer" ? <Member failed={state.kind === "failed"} paused={billing?.status === "paused"} />
             : closed ? <Closed />
             : country ? <Offer signedIn={site.user !== null} trial={state.trial} country={country} choices={choices} popup={Boolean(popupKey)} />
             : <NotSoldHere choices={choices} />}
@@ -88,11 +88,11 @@ const ChangeCountry = ({ country, choices }: { country: CountryCode; choices: Ch
 );
 
 /** What takes the place of the offer for someone who has a subscription. */
-const Member = ({ failed }: { failed: boolean }) => (
+const Member = ({ failed, paused }: { failed: boolean; paused: boolean }) => (
   <>
-    <p class="lead">{failed ? "There's a problem with your payment." : "You're on Premium."}</p>
+    <p class="lead">{paused ? "Premium is paused." : failed ? "There's a problem with your payment." : "You're on Premium."}</p>
     <PremiumList />
-    <a class="button" href="/account">{failed ? "Fix it in your account" : "Go to your account"}</a>
+    <a class="button" href="/account">{failed && !paused ? "Fix it in your account" : "Go to your account"}</a>
   </>
 );
 

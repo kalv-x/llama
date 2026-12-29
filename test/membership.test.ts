@@ -14,9 +14,11 @@ const LIST = "/v1/subscriptions";
 const CANCEL_LINK = '<a href="/account/cancel">Cancel Premium</a>';
 const KEEP_FORM = '<form method="post" action="/account/keep"><button class="button small">Keep Premium</button></form>';
 const CANCELLED = "Premium cancelled. You won't be charged again.";
+/** Someone on a trial has never been charged. */
+const CANCELLED_TRIAL = "Premium cancelled. You won't be charged.";
 const KEPT = "You're keeping Premium.";
 const UNCHANGED = "There was nothing to change.";
-const FAILED = "That didn't work, so nothing has changed.";
+const FAILED = "That didn't work. Nothing has changed.";
 const SWITCH_REMOVED = "We couldn't cancel Premium, but your plan change was called off. Try again in a minute.";
 const UNKNOWN = "We couldn't check if that went through. Check again in a minute.";
 const PARTLY = "Not everything is cancelled, so you could still be charged.";
@@ -79,7 +81,7 @@ describe("cancelling", () => {
     const back = await cancel();
     expect(changes()).toEqual([`POST subscriptions/${id} cancel_at_period_end=true`]);
     const page = await visit(back);
-    expect(page.main).toContain(`<p class="notice" role="status">${CANCELLED}</p>`);
+    expect(page.main).toContain(`<p class="notice" role="status">${status === "trialing" ? CANCELLED_TRIAL : CANCELLED}</p>`);
     expect(page.text).toContain(ends);
     expect(page.main).toContain(KEEP_FORM);
     expect(page.main).not.toContain("/account/cancel");
@@ -227,9 +229,9 @@ describe("the page that confirms cancelling", () => {
     ["where they live (SG)", { periodEnd: Date.UTC(2027, 0, 4, 14) / 1000 }, "SG", ["until 4 January."]],
     ["a failed payment", { status: "past_due" }, "AU",
       ["We couldn't take your last payment, so Premium ends today. We won't try your card again."]],
-    ...["unpaid", "paused"].map((status) => [`someone who has already lost Premium (${status})`, { status }, "AU",
-      ["We couldn't take your last payment, so your subscription ends today. We won't try your card again."]] as
-      [string, Record<string, unknown>, CountryCode, string[]]),
+    ["someone who has already lost Premium", { status: "unpaid" }, "AU",
+      ["We couldn't take your last payment, so your subscription ends today. We won't try your card again."]],
+    ["someone who is paused", { status: "paused" }, "AU", ["Cancel Premium? Your subscription ends today. You won't be charged again. Your trips"]],
   ])("says what happens for %s", async (_, o, country, expected) => {
     await subscriber(o, country);
     const page = await visit("/account/cancel");
@@ -584,7 +586,7 @@ describe("what the page says after a change", () => {
 
   it("nothing if it's no longer so, such as from an old address", async () => {
     await subscriber();
-    expect((await visit("/account?change=cancelled")).text).not.toContain("cancelled");
+    expect((await visit("/account?change=cancelled")).text).not.toMatch(/cancelled/i);
     expect((await visit("/account?change=kept")).text).toContain("Plan Yearly");
     const ana = await signIn("ana@example.com");
     for (const change of ["cancelled", "kept"]) {
@@ -739,7 +741,7 @@ describe("the card and receipts", () => {
       created: seconds(2026, 0, 3), paid_at: seconds(2026, 0, 4, 14),
     });
     const { main, text } = await visit("/account");
-    expect(text).toContain("Receipts Date For Amount Receipt 5 January 2026 Premium S$12.50 Download receipt for 5 January 2026");
+    expect(text).toContain("Receipts Date For Amount Receipt 5 January 2026 Premium S$12.50 Download Premium receipt for 5 January 2026");
     expect(main).toMatch(/<a href="https:\/\/pay\.stripe\.com\/invoice\/acct_fake\/in_1\/pdf"><svg[^>]*aria-hidden="true".*?<\/svg>Download/);
   });
 
@@ -759,13 +761,13 @@ describe("the card and receipts", () => {
     await subscriber();
     stripe.addInvoice({ customer: customer().id, amount_paid: 1200, lines: { object: "list", has_more: false, data } });
     expect((await membershipDetails(env, await row()))!.receipts.map((r) => r.what)).toEqual([expected]);
-    expect((await visit("/account")).text).toContain(`29 December 2026 ${expected} A$12 Download`);
+    expect((await visit("/account")).text).toContain(`29 December 2026 ${expected} A$12 Download ${expected} receipt for 29 December 2026`);
   });
 
   it("shows the year however recent the payment was", async () => {
     await subscriber();
     stripe.addInvoice({ customer: customer().id, amount_paid: 5900 });
-    expect((await visit("/account")).text).toContain("29 December 2026 Premium A$59 Download receipt for 29 December 2026");
+    expect((await visit("/account")).text).toContain("29 December 2026 Premium A$59 Download Premium receipt for 29 December 2026");
   });
 
   it("lists the last 12 that took money, newest first, and nobody else's", async () => {
@@ -783,6 +785,14 @@ describe("the card and receipts", () => {
     expect(receipts[0]).toMatchObject({ currency: "aud", date: Date.UTC(2026, 1, 5) });
   });
 
+  it("keeps the receipts a table for screen readers, however it's laid out", async () => {
+    await subscriber();
+    stripe.addInvoice({ customer: customer().id, amount_paid: 5900 });
+    const table = (await visit("/account")).main.match(/<table.*<\/table>/s)![0];
+    const roles = (name: string) => table.match(new RegExp(` role="${name}"`, "g"))?.length;
+    expect(["table", "row", "columnheader", "cell"].map(roles)).toEqual([1, 2, 4, 4]);
+  });
+
   it("says there are none yet during a trial", async () => {
     await subscriber({ status: "trialing", periodEnd: IN_A_WEEK });
     stripe.addInvoice({ customer: customer().id, amount_paid: 0 });
@@ -796,7 +806,7 @@ describe("the card and receipts", () => {
     customer().invoice_settings.default_payment_method = "pm_visa";
     stripe.addInvoice({ customer: customer().id, amount_paid: 5900 });
     const page = await visit("/account");
-    expect(page.text).toContain("Download receipt for 29 December 2026");
+    expect(page.text).toContain("Download Premium receipt for 29 December 2026");
     expect(page.text).toContain("Card No card in use.");
     expect(page.main).not.toMatch(/Visa|4242/);
   });

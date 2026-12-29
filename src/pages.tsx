@@ -141,7 +141,7 @@ function Days({ dates, plan, place, trip, premium }: {
 }
 
 /** A Premium feature as a free user sees it: visible, marked, and explained when clicked. */
-const Locked = ({ feature, trip }: { feature: Feature; trip: Trip }) => (
+const Locked = ({ feature, trip }: { feature: Exclude<Feature, "plans">; trip: Trip }) => (
   <a class="locked" href={`/premium?feature=${feature}&trip=${trip.id}`}>
     <span class="name">{PREMIUM_FEATURES[feature].name}</span> <span class="tag">Premium</span>
   </a>
@@ -225,7 +225,9 @@ export const PricingPage = ({ site }: { site: Site }) => (
 
 /** Explains the locked feature that someone came from. */
 export const FeaturePitch = ({ feature }: { feature: Feature }) => (
-  <p class="lead"><strong>{PREMIUM_FEATURES[feature].name}</strong> is part of Premium. {PREMIUM_FEATURES[feature].pitch}</p>
+  <p class="lead">
+    {feature !== "plans" && <><strong>{PREMIUM_FEATURES[feature].name}</strong> is part of Premium. </>}{PREMIUM_FEATURES[feature].pitch}
+  </p>
 );
 
 /** What /premium shows while Premium isn't sold. */

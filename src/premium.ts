@@ -26,7 +26,8 @@ export const PREMIUM_FEATURES = {
   maps: { name: "Open in Google Maps", pitch: "Send each day's stops to Google Maps, ready for directions." },
   route: { name: "Optimise route", pitch: "Put each day's stops in the order that means the least travelling." },
   offline: { name: "Save offline", pitch: "Keep your whole trip on your phone for when there's no signal." },
-  plans: { name: "More AI plans", pitch: `Get ${PLANS_PER_USER_PER_DAY} a day instead of ${FREE_PLANS_PER_MONTH} a month.` },
+  // Has no button of its own on a trip, so no name.
+  plans: { pitch: `Premium includes ${PLANS_PER_USER_PER_DAY} AI plans a day, instead of ${FREE_PLANS_PER_MONTH} a month.` },
 } as const;
 export type Feature = keyof typeof PREMIUM_FEATURES;
 export const isFeature = (value: string | undefined): value is Feature => !!value && Object.hasOwn(PREMIUM_FEATURES, value);

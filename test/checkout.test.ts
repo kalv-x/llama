@@ -1013,7 +1013,7 @@ describe("the welcome page", () => {
   it("says when the next payment is if there was no trial", async () => {
     const text = await welcome({}, "active");
     expect(text).toContain("You're on Premium A$59 a year. Your next payment is on 30 December 2027. Google Maps");
-    expect(text).not.toContain("trial");
+    expect(text).not.toMatch(/trial|Free until/);
   });
 
   it("says what they can use now and what is still to come, and leads only to what works", async () => {
@@ -1041,7 +1041,7 @@ describe("the welcome page", () => {
   ])("promises nothing about charges to someone who has since %s", async (_, status, change, expected) => {
     const text = await welcome({}, status, (s) => void Object.assign(s, change));
     expect(text).toContain(expected);
-    expect(text).not.toMatch(/charged|next payment|A\$|switch plan/);
+    expect(text).not.toMatch(/charged|next payment|Free until|A\$|switch plan/);
   });
 
   it.each([["trialing", "Free until 6 January."], ["active", "Your next payment is on 30 December 2027."]])(

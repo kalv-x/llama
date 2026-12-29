@@ -17,8 +17,10 @@ export type SwitchQuote = {
   to: PlanName; when: "now" | "trial" | "period_end";
   /** What the new plan costs each time. */
   amount: number; currency: Currency;
-  /** What is charged today, and the credit for time not used that has been taken off. */
-  dueNow: number; credit: number;
+  /** What is charged today. It's the amount, less both kinds of credit, plus what is left of them. */
+  dueNow: number;
+  /** Credit for time not used, and what they already have on their account. */
+  credit: number; accountCredit: number;
   /** Credit they'd still have after that, which comes off the next charge. */
   creditLeft: number;
   /** When it was worked out. */
@@ -77,19 +79,19 @@ async function workOut(stripe: Stripe, { billing, subscriptions }: Synced, to: P
     const quote = { to, amount: price.amount, currency: country.currency, at };
     if (status === "trialing" || to === "monthly") {
       const when = status === "trialing" ? "trial" : "period_end";
-      return { main, priceId: price.id, quote: { ...quote, when, dueNow: 0, credit: 0, creditLeft: 0, startsAt: periodEnd } };
+      return { main, priceId: price.id, quote: { ...quote, when, dueNow: 0, credit: 0, accountCredit: 0, creditLeft: 0, startsAt: periodEnd } };
     }
 
-    const { amount_due: due, lines, total, starting_balance: balance } = await stripe.invoices.createPreview({
+    const { amount_due: dueNow, lines, total, starting_balance: balance } = await stripe.invoices.createPreview({
       subscription: main.id, subscription_details: paidSwitch(main.itemId, price.id),
     });
-    const credit = lines.data.reduce((sum, { amount }) => sum - Math.min(amount, 0), 0), dueNow = Math.max(due, 0);
-    const most = Math.max(price.amount - credit, 0);
-    // Such as money they owe from before. The page couldn't say what it's for.
-    if (dueNow > most) return refuse(`Stripe would charge ${dueNow} ${currency} instead of ${most}`);
+    const credit = lines.data.reduce((sum, { amount }) => sum - Math.min(amount, 0), 0);
     // Stripe counts credit as a balance below zero.
-    const creditLeft = Math.max(-(balance + total), 0);
-    return { main, priceId: price.id, quote: { ...quote, when: "now", dueNow, credit, creditLeft, startsAt: at } };
+    const accountCredit = Math.max(-balance, 0), creditLeft = Math.max(-(balance + total), 0);
+    const shown = price.amount - credit - accountCredit + creditLeft;
+    // Such as money they owe from before, or a few cents that Stripe leaves for the next bill. The page couldn't explain it.
+    if (dueNow !== shown) return refuse(`Stripe would charge ${dueNow} ${currency}, but what the page shows would add up to ${shown}`);
+    return { main, priceId: price.id, quote: { ...quote, when: "now", dueNow, credit, accountCredit, creditLeft, startsAt: at } };
   } catch (error) {
     logFor(customer, `A switch to ${to} couldn't be worked out`, error);
     return "failed";

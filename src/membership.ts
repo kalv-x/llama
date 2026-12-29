@@ -293,8 +293,10 @@ export type MembershipDetails = {
   /** Null if there is none to show. */
   card: Card | null;
   receipts: { date: number; /** Such as "Yearly plan". */ what: string; amount: number; currency: string; url: string }[];
-  /** What Stripe will add to their next bill. Below zero, it's credit that comes off it. Null if that isn't known. */
+  /** What Stripe will add to the next bill it makes. Below zero, it's credit that comes off it. Null if that isn't known. */
   balance: number | null;
+  /** A bill for their subscription that Stripe has made and will charge within the hour. Null if there is none. */
+  dueNow: { amount: number; currency: string } | null;
   /** Whether a payment for their subscription hasn't gone through yet. */
   billDue: boolean;
   /** What they owe for it on bills that can be paid now, newest first. Null if nothing. */
@@ -335,10 +337,14 @@ async function readDetails(
     // By customer, so that people who have left keep theirs. More than are shown, because free ones are left out.
     stripe.invoices.list({ customer, limit: 100 }),
   ]);
-  const due = invoices.filter((invoice) => {
+  const own = invoices.filter((invoice) => {
     const whose = invoice.parent?.subscription_details?.subscription;
-    return isDue(invoice) && whose && idOf(whose) === subscription;
+    return whose && idOf(whose) === subscription;
   });
+  const due = own.filter(isDue);
+  // Stripe leaves some drafts alone, such as those it makes while a subscription is unpaid.
+  const drafts = own.filter((invoice) => invoice.status === "draft"), soon = drafts.filter((invoice) => isDue(invoice) && invoice.auto_advance);
+  const dueNow = soon.length === 0 ? null : { amount: soon.reduce((sum, invoice) => sum + invoice.amount_due, 0), currency: soon[0].currency };
   // Newest first, as Stripe lists them. A draft can't be paid until Stripe has finished it.
   const open = due.filter((invoice) => invoice.status === "open");
   const owed = open.length === 0 ? null : {
@@ -356,7 +362,11 @@ async function readDetails(
       amount: invoice.amount_paid, currency: invoice.currency, url: invoice.invoice_pdf,
     };
   });
-  return { card, balance, billDue: due.length > 0, owed, receipts: receipts.sort((a, b) => b.date - a.date).slice(0, MOST_RECEIPTS) };
+  return {
+    card, billDue: due.length > 0, dueNow, owed, receipts: receipts.sort((a, b) => b.date - a.date).slice(0, MOST_RECEIPTS),
+    // Stripe only takes it off a draft once that is finished, so what will be left for the next bill isn't known yet.
+    balance: drafts.some((invoice) => invoice.total > 0) ? null : balance,
+  };
 }
 
 /** Which plan a payment was for, going by how long the time it paid for lasts. Only "Premium" if that doesn't tell. */

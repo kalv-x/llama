@@ -75,6 +75,9 @@ function nest(params: URLSearchParams): Obj {
 
 const now = () => Math.floor(Date.now() / 1000);
 
+/** Less than this isn't charged, but added to the next bill. The same number in each currency Llama uses. */
+const MINIMUM = 50;
+
 function catalogue() {
   const products: Obj[] = [{
     id: "prod_llama", object: "product", active: true, name: "Llama Premium", tax_code: "txcd_10103000",
@@ -254,9 +257,10 @@ export function fakeStripe(): FakeStripe {
     const left = Math.min((end - now()) / (end - start), 1);
     const credit = prorated ? Math.round(amountOf(old.id, subscription.currency) * left) : 0;
     const starting_balance = byId(fake.customers, subscription.customer, "customer").balance ?? 0;
+    const due = amount - credit + starting_balance;
     return {
       id: newId("upcoming_in"), object: "invoice", status: "draft", customer: subscription.customer, currency: subscription.currency,
-      total: amount - credit, starting_balance, amount_due: Math.max(0, amount - credit + starting_balance),
+      total: amount - credit, starting_balance, amount_due: due < MINIMUM ? 0 : due,
       lines: { object: "list", has_more: false, data: [...(credit ? [{ amount: -credit }] : []), { amount }] },
     };
   }
@@ -279,12 +283,12 @@ export function fakeStripe(): FakeStripe {
       const total = prorated ? amount - paid + used : amount, owed = total + (customer.balance ?? 0);
       const { cardProblem: problem } = fake;
       if (owed > 0 && problem) refuseCard(problem);
-      customer.balance = Math.min(owed, 0);
+      customer.balance = owed < MINIMUM ? owed : 0;
       const renews = new Date(now() * 1000);
       if (price.recurring.interval === "year") renews.setUTCFullYear(renews.getUTCFullYear() + 1);
       else renews.setUTCMonth(renews.getUTCMonth() + 1);
       Object.assign(item, { current_period_start: now(), current_period_end: renews.getTime() / 1000 });
-      const amount_due = Math.max(owed, 0);
+      const amount_due = owed < MINIMUM ? 0 : owed;
       fake.addInvoice({
         customer: customer.id, subscription: subscription.id, currency: subscription.currency, total, amount_due, amount_paid: amount_due,
         lines: { object: "list", has_more: false, data: [
