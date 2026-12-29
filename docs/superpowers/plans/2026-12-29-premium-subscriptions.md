@@ -562,10 +562,10 @@ it("asks Stripe for exactly what the page showed", async () => {
   - Routes `GET` and `POST /account/switch`, `POST /account/keep-yearly`
 
 - [ ] **Step 1: Write the failing tests**
-  - Monthly to yearly: the page says "You'll pay NZ$60 today: NZ$75 for a year from today, less NZ$15 for the rest of this month." The change sends the yearly price, `proration_behavior: "always_invoice"`, `billing_cycle_anchor: { type: "now" }`, `payment_behavior: "error_if_incomplete"` and the same `proration_date` as the preview.
+  - Monthly to yearly: the page says "You'll pay NZ$60 today: NZ$75 for a year from today, less NZ$15 for the rest of this month." The change sends the yearly price, `proration_behavior: "always_invoice"`, `billing_cycle_anchor: { type: "now" }`, and `payment_behavior: "error_if_incomplete"`. It sends no `proration_date`: Stripe refuses one with a new billing date.
   - During a trial, either way: the page says nothing is charged today and gives the first charge and its date. The change sends only the new price and `proration_behavior: "none"`, with no billing date.
   - Yearly to monthly: the page gives the date and the monthly price. The change creates a schedule from the subscription, with the current phase kept, then monthly, ending with `release`. "Keep yearly" releases it.
-  - A posted amount that no longer matches, or a page over an hour old, or a time in the future, gives `changed`, shows the new amount and charges nothing.
+  - The amount is worked out again when the button is pressed. The same or less goes ahead. More, even by a cent, or a page over an hour old, or a time in the future, gives `changed`, shows the new amount and charges nothing.
   - A declined card gives "Your card was declined, so nothing has changed." and the plan stays the same. A payment needing approval sends them to that bill's page at Stripe.
   - Not offered, and refused if posted: to the plan they already have, while cancelling, with a switch waiting, after a failed payment, while any bill for the subscription is still due (such as the hour after a renewal), or without a membership.
   - An old-price subscriber is quoted today's price for the other plan, in their own currency. If Stripe's price differs from `COUNTRIES`, the switch is refused and logged.

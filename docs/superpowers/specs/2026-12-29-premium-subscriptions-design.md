@@ -149,10 +149,10 @@ Each of these was tried in the owner's sandbox on 29 December 2026.
 | Cancel with more than one subscription | End all of them, so "You won't be charged again" is true |
 | Change card | Collect the card in the pop-up without charging, then use it for this subscription. If a payment is owed, pay it with the new card |
 
-- **The price confirmed is the price charged.** The confirmation page fixes the moment used for the calculation, and the same moment is sent with the change. If the amount no longer matches, or the page is over an hour old, Llama shows the new amount and asks again.
+- **Nobody pays more than the amount they confirmed.** Stripe works out the credit at the moment of the switch and won't take a fixed moment. So Llama checks the amount again when they press the button. If it's the same or less, it goes ahead. If it's more, even by a cent, or the page is over an hour old, Llama shows the new amount and asks again. The credit falls by about a cent every half hour, so this is rare.
 - **What the cancel page promises is what happens.** If the answer has changed since the page opened, Llama shows the page again. If Stripe can't confirm a change, Llama says so rather than "Nothing has changed".
 - **A declined card changes nothing.** The person keeps their current plan and is told to try another card.
-- **If their bank must approve a payment,** Stripe's page for that one bill opens. This is the only time a member leaves Llama.
+- **If their bank must approve a payment:** a switch isn't made, nothing is charged, and Llama says why. For a failed renewal, Stripe's page for that one bill opens. This is the only time a member leaves Llama.
 - Switching uses today's price in the currency they already pay in. Nobody can change currency while they have a membership.
 
 ### Database
@@ -254,7 +254,7 @@ Decided by the owner. `src/config.ts` holds the list of countries, so adding one
 
 - Set the country from Cloudflare's visitor country, and let people change it. Llama's customers travel, so location alone would get it wrong. If it is unknown, use Australia.
 - For a visitor anywhere else, say "Premium is available in Australia, New Zealand and Singapore for now", with a way to choose one of them if they live there.
-- Checkout requires a billing address. If it is outside the three countries anyway, honour the sale and log it for the owner.
+- Checkout asks only for a card and its country (decided by the owner). A name and street address aren't needed in these countries, and leaving them out makes a small purchase quicker. If the country is outside the three anyway, honour the sale and log it for the owner. Selling somewhere that taxes by address, such as the US, would need more.
 
 This depends on people answering honestly. It limits other sales rather than guaranteeing none.
 
@@ -311,7 +311,7 @@ The README gets step-by-step instructions, for the sandbox and then live:
 - **Name on card statements:** 10 characters or fewer, such as LLAMA, so Stripe can add its "trial over" wording to the first charge.
 - **Branding:** Llama's logo and colours, for the backup payment page, bills and Stripe's emails.
 - **Payment methods:** turn on only cards, Apple Pay, Google Pay and Link. Leave bank debits off (see "Who has Premium").
-- **Name and address:** saved to the Stripe customer at Checkout, for bills and tax threshold monitoring. Llama doesn't store them.
+- **Country:** saved to the Stripe customer at Checkout, for tax threshold monitoring, along with a name or address if a wallet supplies one. Llama doesn't store them.
 - **Link:** on in the payment method settings, for the sandbox and live (decided by the owner). Stripe can't transfer cards saved with Link to another provider. If Llama ever moves, Link subscribers can stay on Stripe while new customers join the new provider, or be asked to enter a card again.
 - **Adaptive Pricing:** off for launch (decided by the owner). It converts prices at the current exchange rate and adds 2–4% for the customer. Llama's set prices already take priority over it in A$, NZ$ and S$, so it would only affect other currencies, which Llama doesn't show or sell in at launch.
 
