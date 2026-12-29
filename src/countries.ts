@@ -1,0 +1,26 @@
+import { COUNTRIES, type CountryCode, type PlanName } from "./config";
+
+export const isCountry = (v: string | undefined): v is CountryCode => v !== undefined && Object.hasOwn(COUNTRIES, v);
+
+export const isPlan = (v: string | undefined): v is PlanName => v === "monthly" || v === "yearly";
+
+/** An amount in cents as people write it, such as A$59 or S$12.50. */
+export function money(amount: number, currency: string): string {
+  const symbol = Object.values(COUNTRIES).find((c) => c.currency === currency)?.symbol ?? `${currency.toUpperCase()} `;
+  return symbol + (amount / 100).toFixed(2).replace(/\.00$/, "");
+}
+
+/** What the yearly plan works out to each month, rounded to a whole dollar. */
+export const perMonth = (c: CountryCode) =>
+  money(Math.round(COUNTRIES[c].yearly / 12 / 100) * 100, COUNTRIES[c].currency);
+
+/** The percentage saved by paying yearly instead of twelve months. */
+export const saving = (c: CountryCode) => Math.round((1 - COUNTRIES[c].yearly / (COUNTRIES[c].monthly * 12)) * 100);
+
+/** The country to show prices for: their choice, else their location. Null means Premium isn't sold there. */
+export function visitorCountry(chosen: string | undefined, header: string | undefined): CountryCode | null {
+  if (isCountry(chosen)) return chosen;
+  if (isCountry(header)) return header;
+  // Cloudflare sends XX when it can't tell and T1 for Tor.
+  return !header || header === "XX" || header === "T1" ? "AU" : null;
+}

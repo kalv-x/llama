@@ -29,6 +29,21 @@ export const CODES_PER_EMAIL_PER_HOUR = 5;
 export const CODES_PER_IP_PER_HOUR = 30;
 export const SESSION_LIFETIME = 30 * DAY;
 
+export type PlanName = "monthly" | "yearly";
+export type CountryCode = "AU" | "NZ" | "SG";
+export type Currency = "aud" | "nzd" | "sgd";
+
+export const TRIAL_DAYS = 7;
+
+/** Where Premium is sold. Prices are in cents and include tax. */
+export const COUNTRIES: Record<CountryCode, {
+  name: string; currency: Currency; symbol: string; monthly: number; yearly: number; timeZone: string;
+}> = {
+  AU: { name: "Australia", currency: "aud", symbol: "A$", monthly: 1200, yearly: 5900, timeZone: "Australia/Sydney" },
+  NZ: { name: "New Zealand", currency: "nzd", symbol: "NZ$", monthly: 1500, yearly: 7500, timeZone: "Pacific/Auckland" },
+  SG: { name: "Singapore", currency: "sgd", symbol: "S$", monthly: 1000, yearly: 5000, timeZone: "Asia/Singapore" },
+};
+
 export const PRICE = { monthly: "A$12", yearly: "A$59", yearlyPerMonth: "A$5", trialDays: 7 };
 
 export const isDev = (env: Env) => env.DEV_MODE === "true";

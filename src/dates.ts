@@ -33,4 +33,10 @@ export function dateRange(start: string, end: string): string {
     : `${fullDate(start)} to ${fullDate(end)}`;
 }
 
+/** A moment as the date where the customer is. The year only shows when it is far enough off to be unclear. */
+export function localDate(ms: number, timeZone: string, now = Date.now()): string {
+  const year = ms - now > 180 * DAY ? "numeric" : undefined;
+  return new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", year, timeZone }).format(ms);
+}
+
 export const daysLabel = (n: number) => (n === 1 ? "1 day" : `${n} days`);
