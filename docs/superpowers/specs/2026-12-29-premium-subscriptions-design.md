@@ -66,17 +66,7 @@ Card details still go only to Stripe. The same Checkout Sessions are used as bef
 
 One page at `/premium`. `/pricing` leads there, and the header link says "Premium".
 
-```
-Get Llama Premium                  Paying from: Australia (change)
-
- Free            |  Premium
- A$0             |  (•) Yearly   A$59 a year    Save 59%
- • 5 AI plans    |      Free until 5 January, then A$59 a year
-   a month       |  ( ) Monthly  A$12 a month
- • ...           |      Free until 5 January, then A$12 a month
-                 |  • Unlimited AI plans  • Google Maps  • ...
- [Plan a trip]   |  [Start 7-day free trial]
-```
+The screens are drawn in [docs/design/premium-screens.html](../../design/premium-screens.html), which the owner approved at Stop 3. Exact wording is under "Wording" below.
 
 | Who is looking | What they see |
 |---|---|
@@ -85,13 +75,16 @@ Get Llama Premium                  Paying from: Australia (change)
 | Subscribed before | The same offer without the trial: "Subscribe", charged today |
 | Has a membership | "You're on Premium", with a link to their account, and no way to buy again |
 
-- Each plan's terms sit beside its option, so they always match the choice.
+- Each option shows its price once. One line under the button says when they first pay.
 - If someone arrives from a locked feature on a trip, explain that feature and return them to that trip after paying.
 - Changing country reloads the page with that country's prices.
 
 ### The payment pop-up
 
-- It opens over the page and shows the plan, what is due today, the first charge date and Stripe's form. On a phone it fills the screen.
+- It opens over the page and shows the price, when they first pay, and the card fields. On a phone it fills the screen.
+- **Stripe provides the card fields; Llama provides everything else,** including the button and every word around it (`ui_mode: elements`). Llama first used Stripe's pre-built form, which showed "Total due 0.00" when saving a card and pre-ticked saving it to Link.
+- **Card comes first. Link, Apple Pay and Google Pay are separate buttons below it,** shown only where they work. Nobody's card is saved to Link unless they choose Link.
+- **It never opens blank.** An outline of the form shows straight away. Llama asks Stripe its questions at the same time where the order doesn't matter, and Stripe's fields start loading before the answers are back.
 - Closing it changes nothing. The country and plan stay selected.
 - After paying, they go to the trip they came from or a short welcome.
 - Without JavaScript, or if the form can't load, the same button uses Stripe's full payment page. Nobody is left unable to pay.
@@ -99,15 +92,7 @@ Get Llama Premium                  Paying from: Australia (change)
 
 ### Account
 
-The header's "Sign out" becomes an **Account** menu with "Account" and "Sign out". `/account` shows their email and their membership:
-
-```
-Account
- Premium, yearly     A$59 a year, renews 5 January 2028
- [Switch to monthly]   [Cancel Premium]
- Card    Visa ending 4242                  [Change card]
- Receipts    5 Jan 2027   A$59             [Download]
-```
+The header's "Sign out" becomes an **Account** menu with "Account" and "Sign out". `/account` shows their email and their membership. It has three panels: the membership, the card (with its logo, last 4 digits and expiry date) and receipts in a table.
 
 | Membership | What they see | What they can do |
 |---|---|---|
@@ -124,9 +109,43 @@ Account
 - The card and receipts are read from Stripe when the page opens, and aren't stored. If Stripe can't be reached, the rest of the page still works.
 - Receipts are the last 12 payments, as Stripe's PDF files. Free trials don't produce one.
 
+### After subscribing
+
+"You're on Premium", when the next payment is and how much, then four tiles. Two work now and have a button: Google Maps, and 10 AI plans a day. Two say "Coming soon": optimised routes and offline trips. They aren't built, so a new member mustn't be sent to them.
+
+### Wording
+
+Say each thing once, in the fewest plain words. No sentence repeats a price, date or button beside it.
+
+| Where | Wording |
+|---|---|
+| Plan options | "Yearly" with "Save 59%" and "A$59 a year". "Monthly" and "A$12 a month" |
+| Under the button, first time | "Free until 5 January. Cancel any time." |
+| Under the button, subscribed before | "Cancel any time." The button says "Subscribe" |
+| Signed out | "Sign in to start. The free trial is for new members. Cancel any time." |
+| Premium list | Everything in Free. 10 AI plans a day. Google Maps directions. Optimised routes. Offline trips. (No fair use note: the limit is in the list) |
+| Pop-up, trial | "Start your free trial". "Free until 5 January, then A$59 a year." Button: "Start free trial" |
+| Pop-up, paying today | "Subscribe". "Yearly plan, A$59 a year." Button: "Pay A$59" |
+| Pop-up, change card | "Change card", and no sentence. Button: "Save card" |
+| Pop-up, change card with a bill | Button: "Save card and pay A$12" |
+| Account, active | Plan: Yearly, A$59 a year. Next payment: 29 December 2027. The amount is added only if it differs from the plan's price |
+| Account, trial | Tag "Free trial". First payment: 5 January |
+| Account, switching | Plan: Yearly. Next plan: "Monthly, A$12 a month from 29 December 2027" |
+| Account, ending | Tag "Cancelled". Premium ends: 29 December 2027 |
+| Account, failed payment | Tag "Payment failed". "We couldn't take your A$12 payment. Change your card and we'll try again." |
+| Switch to yearly | Rows: Yearly plan A$59. Unused days on your monthly plan −A$12. Pay today A$47. Then "Your next payment is A$59 on 29 December 2027." Buttons: "Pay A$47", "Keep monthly" |
+| Switch during a trial | "You'll pay A$12 a month when your trial ends on 5 January." Button: "Switch to monthly" |
+| Switch to monthly | "Your yearly plan runs until 29 December 2027. After that, you'll pay A$12 a month." Button: "Switch to monthly" |
+| Cancel | "You'll keep Premium until 29 December 2027. You won't be charged again." Then "Your trips stay in your account." |
+| After switching | "You're on the yearly plan." or "You'll move to the monthly plan on 29 December 2027." |
+| After keeping | "You're keeping Premium." or "You're staying on the yearly plan." |
+| After a card change | "Card changed." or "Card changed and payment made." |
+
+Messages about something unclear or unpaid keep saying exactly what is and isn't known. They get shorter, not vaguer.
+
 ## How it works
 
-1. `POST /premium/checkout` receives the plan, the country and the terms shown. It creates a Stripe customer if needed, checks for an existing subscription, then creates a Checkout Session in that country's currency. The pop-up receives what it needs to show Stripe's form (`ui_mode: form`); without JavaScript the browser goes to Stripe's page (`hosted_page`). The subscription carries the person's Llama user ID.
+1. `POST /premium/checkout` receives the plan, the country and the terms shown. It creates a Stripe customer if needed, checks for an existing subscription, then creates a Checkout Session in that country's currency. The pop-up receives what it needs to show Stripe's form (`ui_mode: elements`); without JavaScript the browser goes to Stripe's page (`hosted_page`). The subscription carries the person's Llama user ID.
 2. Stripe returns them to `/premium/welcome` with the session ID. Llama checks that the session is theirs, syncs, then shows the trip they came from or a short welcome.
 3. `POST /stripe/webhook` hears about later changes and runs the same sync.
 4. The Account page changes a membership by asking Stripe directly, then syncs before showing the result.
