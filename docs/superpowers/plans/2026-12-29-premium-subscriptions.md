@@ -15,7 +15,7 @@
 - Prices in minor units: AU `aud` 1200 / 5900, NZ `nzd` 1500 / 7500, SG `sgd` 1000 / 5000 (monthly / yearly). Trial: 7 days, card required, once per account.
 - Stripe API version `2026-12-16.endive`, the one `stripe` 23.4.0 uses. Pin the package exactly (no `^`).
 - Lookup keys `premium_monthly`, `premium_yearly`. Tax code `txcd_10103000`. Prices tax-inclusive, `aud` as default currency.
-- Every Checkout Session sets `subscription_data.billing_mode.type` to `flexible`.
+- Every subscription Checkout Session sets `subscription_data.billing_mode.type` to `flexible`, and `customer_update` to save the name and address to the Stripe customer.
 - Every form works without JavaScript; paying and changing card then use Stripe's own page. No inline scripts or styles (the content security policy blocks them).
 - Members' changes act only on the customer and subscription stored for the signed-in person. Anything that costs money or ends Premium is confirmed on its own page first.
 - Database times are milliseconds since 1970. Stripe's are seconds: convert at the edge, in `billing.ts` only.
@@ -693,7 +693,7 @@ it("asks Stripe for exactly what the page showed", async () => {
 - [ ] **Step 2: Run** `npm test -- dev`. Expected: FAIL.
 - [ ] **Step 3: Implement** the routes and one plain page with both forms.
 - [ ] **Step 4: Fix the release order.** `deploy` updates the database, then publishes. `deploy:first` publishes, then updates the database, for the very first release only. Add `stripe:listen`, which forwards exactly `WEBHOOK_EVENTS` to `localhost:8787/stripe/webhook`. Add `SITE_URL` to `wrangler.jsonc`.
-- [ ] **Step 5: Update the README:** the features table, `deploy:first`, the new files, and "Sell Premium" steps for the sandbox and then live. Cover the setup script, webhook address, events and API version, then each Dashboard-only setting in "Stripe setup": payment methods, retries, emails (linking to `/account`), card statement name, branding, Adaptive Pricing off, and the one-subscription limit redirecting to `/account`. For live, register the site's address so Apple Pay, Google Pay and Link appear in the form, and add tax threshold monitoring (head office address and product tax category; it doesn't cover Australia, the home country) and automatic card updates. Add the owner's launch checklist from "Before charging real customers". Note that deleting a test clock deletes its customer, so use a new email address afterwards.
+- [ ] **Step 5: Update the README:** the features table, `deploy:first`, the new files, and "Sell Premium" steps for the sandbox and then live. Cover the setup script, webhook address, events and API version, then each Dashboard-only setting in "Stripe setup": payment methods (check Google Pay is on, in both the sandbox and live: it was off in the owner's sandbox), retries, emails (linking to `/account`), card statement name, branding, Adaptive Pricing off, and the one-subscription limit redirecting to `/account`. For live, register the site's address so Apple Pay, Google Pay and Link appear in the form, and add tax threshold monitoring (head office address and product tax category; it doesn't cover Australia, the home country) and automatic card updates. Add the owner's launch checklist from "Before charging real customers". Note that deleting a test clock deletes its customer, so use a new email address afterwards.
 - [ ] **Step 6: Run** `npm test && npm run check`. Expected: PASS.
 - [ ] **Step 7: Commit** as `docs: explain Stripe setup and releases`.
 
@@ -703,7 +703,7 @@ it("asks Stripe for exactly what the page showed", async () => {
 
 Needs the owner's Stripe sandbox. Follow the new README from the start, so this tests the instructions too. Record each result here.
 
-- [ ] **Through Checkout:** the first list in the spec's "Testing". Include the traveller check with `test+location_SG@example.com`, and confirm bank debits aren't offered.
+- [ ] **Through Checkout:** the first list in the spec's "Testing". Include the traveller check with `test+location_SG@example.com`, and confirm bank debits aren't offered and Google Pay is, in a browser that has it set up. Confirm the Stripe customer has the name and address entered.
 - [ ] **With test clocks:** the second list, running the email job from `/dev` at matching times.
 - [ ] **Switch monthly to yearly** part way through a month: a full year starts that day at the full yearly price, less credit for the unused month. Repeat during a trial and confirm the trial continues and nothing is charged.
 - [ ] **Cancel while a payment is failing:** move the clock forward another 3 weeks and confirm no further charge was attempted.

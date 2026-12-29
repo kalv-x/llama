@@ -308,6 +308,7 @@ The README gets step-by-step instructions, for the sandbox and then live:
 - **Name on card statements:** 10 characters or fewer, such as LLAMA, so Stripe can add its "trial over" wording to the first charge.
 - **Branding:** Llama's logo and colours, for the backup payment page, bills and Stripe's emails.
 - **Payment methods:** turn on only cards, Apple Pay, Google Pay and Link. Leave bank debits off (see "Who has Premium").
+- **Name and address:** saved to the Stripe customer at Checkout, for bills and tax threshold monitoring. Llama doesn't store them.
 - **Link:** on in the payment method settings, for the sandbox and live (decided by the owner). Stripe can't transfer cards saved with Link to another provider. If Llama ever moves, Link subscribers can stay on Stripe while new customers join the new provider, or be asked to enter a card again.
 - **Adaptive Pricing:** off for launch (decided by the owner). It converts prices at the current exchange rate and adds 2–4% for the customer. Llama's set prices already take priority over it in A$, NZ$ and S$, so it would only affect other currencies, which Llama doesn't show or sell in at launch.
 
