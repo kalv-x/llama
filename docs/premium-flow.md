@@ -1,0 +1,312 @@
+# How Llama Premium works, end to end
+
+A map of what's built, as of 29 December 2026, on the branch `premium-subscriptions`. For the reasons behind it, see the [design](superpowers/specs/2026-12-29-premium-subscriptions-design.md). For the build steps, see the [plan](superpowers/plans/2026-12-29-premium-subscriptions.md).
+
+**Colours in the diagrams**
+
+| Colour | Meaning |
+|---|---|
+| Green | Built and reviewed. The main paths were tried in the Stripe sandbox; rarer ones are covered by automated tests |
+| Yellow | Built, and being fixed right now |
+| Grey, dashed | Planned, not built |
+| Red | Something is refused or goes wrong, and what Llama does about it |
+
+## 1. The whole journey
+
+```mermaid
+flowchart TD
+    V["Visitor"] --> P["/premium<br/>Get Llama Premium"]
+    P --> S{"Signed in?"}
+    S -- No --> L["Sign in with an email code"] --> P2["Back to the same plan,<br/>payment pop-up opens"]
+    S -- Yes --> C["Press Start 7-day free trial<br/>or Subscribe"]
+    P2 --> C
+    C --> K["Safety checks<br/>(diagram 2)"]
+    K --> F["Stripe's form in a pop-up<br/>(diagram 3)"]
+    F --> W["Welcome page,<br/>or back to their trip"]
+    W --> M["Member: Premium features on"]
+    M --> A["/account"]
+    A --> X["Cancel or keep<br/>(diagram 6)"]
+    A --> Y["Switch plan<br/>(diagram 7)"]
+    A --> Z["Change card<br/>(diagram 8)"]
+    A --> R["Card and receipts"]
+    ST["Stripe: renewals, failed payments,<br/>changes"] -- "webhook (diagram 4)" --> M
+
+    classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
+    classDef fixing fill:#fff0b8,stroke:#9a7400,color:#111
+    classDef planned fill:#eeeeee,stroke:#777,stroke-dasharray:5 5,color:#111
+    class V,P,S,L,P2,C,K,F,W,M,A,X,R,ST built
+    class Y fixing
+    class Z planned
+```
+
+## 2. Pressing the button: checks before anyone can pay
+
+The order matters. It's what stops someone paying twice, or paying a price they weren't shown. In code: `startCheckout` in `src/checkout.ts`.
+
+```mermaid
+flowchart TD
+    B["Button pressed<br/>plan, country, terms shown"] --> C1["Find or create their Stripe customer<br/>(two clicks give one customer)"]
+    C1 --> C2["Ask Stripe what they have now"]
+    C2 --> Q1{"Already subscribed?"}
+    Q1 -- Yes --> R1["Go to /account, no payment"]
+    Q1 -- No --> Q2{"Price and trial still<br/>what the page showed?"}
+    Q2 -- No --> R2["Show the new terms,<br/>ask them to try again"]
+    Q2 -- Yes --> Q3{"Stripe's price matches<br/>the site's price?"}
+    Q3 -- No --> R3["Refuse, log it for the owner"]
+    Q3 -- Yes --> C3["Close any payment page<br/>left open in another tab"]
+    C3 --> Q4{"All closed?"}
+    Q4 -- "No, one may have<br/>just been paid" --> R4["We're still checking<br/>an earlier payment"]
+    Q4 -- Yes --> C4["Create one payment session<br/>in the chosen country's currency"]
+    C4 --> C5["Look again: keep the newest,<br/>close the rest, ask Stripe once more"]
+    C5 --> Q5{"Is the kept one for the<br/>same plan and currency?"}
+    Q5 -- No --> R5["Say it couldn't open,<br/>the other tab keeps its page"]
+    Q5 -- Yes --> OK["Open the pop-up"]
+
+    classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
+    classDef stop fill:#fbd9d9,stroke:#a11,color:#111
+    class B,C1,C2,C3,C4,C5,Q1,Q2,Q3,Q4,Q5,OK built
+    class R1,R2,R3,R4,R5 stop
+```
+
+**Trial rule:** 7 days, card needed, once per Llama account. Coming back later means paying from day one.
+
+## 3. The payment pop-up
+
+In code: `public/pay.js`. It asks only for a card and a country. The email is already known.
+
+```mermaid
+flowchart TD
+    O["Pop-up opens:<br/>plan, due today, first charge"] --> T{"Stripe's form loaded<br/>within 15 seconds?"}
+    T -- No --> H["Close it for good, then use<br/>Stripe's own payment page"]
+    T -- Yes --> D["They enter a card"]
+    D --> CL{"Closed first?"}
+    CL -- Yes --> N["Nothing happens, choices kept.<br/>A late payment signal is ignored"]
+    CL -- No --> PAY["Start trial or pay"]
+    PAY --> BK{"Bank approval needed?"}
+    BK -- Yes --> AP["The bank's step opens<br/>on top of the pop-up"]
+    AP -- "Failed" --> D2["Clear message,<br/>details kept, try again"]
+    AP -- "Approved" --> RET
+    BK -- No --> RES{"Card accepted?"}
+    RES -- No --> D2
+    D2 --> D
+    RES -- Yes --> RET["/premium/welcome"]
+    RET --> CK{"Is this session theirs,<br/>and finished?"}
+    CK -- "Not theirs" --> NF["Page not found"]
+    CK -- "Not finished" --> BP["Back to /premium"]
+    CK -- "Can't tell yet" --> LT["If you finished paying, Premium<br/>will appear shortly"]
+    CK -- Yes --> ON["Premium is on"]
+    H --> RET
+
+    classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
+    classDef stop fill:#fbd9d9,stroke:#a11,color:#111
+    class O,T,D,CL,PAY,BK,AP,RES,RET,CK,ON built
+    class H,N,D2,NF,BP,LT stop
+```
+
+With JavaScript off, the button goes straight to Stripe's own page. Google Pay, Apple Pay and Link's own windows still need checking once a site is online.
+
+## 4. Staying in step with Stripe
+
+Stripe's messages are only a prompt. Llama always asks Stripe for the current facts and saves those, so late, repeated or out-of-order messages do no harm. In code: `src/webhook.ts`, and `syncCustomer` in `src/billing.ts`.
+
+```mermaid
+flowchart TD
+    E["Stripe sends an update"] --> G1{"Is Stripe set up<br/>and safe to use?"}
+    G1 -- No --> E503["503: Stripe tries again later"]
+    G1 -- Yes --> G2{"Signature right,<br/>and under 5 minutes old?"}
+    G2 -- No --> E400["400: ignored"]
+    G2 -- Yes --> G3{"A type we use,<br/>for a customer we know?"}
+    G3 -- No --> E200["200: nothing to do"]
+    G3 -- Yes --> SY["Sync: ask Stripe for all<br/>their subscriptions"]
+    SY --> G4{"Did Stripe answer?"}
+    G4 -- No --> E500["500: Stripe tries again,<br/>for up to 3 days when live"]
+    G4 -- Yes --> CH["Choose which one counts"]
+    CH --> G5{"Did a newer sync<br/>finish first?"}
+    G5 -- Yes --> KP["Keep the newer answer"]
+    G5 -- No --> SV["Save status, plan, price and dates"]
+
+    U["Welcome, Account and<br/>membership changes"] --> SY
+
+    classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
+    classDef stop fill:#fbd9d9,stroke:#a11,color:#111
+    class E,G1,G2,G3,SY,G4,CH,G5,KP,SV,U built
+    class E503,E400,E200,E500 stop
+```
+
+**If someone ever has two subscriptions,** the one that counts is the first of these: one that gives Premium and is still renewing, one that gives Premium, any that's still live, then the newest. The owner gets a log line, because they may be paying twice.
+
+## 5. Who has Premium
+
+```mermaid
+stateDiagram-v2
+    [*] --> Free
+    Free --> Trial: starts a 7-day trial
+    Free --> Active: comes back and pays today
+    Trial --> Active: first payment works
+    Trial --> Failed: first payment fails
+    Active --> Active: renews
+    Active --> Switching: chooses monthly for year end
+    Switching --> Active: year ends, or keeps yearly
+    Trial --> Ending: cancels
+    Active --> Ending: cancels
+    Switching --> Ending: cancels
+    Ending --> Trial: keeps Premium during a trial
+    Ending --> Active: keeps Premium
+    Ending --> Free: the paid time runs out
+    Active --> Failed: a renewal fails
+    Failed --> Active: a retry or new card works
+    Failed --> Free: cancels, or retries run out
+```
+
+| State | Stripe calls it | Has Premium? |
+|---|---|---|
+| Trial, Active, Switching, Ending | `trialing`, `active` | Yes |
+| Failed, while Stripe retries for about 2 weeks | `past_due` | Yes |
+| Failed for good, or paused | `unpaid`, `paused` | No, and can't buy a second subscription |
+| Free | `canceled`, or nothing | No |
+
+The 2 weeks and the cancelling afterwards are a Stripe Dashboard setting. It still has to be set (Tasks 17 and 18).
+
+## 6. Cancelling, and changing your mind
+
+The rule: if Llama says "You won't be charged", they won't be. In code: `src/membership.ts`.
+
+```mermaid
+flowchart TD
+    A["/account/cancel"] --> S1{"Can Stripe tell us<br/>what's still to be paid?"}
+    S1 -- No --> X1["Change nothing, and say so"]
+    S1 -- Yes --> Q1{"Is a bill unpaid?<br/>A failed payment, or the hour<br/>after a trial or renewal"}
+    Q1 -- Yes --> T["Page says: Premium ends today,<br/>and you won't be charged"]
+    Q1 -- No --> U["Page says: you keep Premium<br/>until the date you've paid for"]
+    T --> C["They confirm"]
+    U --> C
+    C --> Q2{"Still the same answer<br/>as the page showed?"}
+    Q2 -- No --> A
+    Q2 -- Yes --> W["Remove any waiting plan switch"]
+    W --> D["End every subscription they have,<br/>now or at the end of its period"]
+    D --> Q3{"Did Stripe confirm it?"}
+    Q3 -- Yes --> OK["Premium is cancelled.<br/>You won't be charged again."]
+    Q3 -- "Only some" --> PT["Say so, and link to<br/>cancel the rest"]
+    Q3 -- "Can't tell" --> UK["We couldn't check whether that<br/>went through. Check again."]
+    OK --> KEEP["Keep Premium: undoes it,<br/>while it hasn't ended yet"]
+
+    classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
+    classDef stop fill:#fbd9d9,stroke:#a11,color:#111
+    class A,S1,Q1,T,U,C,Q2,W,D,Q3,OK,KEEP built
+    class X1,PT,UK stop
+```
+
+**Why the hour matters:** Stripe waits about an hour after a trial or renewal before charging. Ending "with the period" during that hour still charged A$59 in a sandbox test. Ending straight away didn't.
+
+## 7. Switching between monthly and yearly
+
+*Being fixed now (Task 12). The diagram shows the version being finished.* In code: `src/switching.ts`.
+
+```mermaid
+flowchart TD
+    A["/account/switch"] --> Q0{"Allowed right now?"}
+    Q0 -- "No: a bill is due, set to end,<br/>a switch is waiting, payment failed,<br/>or two subscriptions" --> X0["Not offered, and says why"]
+    Q0 -- Yes --> K{"Which switch?"}
+    K -- "Either way,<br/>during a trial" --> T["Nothing charged.<br/>The trial's end doesn't move"]
+    K -- "Yearly to monthly" --> M["Nothing charged.<br/>Changes when the paid year ends"]
+    K -- "Monthly to yearly" --> Y["Shows today's price: a full year,<br/>less credit for the unused month"]
+    T --> C["They confirm"]
+    M --> C
+    Y --> C
+    C --> Q1{"Page under an hour old,<br/>and the price the same or less?"}
+    Q1 -- No --> N["Show the new amount,<br/>charge nothing"] --> A
+    Q1 -- Yes --> GO["Ask Stripe to switch"]
+    GO --> R{"Result"}
+    R -- Worked --> OK["New plan shown on /account"]
+    R -- "Card declined" --> D["Nothing charged,<br/>plan unchanged"]
+    R -- "Bank must approve" --> B["Can't be done here yet,<br/>nothing changed"]
+    R -- "No clear answer" --> U["We couldn't check whether<br/>that went through"]
+    OK --> KY["Keep yearly: undoes a<br/>switch that's waiting"]
+
+    classDef fixing fill:#fff0b8,stroke:#9a7400,color:#111
+    classDef stop fill:#fbd9d9,stroke:#a11,color:#111
+    class A,Q0,K,T,M,Y,C,Q1,GO,R,OK,KY fixing
+    class X0,N,D,B,U stop
+```
+
+Two tabs switching at the same moment can't charge twice: in the sandbox, the second bill was zero.
+
+## 8. A failed payment, and changing card
+
+```mermaid
+flowchart TD
+    F["A renewal fails"] --> P["Premium stays on while<br/>Stripe retries for about 2 weeks"]
+    P --> A["/account: we couldn't take your payment"]
+    A --> C1["Cancel: ends today,<br/>the card isn't tried again"]
+    A --> C2["Today: Manage billing opens<br/>Stripe's portal to change card"]
+    A --> C3["Task 13: change card in the pop-up"]
+    C3 --> Q{"Is a bill owed?"}
+    Q -- No --> S1["New card saved, nothing charged"]
+    Q -- Yes --> PAY["Pay it with the new card"]
+    PAY -- Works --> OK["Premium carries on"]
+    PAY -- Declined --> D["Say so, keep the new card"]
+    PAY -- "Bank must approve" --> B["Stripe's page for that one bill"]
+    P -- "Retries run out" --> E["Subscription ends, back to Free"]
+
+    classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
+    classDef planned fill:#eeeeee,stroke:#777,stroke-dasharray:5 5,color:#111
+    class F,P,A,C1,C2,E built
+    class C3,Q,S1,PAY,OK,D,B planned
+```
+
+A failed renewal, a new card and paying the bill were tried directly in the sandbox. Llama's own pages for it aren't built. The portal goes when they are.
+
+## 9. Edge cases at a glance
+
+| What could go wrong | What Llama does | Status |
+|---|---|---|
+| Double click, or two tabs buying | One payment page survives, and the rest are closed | Built |
+| Paid in an old tab, then clicks again | Finds the subscription, or says it's still checking | Built |
+| Two different plans clicked at once | Nobody lands on a plan they didn't choose | Built |
+| Travelling, so location and country differ | The chosen country sets the currency, not the location | Built |
+| Price changes while the page is open | Shows the new terms before any payment | Built |
+| Price differs between the site and Stripe | Refuses to sell, logs it | Built |
+| Trying for a second free trial | Once per account, even after cancelling | Built |
+| Pop-up blocked, slow or broken | Stripe's own page instead | Built |
+| Fake or old webhook message | Refused | Built |
+| Stripe is down | Says so, never claims something it can't confirm | Built |
+| Cancelling just after a trial ends | Ends straight away, no charge | Built |
+| Cancelling while a switch is waiting | Removes the switch first | Built |
+| Two subscriptions by accident | One cancel ends both, owner is alerted | Built |
+| Customer deleted in Stripe | Loses Premium correctly. Can't buy again on the same account yet | Decide in Task 17 |
+| Switch costs a cent more than shown | Asks again before charging | Being fixed |
+| Cancel and switch pressed together | The cancel wins | Being fixed |
+| Bank debits that take days to clear | Not offered: cards, wallets and Link only | Built |
+| Live key used on a computer or open test site | Refused | Built |
+| Refund or dispute | Premium stays on | Owner to decide |
+
+## 10. Testing tools, on your computer only
+
+- **Switch to a new customer:** signs in as someone new who has never subscribed.
+- **End this subscription:** ends it straight away, to test coming back with the same email.
+- **Test cards:** `4242 4242 4242 4242` works, `4000 0025 0000 3155` needs bank approval, `4000 0000 0000 0002` is declined.
+
+Neither button exists on a site online.
+
+## 11. What's left
+
+1. **Finish switching plans** (Task 12), then repeat the sandbox test with five members.
+2. **A setting to close new sales.** New people can't buy, but members keep Premium, their account and their updates. Approved by the owner. Today there's only one switch, and it would lock members out too.
+3. **Change card in Llama, and remove Stripe's portal** (Task 13). Then **Stop 3**, where the owner tries everything.
+4. **Emails** (14), **AI plan limits** (15), **legal pages** (16), **setup guide** (17). Then Stop 4.
+5. **Full sandbox walk-through and final review** (18). Then Stop 5: merge, and put it on GitHub.
+
+## 12. Where things are in the code
+
+| File | What it does |
+|---|---|
+| `src/config.ts`, `src/countries.ts` | Prices, countries and wording for money |
+| `src/stripe.ts` | Connection to Stripe, and whether selling is safe |
+| `src/billing.ts` | The saved record, sync, and who has Premium |
+| `src/checkout.ts`, `public/pay.js` | Buying, and the pop-up |
+| `src/webhook.ts` | Updates from Stripe |
+| `src/membership.ts` | Cancel, keep, card and receipts |
+| `src/switching.ts` | Switching plan |
+| `src/premium-pages.tsx`, `src/account-pages.tsx` | The pages people see |
+| `scripts/stripe-setup.ts` | Creates the product and prices in Stripe |
+| `.superpowers/sdd/2026-12-29-premium-subscriptions/progress.md` | Build log: every decision, sandbox fact and leftover (not in git) |
