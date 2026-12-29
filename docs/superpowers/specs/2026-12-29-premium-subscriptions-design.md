@@ -199,7 +199,7 @@ Stripe holds the prices, found by the lookup keys `premium_monthly` and `premium
 ### Security
 
 - The check in `src/index.tsx` that rejects forms from other sites must skip `POST /stripe/webhook` and nothing else. That address relies on Stripe's signature, checked against the raw request body. Invalid signatures get a 400.
-- The content security policy allows Stripe only on the two pages that use its form: scripts and frames from `https://js.stripe.com`, `https://*.js.stripe.com` and `https://hooks.stripe.com`, and connections to `https://api.stripe.com`. Every other page stays as strict as today, apart from `https://checkout.stripe.com` in `formAction`, for paying without JavaScript.
+- The content security policy allows Stripe only on the two pages that use its form: scripts and frames from `https://js.stripe.com`, `https://*.js.stripe.com` and `https://hooks.stripe.com`, and connections to `https://api.stripe.com`, plus the addresses Stripe lists for Link. Those pages also let Google Pay and Link open their own windows (`Cross-Origin-Opener-Policy: same-origin-allow-popups`). Every other page stays as strict as today, apart from `https://checkout.stripe.com` in `formAction`, for paying without JavaScript.
 - `STRIPE_PUBLISHABLE_KEY` is sent to browsers and isn't secret. It must be the same kind, sandbox or live, as the secret key, or sales stay off.
 - Every change on the Account page uses the customer and subscription stored for the signed-in person, never an ID from the form.
 - `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` are Cloudflare secrets, and go in `.dev.vars` locally. The owner enters them.
