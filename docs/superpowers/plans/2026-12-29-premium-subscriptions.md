@@ -532,7 +532,7 @@ it("asks Stripe for exactly what the page showed", async () => {
   - `membershipDetails(env: Env, billing: Billing): Promise<{ card: string | null; receipts: { date: number; amount: number; currency: string; url: string }[] } | null>` (null: Stripe can't be reached)
   - Routes `GET` and `POST /account/cancel`, `POST /account/keep`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - Cancelling while active or trialing sends `cancel_at_period_end: true`. Then `/account` shows "Premium ends…" without waiting for a webhook. *(Review Focus 1)*
   - Cancelling while `past_due`, `unpaid` or `paused` ends the subscription straight away. *(Review Focus 3)*
   - With a switch waiting, the schedule is released first. If the release works and the cancel fails, the person is told it failed and the page shows what they now have.
@@ -540,10 +540,10 @@ it("asks Stripe for exactly what the page showed", async () => {
   - "Keep Premium" sends `cancel_at_period_end: false`, or clears `cancel_at`. It does nothing once the subscription has ended.
   - A stale row acts on the current subscription. A second click does nothing more. IDs in the form are ignored. A failure at Stripe shows "We couldn't make that change. Nothing has changed.", unless a sync shows otherwise.
   - Receipts: the last 12 paid invoices above zero, newest first, in their own currency and the person's time zone, linking to `invoice_pdf`. The card reads "Visa ending 4242", or "Link". If Stripe fails, the page still loads and says these can't be shown right now.
-- [ ] **Step 2: Run** `npm test -- membership`. Expected: FAIL.
-- [ ] **Step 3: Implement.** The fake must refuse a cancel while a schedule is attached, as Stripe does.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Commit** as `feat: cancel and see receipts on the Account page`.
+- [x] **Step 2: Run** `npm test -- membership`. Expected: FAIL.
+- [x] **Step 3: Implement.** The fake must refuse a cancel while a schedule is attached, as Stripe does.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Commit** as `feat: cancel and see receipts on the Account page`.
 
 ---
 
@@ -567,7 +567,7 @@ it("asks Stripe for exactly what the page showed", async () => {
   - Yearly to monthly: the page gives the date and the monthly price. The change creates a schedule from the subscription, with the current phase kept, then monthly, ending with `release`. "Keep yearly" releases it.
   - A posted amount that no longer matches, or a page over an hour old, or a time in the future, gives `changed`, shows the new amount and charges nothing.
   - A declined card gives "Your card was declined, so nothing has changed." and the plan stays the same. A payment needing approval sends them to that bill's page at Stripe.
-  - Not offered, and refused if posted: to the plan they already have, while cancelling, with a switch waiting, after a failed payment, or without a membership.
+  - Not offered, and refused if posted: to the plan they already have, while cancelling, with a switch waiting, after a failed payment, while any bill for the subscription is still due (such as the hour after a renewal), or without a membership.
   - An old-price subscriber is quoted today's price for the other plan, in their own currency. If Stripe's price differs from `COUNTRIES`, the switch is refused and logged.
   - Two clicks at once charge once: both carry the idempotency key `llama-switch-<subscription>-<plan>-<at>`.
 - [ ] **Step 2: Run** `npm test -- switch`. Expected: FAIL.
