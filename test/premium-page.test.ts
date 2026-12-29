@@ -5,18 +5,15 @@ import { type Billing, ensureCustomer, getBilling, syncCustomer } from "../src/b
 import { offerTerms } from "../src/checkout";
 import type { CountryCode } from "../src/config";
 import { blankPlan } from "../src/planner";
-import { premiumState } from "../src/premium-pages";
+import { premiumState } from "../src/premium";
 import { addTrip } from "../src/trips";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { brokenDb, catchLogs, get, post, resetDb, signIn, stopClock } from "./helpers";
+import { brokenDb, catchLogs, get, type Page, post, readPage, resetDb, signIn, stopClock } from "./helpers";
 
 const NOW = Date.UTC(2026, 11, 29);
 const IN_A_WEEK = Date.UTC(2027, 0, 5) / 1000, NEXT_YEAR = Date.UTC(2028, 0, 5) / 1000;
-const OFFER = 'action="/premium/checkout"', MANAGE = 'action="/premium/manage"';
-const CANCEL = '<button class="button quiet" name="cancel" value="1">Cancel Premium</button>';
+const OFFER = 'action="/premium/checkout"', START = '<form class="stack edit" method="get" action="/premium/start">';
 const NOT_SOLD = "Premium is available in Australia, New Zealand and Singapore for now";
-const FAILED = "We couldn't take your payment. Update your card or approve the payment to keep Premium.";
-const LOST = "We couldn't take your payment. Update your card or approve the payment to get Premium back.";
 
 let stripe: FakeStripe;
 let user: User;
@@ -31,24 +28,7 @@ beforeEach(async () => {
   logs = catchLogs();
 });
 
-/** A page as HTML, as the words on it, and as the tags that matter for a form. */
-async function visit(path: string, o: Parameters<typeof get>[1] = {}) {
-  const response = await get(path, { cookie, ...o });
-  expect(response.status).toBe(200);
-  const html = (await response.text()).replaceAll("&#39;", "'").replaceAll("&amp;", "&");
-  const main = html.match(/<main.*<\/main>/s)![0];
-  return {
-    html, main, header: html.match(/<header.*<\/header>/s)![0],
-    text: main.replace(/<svg.*?<\/svg>/gs, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ ([,.])/g, "$1"),
-    /** The hidden fields of the form that starts with this. */
-    hidden: (form: string) => Object.fromEntries([...main.slice(main.indexOf(form)).split("</form>")[0]
-      .matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]])),
-    /** The plan that is selected to begin with. */
-    selected: main.match(/<input type="radio" name="plan" value="(\w+)" checked=""/g)?.map((m) => m.match(/value="(\w+)"/)![1]),
-  };
-}
-type Page = Awaited<ReturnType<typeof visit>>;
-
+const visit = (path: string, o: Parameters<typeof readPage>[1] = {}) => readPage(path, { cookie, ...o });
 const from = (country: string) => ({ headers: { "cf-ipcountry": country } });
 const newTrip = (owner = user) => addTrip(env, owner.id, "Kyoto", "2027-04-02", "2027-04-03", blankPlan(2));
 const row = async () => (await getBilling(env, user.id))!;
@@ -67,30 +47,22 @@ const edit = (changes: Partial<Record<string, string | number | null>>) =>
   env.DB.prepare(`UPDATE billing SET ${Object.keys(changes).map((k) => `${k} = ?`).join(", ")}`)
     .bind(...Object.values(changes)).run();
 
-/** Sets the subscription to change plan later, as the portal does. */
-function switching(subscription: Record<string, any>, plan: "monthly" | "yearly", at: number) {
-  stripe.schedules.push({
-    id: "sub_sched_1", object: "subscription_schedule", current_phase: { start_date: subscription.created, end_date: at },
-    phases: [
-      { start_date: subscription.created, end_date: at, items: [{ price: subscription.items.data[0].price.id }] },
-      { start_date: at, end_date: at + 30 * 86_400, items: [{ price: `price_${plan}` }] },
-    ],
-  });
-  subscription.schedule = "sub_sched_1";
-}
+const FREE = "Unlimited trips 5 AI plans a month Edit every day, or plan it all yourself See each day on a map Invite friends";
+const PREMIUM = "Everything in Free Unlimited AI plans, within fair use Optimised routes for each day Export to Google Maps Your trips offline";
 
+/** Both lists of features, which everyone sees, and one way to pay. */
 function expectOffer({ main, text }: Page) {
   expect(main).toContain(OFFER);
-  expect(main).not.toContain(MANAGE);
-  expect(text).toContain("Optimised routes, Google Maps export, offline trips and unlimited AI plans.");
+  expect(main).not.toContain("/account");
+  for (const list of [FREE, PREMIUM]) expect(text).toContain(list);
 }
 
-/** They can manage what they have, and nothing is for sale. */
-function expectSubscriber({ main, text }: Page) {
-  expect(main).toContain(MANAGE);
-  expect(main).toContain("Manage billing</button>");
-  for (const offer of [OFFER, 'type="radio"', "<select"]) expect(main).not.toContain(offer);
-  expect(text).not.toMatch(/Paying from|free trial for|Subscribe|Save \d|null|undefined|NaN/);
+/** Someone with a subscription sees what is in each plan and a way to their account, but nothing for sale and no price. */
+function expectMember({ main, text }: Page) {
+  expect(main).toContain('href="/account"');
+  for (const offer of ["/premium/checkout", "/premium/start", "/premium/manage", 'type="radio"', "<select"]) expect(main).not.toContain(offer);
+  expect(text).not.toMatch(/Paying from|free trial|Subscribe|Save \d|\$\d|null|undefined|NaN/);
+  for (const list of [FREE, PREMIUM]) expect(text).toContain(list);
 }
 
 describe("premiumState", () => {
@@ -123,6 +95,19 @@ describe("premiumState", () => {
 });
 
 describe("the offer", () => {
+  it("is on one page, called Get Llama Premium", async () => {
+    for (const who of [cookie, undefined]) {
+      const page = await visit("/premium", { cookie: who });
+      expect(page.html).toContain("<title>Get Llama Premium | Llama</title>");
+      expect(page.main).toContain("<h1>Get Llama Premium</h1>");
+      expect(page.text).toContain(`Free A$0 ${FREE}`);
+      expect(page.text).toContain(PREMIUM);
+      expect(page.main).toMatch(/<label>Paying from <select name="country">/);
+      expect(page.main.match(/Start 7-day free trial<\/button>/g)).toHaveLength(1);
+      expect(page.text).toContain("Fair use means up to 10 AI plans a day.");
+    }
+  });
+
   it("shows both plans, each with its own terms, and starts with yearly", async () => {
     const page = await visit("/premium");
     expectOffer(page);
@@ -166,7 +151,7 @@ describe("the offer", () => {
     expect(again.headers.get("location")).toMatch(/^https:\/\/checkout\.stripe\.com\//);
   });
 
-  it.each(["/premium", "/premium?updated=1", "/premium?problem=checking"])(
+  it.each(["/premium", "/premium?problem=checking"])(
     "isn't shown at %s if it can't be told whether they have Premium", async (path) => {
       await subscriber();
       const response = await get(path, { cookie, env: brokenDb("FROM billing") });
@@ -218,9 +203,11 @@ describe("the offer", () => {
 });
 
 describe("countries", () => {
-  it.each(["/premium", "/pricing"])("%s shows the visitor's prices, unless they choose", async (path) => {
-    expect((await visit(path, from("NZ"))).text).toContain("NZ$75 a year");
-    const chosen = (await visit(`${path}?country=SG`, from("NZ"))).text;
+  it("sets the prices shown, unless the visitor chooses another", async () => {
+    const here = (await visit("/premium", from("NZ"))).text;
+    expect(here).toContain("NZ$0");
+    expect(here).toContain("NZ$75 a year");
+    const chosen = (await visit("/premium?country=SG", from("NZ"))).text;
     expect(chosen).toContain("S$50 a year");
     expect(chosen).toContain("about S$4 a month");
     expect(chosen).not.toMatch(/NZ\$|A\$/);
@@ -245,7 +232,8 @@ describe("countries", () => {
       const page = await visit(`/premium?feature=route&trip=${trip}&plan=monthly`, { ...from("FR"), cookie: who });
       expect(page.text).toContain(NOT_SOLD);
       expect(page.text).toContain("Optimise route is part of Premium.");
-      expect(page.main).not.toMatch(/<form|type="radio"|A\$/);
+      expect(page.main).not.toMatch(/<form|type="radio"|\$\d/);
+      for (const list of [FREE, PREMIUM]) expect(page.text).toContain(list);
       for (const [code, name] of [["AU", "Australia"], ["NZ", "New Zealand"], ["SG", "Singapore"]]) {
         expect(page.main).toContain(`<a href="/premium?country=${code}&plan=monthly&feature=route&trip=${trip}">${name}</a>`);
       }
@@ -254,173 +242,118 @@ describe("countries", () => {
 });
 
 describe("signed out", () => {
-  const signIns = (page: Page) => [...page.main.matchAll(/<a class="button" href="(\/login[^"]*)">Sign in to start<\/a>/g)].map((m) => m[1]);
+  /** Where the button leads with a plan chosen, as the browser would send it. */
+  async function start(page: Page, plan: string) {
+    const response = await get(`/premium/start?${new URLSearchParams({ ...page.hidden(START), plan })}`);
+    expect(response.status).toBe(302);
+    return response.headers.get("location")!;
+  }
+  const next = (path: string) => `/login?next=${encodeURIComponent(path)}`;
 
-  it("shows the offer as words, with one way in", async () => {
+  it("shows the same offer, and says they'll sign in first", async () => {
     const page = await visit("/premium", { cookie: undefined });
     expect(page.text).toContain("Yearly A$59 a year, about A$5 a month Save 59% Free until 5 January, then A$59 a year");
     expect(page.text).toContain("Monthly A$12 a month Free until 5 January, then A$12 a month");
-    expect(page.main).not.toContain('type="radio"');
+    expect(page.main).toContain(START);
     expect(page.main).not.toContain(OFFER);
-    expect(signIns(page)).toEqual([`/login?next=${encodeURIComponent("/premium?country=AU")}`]);
+    expect(page.selected).toEqual(["yearly"]);
+    expect(page.main.match(/<input type="radio"/g)).toHaveLength(2);
+    expect(page.text).toContain("You'll sign in first.");
+    // Whether they have had one isn't known yet.
+    expect(page.text).toContain("The free trial is for your first time on Premium.");
+    expect(await start(page, "yearly")).toBe(next("/premium?country=AU&plan=yearly&pay=1"));
   });
 
   it("comes back to the same offer after signing in", async () => {
     const trip = await newTrip();
-    const page = await visit(`/premium?feature=route&trip=${trip}&plan=monthly`, { ...from("NZ"), cookie: undefined });
-    const [login] = signIns(page);
+    const page = await visit(`/premium?feature=route&trip=${trip}`, { ...from("NZ"), cookie: undefined });
+    expect(page.hidden(START)).toEqual({ country: "NZ", feature: "route", trip });
+    const login = await start(page, "monthly");
+    expect(login).toBe(next(`/premium?country=NZ&plan=monthly&feature=route&trip=${trip}&pay=1`));
     // Signing in keeps the whole address, and they may be somewhere else by then.
-    const next = (await get(login, { cookie })).headers.get("location")!;
-    const after = await visit(next, from("SG"));
+    const after = await visit((await get(login, { cookie })).headers.get("location")!, from("SG"));
     expect(after.text).toContain("NZ$15 a month");
     expect(after.text).toContain("Optimise route is part of Premium.");
     expect(after.selected).toEqual(["monthly"]);
     expect(after.hidden(OFFER)).toEqual({ country: "NZ", trip, terms: offerTerms("NZ", true) });
   });
 
-  it("can't be sent to another site, or break the page, by what's in the address", async () => {
+  it("carries the address through the sign-in form", async () => {
+    const path = "/premium?country=NZ&plan=monthly&pay=1";
+    const page = await visit(next(path), { cookie: undefined });
+    expect(page.hidden("<form")).toEqual({ next: path });
+  });
+
+  it("drops anything it doesn't know", async () => {
+    const trip = crypto.randomUUID();
+    const from = async (query: string) => (await get(`/premium/start?${query}`)).headers.get("location");
+    expect(await from("plan=weekly&country=SG")).toBe(next("/premium?country=SG&pay=1"));
+    expect(await from("plan=monthly&country=FR")).toBe(next("/premium?plan=monthly&pay=1"));
+    expect(await from(`feature=toString&trip=${trip}&other=1&problem=checkout`)).toBe(next(`/premium?trip=${trip}&pay=1`));
+    for (const bad of ["", "abc", `${trip}x`, `x${trip}`, "../trips", "https://evil.test"]) {
+      expect(await from(`trip=${encodeURIComponent(bad)}`)).toBe(next("/premium?pay=1"));
+    }
+    expect(await from("")).toBe(next("/premium?pay=1"));
+  });
+
+  it("doesn't carry a trip of someone else's past signing in", async () => {
+    const theirs = await newTrip((await signIn("ana@example.com")).user);
+    const login = (await get(`/premium/start?trip=${theirs}`)).headers.get("location")!;
+    const page = await visit((await get(login, { cookie })).headers.get("location")!);
+    expect(page.main).not.toContain(theirs);
+  });
+
+  it("can't break the page by what's in the address", async () => {
     const page = await visit(`/premium?trip=${encodeURIComponent('"><b>\\ //evil.test&next=/x')}`, { cookie: undefined });
-    expect(page.main).not.toContain("<b>");
-    expect((await get(signIns(page)[0], { cookie })).headers.get("location")).toMatch(/^\/premium\?country=AU&trip=/);
+    expect(page.main).not.toMatch(/<b>|evil/);
+    expect(page.hidden(START)).toEqual({ country: "AU" });
+  });
+
+  it("isn't asked to sign in again if they already have", async () => {
+    const login = (await get("/premium/start?plan=monthly", { cookie })).headers.get("location")!;
+    expect((await get(login, { cookie })).headers.get("location")).toBe("/premium?plan=monthly&pay=1");
   });
 });
 
-describe("what a subscriber sees", () => {
-  it("on trial", async () => {
-    await subscriber({ status: "trialing", periodEnd: IN_A_WEEK });
+describe("someone who already has a subscription", () => {
+  it.each<[string, Record<string, unknown>]>([
+    ["on trial", { status: "trialing", periodEnd: IN_A_WEEK }],
+    ["active", {}],
+    ["cancelled but still paid up", { cancel_at: NEXT_YEAR }],
+  ])("(%s) is told they're on Premium and where to manage it", async (_, o) => {
+    await subscriber(o);
     const page = await visit("/premium");
-    expectSubscriber(page);
-    expect(page.text).toContain("Your trial ends 5 January, then A$59 a year.");
-    expect(page.main).not.toContain("Cancel Premium");
+    expectMember(page);
+    expect(page.text).toContain("You're on Premium");
+    expect(page.main).not.toContain('role="alert"');
   });
 
-  it("active, yearly", async () => {
+  it("(waiting to switch plan) is told the same", async () => {
     await subscriber();
+    await edit({ next_plan: "monthly", next_change_at: NEXT_YEAR * 1000 });
     const page = await visit("/premium");
-    expectSubscriber(page);
-    expect(page.text).toContain("You're on the yearly plan, A$59 a year. It renews on 5 January 2028.");
-    expect(page.text).toContain("about A$5 a month");
-    expect(page.main).not.toContain("Cancel Premium");
+    expectMember(page);
+    expect(page.text).toContain("You're on Premium");
   });
 
-  it("active, monthly", async () => {
-    await subscriber({ plan: "monthly", currency: "nzd", periodEnd: IN_A_WEEK }, "NZ");
+  it.each(["past_due", "unpaid", "paused"])("(%s) is told about the payment instead", async (status) => {
+    await subscriber({ status });
     const page = await visit("/premium");
-    expect(page.text).toContain("You're on the monthly plan, NZ$15 a month. It renews on 5 January.");
-    expect(page.text).not.toContain("about");
+    expectMember(page);
+    expect(page.text).toContain("There's a problem with your payment");
+    expect(page.text).not.toContain("You're on Premium");
   });
 
-  it.each([["active", NEXT_YEAR], ["trialing", IN_A_WEEK]])("cancelled but still running (%s)", async (status, periodEnd) => {
-    await subscriber({ status, periodEnd, cancel_at: IN_A_WEEK });
-    const page = await visit("/premium");
-    expectSubscriber(page);
-    expect(page.text).toContain("Premium ends 5 January.");
-    expect(page.text).not.toMatch(/renews|A\$/);
-    expect(page.main).not.toContain("Cancel Premium");
-  });
-
-  it("switching to monthly", async () => {
-    const subscription = await subscriber({ periodEnd: IN_A_WEEK });
-    switching(subscription, "monthly", IN_A_WEEK);
-    const page = await visit("/premium?updated=1");
-    expectSubscriber(page);
-    expect(page.text).toContain("Yearly until 5 January, then A$12 a month.");
-    expect(page.text).not.toMatch(/renews|trial/);
-    expect(page.main).not.toContain("Cancel Premium");
-  });
-
-  it("switching when the trial ends", async () => {
-    const subscription = await subscriber({ status: "trialing", periodEnd: IN_A_WEEK });
-    switching(subscription, "monthly", IN_A_WEEK);
-    const page = await visit("/premium?updated=1");
-    expect(page.text).toContain("Yearly until 5 January, then A$12 a month. Your free trial runs until 5 January.");
-    expect(page.text).not.toContain("A$59");
-  });
-
-  it("switching after the trial has turned into a paid period", async () => {
-    const subscription = await subscriber({ status: "trialing", periodEnd: IN_A_WEEK });
-    switching(subscription, "monthly", NEXT_YEAR);
-    const page = await visit("/premium?updated=1");
-    expect(page.text).toContain("Yearly until 5 January 2028, then A$12 a month. Your trial ends 5 January, then A$59 a year.");
-  });
-
-  it.each(["past_due", "unpaid", "paused"])("a payment has failed (%s)", async (status) => {
-    for (const cancel_at of [null, IN_A_WEEK]) {
-      await resetDb();
-      ({ user, cookie } = await signIn());
-      await subscriber({ status, cancel_at });
-      const page = await visit("/premium");
-      expectSubscriber(page);
-      // Only someone whose payment is being retried still has Premium to keep.
-      expect(page.text).toContain(status === "past_due" ? FAILED : LOST);
-      expect(page.main).toContain(CANCEL);
-      // Both buttons are in the form that opens Stripe.
-      expect(page.main.slice(page.main.indexOf(MANAGE)).split("</form>")[0]).toContain(CANCEL);
-    }
-  });
-
-  it("the price they pay, not today's", async () => {
+  it("is offered nothing, whatever the address says", async () => {
     await subscriber();
-    await edit({ amount: 4900 });
-    const { text } = await visit("/premium");
-    expect(text).toContain("A$49 a year");
-    expect(text).toContain("about A$4 a month");
-    expect(text).not.toContain("A$59");
-  });
-
-  it("dates where they live and the currency they pay, wherever they are", async () => {
-    const late = Date.UTC(2027, 0, 4, 14) / 1000;
-    await subscriber({ status: "trialing", currency: "sgd", periodEnd: late }, "SG");
-    expect((await visit("/premium", from("AU"))).text).toContain("Your trial ends 4 January, then S$50 a year.");
-    await edit({ country: "AU" });
-    expect((await visit("/premium", from("SG"))).text).toContain("Your trial ends 5 January, then S$50 a year.");
-  });
-
-  it("no offer, whatever the address says", async () => {
-    await subscriber();
-    await edit({ amount: 4900 });
     const trip = await newTrip();
-    const query = `country=SG&plan=monthly&feature=route&trip=${trip}`;
-    // The last one asks Stripe, which puts back the price changed by hand above.
-    for (const problem of ["", "checkout", "changed", "portal", "nonsense", "checking"]) {
+    const query = `country=SG&plan=monthly&feature=route&trip=${trip}&pay=1`;
+    for (const problem of ["", "checkout", "changed", "checking", "portal", "nonsense"]) {
       const page = await visit(`/premium?${query}&problem=${problem}`, from("FR"));
-      expectSubscriber(page);
-      expect(page.text).not.toMatch(/S\$|A\$12|payment page|earlier payment|has changed|available in/);
+      expectMember(page);
+      expect(page.text).not.toMatch(/payment page|earlier payment|has changed|available in/);
       expect(page.main).toContain(`href="/trips/${trip}">Back to Kyoto</a>`);
-      expect(page.hidden('<form class="actions" method="post"')).toEqual({ trip });
-      expect(page.text).toContain(problem === "checking" ? "A$59 a year" : "A$49 a year");
     }
-  });
-
-  describe("when something isn't known", () => {
-    const nothing = { plan: null, amount: null, currency: null, current_period_end: null };
-
-    it.each<[string, Record<string, string | number | null>, string]>([
-      ["trialing", nothing, "You're on a free trial."],
-      ["trialing", { current_period_end: null }, "You're on a free trial, then A$59 a year."],
-      ["trialing", { plan: null }, "Your trial ends 5 January 2028."],
-      ["trialing", { amount: null }, "Your trial ends 5 January 2028, then the yearly plan starts."],
-      ["trialing", { currency: null }, "Your trial ends 5 January 2028, then the yearly plan starts."],
-      ["active", nothing, "You have Premium."],
-      ["active", { plan: null }, "You have Premium. It renews on 5 January 2028."],
-      ["active", { amount: null }, "You're on the yearly plan. It renews on 5 January 2028."],
-      ["active", { currency: null }, "You're on the yearly plan. It renews on 5 January 2028."],
-      ["active", { current_period_end: null }, "You're on the yearly plan, A$59 a year."],
-      ["active", { ...nothing, cancel_at: NEXT_YEAR * 1000 }, "Premium ends 5 January 2028."],
-      ["active", { ...nothing, next_change_at: NEXT_YEAR * 1000 }, "Your current plan runs until 5 January 2028, then a new plan starts."],
-      ["active", { next_change_at: NEXT_YEAR * 1000 }, "Yearly until 5 January 2028, then a new plan starts."],
-      ["active", { next_change_at: NEXT_YEAR * 1000, next_plan: "monthly" }, "Yearly until 5 January 2028, then the monthly plan starts."],
-      ["active", { ...nothing, next_change_at: NEXT_YEAR * 1000, next_plan: "monthly", next_amount: 1200 },
-        "Your current plan runs until 5 January 2028, then the monthly plan starts."],
-      ["past_due", nothing, FAILED],
-    ])("(%s, %o) says what is", async (status, changes, expected) => {
-      await subscriber({ status });
-      await edit(changes);
-      const page = await visit("/premium");
-      expectSubscriber(page);
-      expect(page.text).toContain(expected);
-      if (changes.amount === null || changes.plan === null || changes.currency === null) expect(page.text).not.toMatch(/\$\d/);
-    });
   });
 });
 
@@ -429,7 +362,6 @@ describe("messages", () => {
     checkout: "We couldn't open the payment page. Try again in a minute.",
     changed: "The price or free trial has changed since you opened this page. Check it below, then try again.",
     checking: "We're still checking an earlier payment. Wait a minute, then try again.",
-    portal: "We couldn't open the billing page. Try again in a minute.",
   };
 
   it.each(Object.entries(MESSAGES))("?problem=%s", async (problem, message) => {
@@ -439,25 +371,18 @@ describe("messages", () => {
     expect(page.text).not.toContain("charged");
   });
 
-  it.each(["", "other", "toString", "constructor", "<b>"])("?problem=%s says nothing", async (problem) => {
+  it.each(["", "portal", "other", "toString", "constructor", "<b>"])("?problem=%s says nothing", async (problem) => {
     const page = await visit(`/premium?problem=${encodeURIComponent(problem)}`);
     expectOffer(page);
     expect(page.main).not.toContain('role="alert"');
   });
 
-  it("shows a subscriber that the billing page didn't open", async () => {
-    await subscriber();
-    const page = await visit("/premium?problem=portal");
-    expectSubscriber(page);
-    expect(page.text).toContain(MESSAGES.portal);
-  });
-
-  it.each(["problem=checking", "updated=1"])("?%s asks Stripe first, and shows Premium if they have it now", async (query) => {
+  it("?problem=checking asks Stripe first, and says so if they have Premium now", async () => {
     stripe.addSubscription({ customer: await ensureCustomer(env, user, "AU"), periodEnd: NEXT_YEAR });
     expect((await row()).status).toBeNull();
-    const page = await visit(`/premium?${query}`);
-    expectSubscriber(page);
-    expect(page.text).toContain("You're on the yearly plan");
+    const page = await visit("/premium?problem=checking");
+    expectMember(page);
+    expect(page.text).toContain("You're on Premium");
     expect(page.main).not.toContain('role="alert"');
   });
 
@@ -472,10 +397,11 @@ describe("messages", () => {
     }
   });
 
-  it("?problem=checkout and a plain visit don't ask Stripe", async () => {
+  it("nothing else asks Stripe", async () => {
     await ensureCustomer(env, user, "AU");
     stripe.calls.length = 0;
     await visit("/premium?problem=checkout");
+    await visit("/premium?updated=1");
     await visit("/premium");
     expect(stripe.calls).toEqual([]);
   });
@@ -508,40 +434,49 @@ describe("coming back without paying", () => {
 });
 
 describe("the rest of the site", () => {
-  it("links to Premium in the header for signed-in people", async () => {
-    expect((await visit("/trips")).header).toContain('<a href="/premium">Premium</a>');
-    expect((await visit("/", { cookie: undefined })).header).not.toContain("/premium");
-    expect((await visit("/trips", { env: { STRIPE_SECRET_KEY: "" } })).header).not.toContain("/premium");
+  it("links to Premium in the header, signed in or not", async () => {
+    for (const who of [cookie, undefined]) {
+      const { header } = await visit("/", { cookie: who });
+      expect(header).toContain('<a href="/premium">Premium</a>');
+      expect(header).not.toMatch(/pricing/i);
+    }
   });
 
-  it("no longer says that Premium is coming soon", async () => {
-    for (const path of ["/", "/pricing", "/premium"]) expect((await visit(path)).text).not.toMatch(/coming soon|can't sign up/i);
-    expect((await visit("/")).text).toContain("Premium is for when you're on the road: better routes, Google Maps and your trip offline.");
+  it("has an Account menu for signed-in people, which needs no JavaScript", async () => {
+    const { header } = await visit("/trips");
+    const menu = header.match(/<details.*<\/details>/s)![0];
+    expect(menu).toContain("<summary>Account</summary>");
+    expect(menu).toContain('<a href="/account">Account</a>');
+    expect(menu).toMatch(/<form method="post" action="\/logout"><button[^>]*>Sign out<\/button><\/form>/);
+    expect(header.match(/Sign out/g)).toHaveLength(1);
+    const signedOut = (await visit("/", { cookie: undefined })).header;
+    expect(signedOut).not.toMatch(/<details|Account|Sign out/);
+    expect(signedOut).toContain('<a href="/login">Sign in</a>');
   });
 
-  it("leads from /pricing to /premium, with the country if they chose one", async () => {
-    const plain = await visit("/pricing", from("NZ"));
-    expect(plain.main).toContain('<a class="button" href="/premium">Get Premium</a>');
-    expect(plain.text).toContain("NZ$0");
-    expect(plain.text).toContain("NZ$15 a month or NZ$75 a year, which works out at about NZ$6 a month");
-    expect((await visit("/pricing?country=SG")).main).toContain('href="/premium?country=SG"');
-    expect((await visit("/pricing?country=FR", from("NZ"))).main).toContain('href="/premium"');
+  it("no longer says that Premium is coming soon, or links to /pricing", async () => {
+    for (const path of ["/", "/premium"]) {
+      const page = await visit(path);
+      expect(page.text).not.toMatch(/coming soon|can't sign up/i);
+      expect(page.html).not.toContain("/pricing");
+    }
+    const home = await visit("/");
+    expect(home.text).toContain("Premium is for when you're on the road: better routes, Google Maps and your trip offline.");
+    expect(home.main).toContain('<a href="/premium">Get Llama Premium</a>');
   });
 
-  it("shows Australian prices on /pricing where Premium isn't sold", async () =>
-    expect((await visit("/pricing", from("FR"))).text).toContain("A$59 a year"));
-
-  it("shows a subscriber the same /pricing", async () => {
-    const before = (await visit("/pricing")).main;
-    await subscriber();
-    expect((await visit("/pricing")).main).toBe(before);
+  it.each(["", "?country=NZ", "?country=SG&plan=monthly&x=1"])("leads from /pricing%s to the same on /premium", async (query) => {
+    for (const who of [cookie, undefined]) {
+      const response = await get(`/pricing${query}`, { cookie: who });
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe(`/premium${query}`);
+    }
   });
 
   it("uses no inline styles or scripts", async () => {
+    const pages = [await visit("/premium"), await visit("/premium", { cookie: undefined })];
     await subscriber({ status: "past_due" });
-    const failed = await visit("/premium");
-    for (const { main } of [failed, await visit("/premium", { cookie: undefined }), await visit("/pricing")]) {
-      expect(main).not.toMatch(/ style="|<script| on\w+="/);
-    }
+    pages.push(await visit("/premium"));
+    for (const { header, main } of pages) expect(header + main).not.toMatch(/ style="|<script| on\w+="/);
   });
 });

@@ -127,14 +127,14 @@ describe("someone who already has a subscription", () => {
     const customer = await ensureCustomer(env, user, "AU");
     stripe.addSubscription({ customer, status });
     await syncCustomer(env, customer);
-    expect(await choose()).toBe("/premium");
+    expect(await choose()).toBe("/account");
     expect(created()).toEqual([]);
   });
 
   it("isn't sold another if the database hasn't heard about it", async () => {
     stripe.addSubscription({ customer: await ensureCustomer(env, user, "AU") });
     expect((await row()).status).toBeNull();
-    expect(await choose()).toBe("/premium");
+    expect(await choose()).toBe("/account");
     expect(created()).toEqual([]);
     expect((await row()).status).toBe("active");
   });
@@ -142,7 +142,7 @@ describe("someone who already has a subscription", () => {
   it("isn't sold another if the saved row is from a clock that runs ahead, so the sync can't be saved", async () => {
     stripe.addSubscription({ customer: await ensureCustomer(env, user, "AU") });
     await runAhead();
-    expect(await choose()).toBe("/premium");
+    expect(await choose()).toBe("/account");
     expect(created()).toEqual([]);
     expect((await row()).status).toBeNull();
   });
@@ -157,7 +157,7 @@ describe("someone who already has a subscription", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     await syncCustomer(env, customer);
     slow.arrive();
-    expect(await click).toBe("/premium");
+    expect(await click).toBe("/account");
     expect(created()).toEqual([]);
   });
 
@@ -169,14 +169,14 @@ describe("someone who already has a subscription", () => {
     await runAhead();
     pay(stripe.sessions[0]);
     slow.arrive();
-    expect(await click).toBe("/premium");
+    expect(await click).toBe("/account");
     expect(open()).toEqual([]);
   });
 
   it("isn't sold another by going back and pressing the button again", async () => {
     await choose();
     pay(stripe.sessions[0]);
-    expect(await choose()).toBe("/premium");
+    expect(await choose()).toBe("/account");
     expect(created()).toHaveLength(1);
   });
 });
@@ -228,7 +228,7 @@ describe("when the page showed something that no longer applies", () => {
 
   it("says they already have Premium first, if they do", async () => {
     stripe.addSubscription({ customer: await ensureCustomer(env, user, "AU"), status: "trialing" });
-    expect(await choose({ terms: "" })).toBe("/premium");
+    expect(await choose({ terms: "" })).toBe("/account");
   });
 });
 
@@ -394,7 +394,7 @@ describe("two clicks at once", () => {
     await sees.answered;
     pay(older);
     sees.arrive();
-    expect(await first).toBe("/premium");
+    expect(await first).toBe("/account");
     // Nothing is left that could be paid a second time.
     expect(open()).toEqual([]);
     expect(stripe.subscriptions).toHaveLength(1);
@@ -462,7 +462,7 @@ describe("a session still open in another tab", () => {
   it("stops a second sale if it's paid just before it's expired", async () => {
     const { older, finish } = await clickAgain();
     pay(older);
-    expect(await finish()).toBe("/premium");
+    expect(await finish()).toBe("/account");
     expect(created()).toHaveLength(1);
     expect((await row()).status).toBe("trialing");
   });
@@ -475,7 +475,7 @@ describe("a session still open in another tab", () => {
     await slow.answered;
     pay(stripe.sessions[0]);
     slow.arrive();
-    expect(await click).toBe("/premium");
+    expect(await click).toBe("/account");
     expect(open()).toEqual([]);
   });
 
@@ -635,12 +635,12 @@ describe("coming back from Stripe", () => {
     expectLogged("cs_test_", "resource_missing");
   });
 
-  it.each(["canceled", "unpaid", "paused"])("goes to Premium, not a welcome, from an old link once it's %s", async (status) => {
+  it.each(["canceled", "unpaid", "paused"])("goes to their account, not a welcome, from an old link once it's %s", async (status) => {
     const path = await buy({ trip: await newTrip() });
     stripe.subscriptions[0].status = status;
     const response = await get(path, { cookie });
     expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe("/premium");
+    expect(response.headers.get("location")).toBe("/account");
   });
 });
 
@@ -720,12 +720,13 @@ describe("who can use these pages", () => {
     ["without a webhook secret", { STRIPE_WEBHOOK_SECRET: "" }],
     ["without a Stripe key", { STRIPE_SECRET_KEY: "" }],
     ["with a problem", { SITE_URL: "" }],
-  ])("shows neither while sales are off (%s), signed in or not", async (_, off) => {
+  ])("shows none of them while sales are off (%s), signed in or not", async (_, off) => {
     for (const who of [cookie, undefined]) {
       const o = { cookie: who, env: off };
       for (const response of [
         await post("/premium/checkout", { plan: "yearly", country: "AU" }, o),
         await get("/premium/welcome?session_id=cs_test_1", o),
+        await get("/premium/start?plan=yearly&country=AU", o),
       ]) {
         expect(response.status).toBe(404);
         expect(await response.text()).toContain("Page not found");

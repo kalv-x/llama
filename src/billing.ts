@@ -13,6 +13,7 @@ export type Billing = {
   amount: number | null;
   currency: string | null;
   currentPeriodEnd: number | null;
+  /** When it is set to end, or when it ended. */
   cancelAt: number | null;
   /** A plan switch waiting to happen, if any. */
   nextPlan: PlanName | null;
@@ -147,8 +148,9 @@ async function describe(stripe: Stripe, subscription: Stripe.Subscription) {
     readPrice(stripe, priceId, subscription),
     change && readPrice(stripe, change.priceId, subscription),
   ]);
-  // Stripe has two ways to say that it ends with the period.
-  const cancelAt = subscription.cancel_at ?? (subscription.cancel_at_period_end ? item.current_period_end : null);
+  // Once it has ended, the day it did, which can be before the day it was set to. Until then, Stripe has two ways to
+  // say that it ends with the period.
+  const cancelAt = subscription.ended_at ?? subscription.cancel_at ?? (subscription.cancel_at_period_end ? item.current_period_end : null);
   return {
     plan: price?.plan ?? null,
     amount: price?.amount ?? null,

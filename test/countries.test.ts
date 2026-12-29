@@ -27,5 +27,7 @@ describe("countries and prices", () => {
     expect(localDate(late, "Australia/Sydney", now)).toBe("5 January");
     expect(localDate(late, "UTC", now)).toBe("4 January");
     expect(localDate(Date.UTC(2028, 0, 5), "UTC", now)).toBe("5 January 2028"); // the year appears past 180 days
+    expect(localDate(Date.UTC(2026, 11, 5), "UTC", now)).toBe("5 December");
+    expect(localDate(Date.UTC(2025, 11, 5), "UTC", now)).toBe("5 December 2025"); // or before them
   });
 });

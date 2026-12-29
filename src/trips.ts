@@ -8,6 +8,10 @@ const toTrip = (row: Row): Trip => ({
   id: row.id, place: row.place, start: row.start_date, end: row.end_date, plan: JSON.parse(row.plan),
 });
 
+/** Whether this could be a trip's ID. Whose trip it is can only be told by looking it up. */
+export const isTripId = (value: string | undefined): value is string =>
+  value !== undefined && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+
 export async function listTrips(env: Env, userId: string): Promise<Trip[]> {
   const { results } = await env.DB.prepare("SELECT * FROM trips WHERE user_id = ? ORDER BY start_date, created_at")
     .bind(userId).all<Row>();

@@ -3,7 +3,7 @@ import { get, post, resetDb, signIn } from "./helpers";
 
 beforeEach(resetDb);
 
-it("shows the Australian prices", async () => expect(await (await get("/pricing")).text()).toContain("A$12"));
+it("shows the Australian prices", async () => expect(await (await get("/premium")).text()).toContain("A$12"));
 
 it("rejects forms from other sites", async () =>
   expect((await post("/logout", {}, { headers: { origin: "https://evil.test" } })).status).toBe(403));

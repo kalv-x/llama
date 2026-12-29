@@ -34,7 +34,7 @@ a:hover { color: var(--red); }
 
 .wrap, .page { width: 100%; max-width: 72rem; margin-inline: auto; padding-inline: var(--gutter); }
 .page { padding-block: clamp(2rem, 6vw, 4rem); }
-.page > * + *, .narrow > * + *, .soon-page > * + *, [data-planning-hide] > * + *, .planning > * + * { margin-top: 1.25rem; }
+.page > * + *, .narrow > * + *, .membership > * + *, .soon-page > * + *, [data-planning-hide] > * + *, .planning > * + * { margin-top: 1.25rem; }
 .lead { font-size: 1.25rem; line-height: 1.45; max-width: 52ch; }
 .narrow { max-width: 27rem; }
 
@@ -42,10 +42,14 @@ a:hover { color: var(--red); }
 .skip:focus { left: 1rem; top: 1rem; z-index: 1; background: #fff; padding: 0.5rem 1rem; }
 .test-site { max-width: none; padding: 0.5rem var(--edge); background: var(--ink); color: #fff; font-size: 0.95rem; }
 
-.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1.5rem; padding: 0.9rem var(--edge); background: var(--marigold); }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1.5rem; padding: 0.9rem var(--edge); position: relative; background: var(--marigold); }
 .top nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.4rem; }
 .top a:hover, .top .link:hover { color: var(--ink); text-decoration-thickness: 2px; }
 .top nav a { padding-block: 0.5rem; }
+.menu summary { padding-block: 0.5rem; cursor: pointer; }
+/* Placed from the header, not the menu, so that it can't leave a narrow screen wherever the links wrap. */
+.menu > div { position: absolute; z-index: 1; top: 100%; right: var(--edge); min-width: 11rem; padding: 0.5rem 1.25rem; border: 2px solid var(--ink); border-radius: 3px; background: #fff; }
+.menu a { display: block; }
 .logo { display: flex; align-items: center; gap: 0.5rem; font: 800 1.6rem/1 var(--display); letter-spacing: -0.02em; text-decoration: none; }
 .mark { width: 2.1rem; }
 
@@ -129,6 +133,12 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 .plans ul { margin: 1.5rem 0 2rem; display: grid; gap: 0.5rem; padding-left: 1.1rem; list-style: square; }
 .plans .button, .plans .soon { margin-top: auto; }
 .soon { font-weight: 700; }
+.plan-premium .lead, .plan-premium .stack { margin-top: 1.25rem; }
+.plan-premium ul.actions { margin: 1rem 0 0; padding: 0; list-style: none; }
+.plan-premium .option { background: #fff; }
+.plan-premium .stack { width: 100%; }
+.plan-premium .stack ul { margin: 0; }
+.premium-first .button { white-space: normal; }
 
 .soon-page { padding-bottom: 1rem; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.5rem; }
@@ -156,6 +166,8 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
   .map { max-width: 20rem; }
   .plans { grid-template-columns: 1fr; }
   .plan-premium { border-left: 0; border-top: 2px solid var(--ink); }
+  .premium-first .plan-premium { border-top: 0; }
+  .premium-first .plan-free { border-top: 2px solid var(--ink); }
 }
 @media (max-width: 32rem) {
   .part { grid-template-columns: 1fr; }
@@ -173,5 +185,6 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 }
 
 @media (min-width: 54.01rem) {
+  .premium-first .plan-free { order: -1; }
   .trip-form:has(.choices) { grid-template-columns: 1.6fr 1fr 1fr; }
 }

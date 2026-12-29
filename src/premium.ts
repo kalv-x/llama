@@ -1,10 +1,24 @@
 import type { User } from "./auth";
-import { getBilling, givesPremium } from "./billing";
+import { type Billing, getBilling, givesPremium, isLive } from "./billing";
 import type { CountryCode, Env, PlanName } from "./config";
 
 /** Whether this person has Premium, going by what Stripe last said about their subscription. */
 export async function hasPremium(env: Env, user: User): Promise<boolean> {
   return givesPremium((await getBilling(env, user.id))?.status ?? null);
+}
+
+export type PremiumState =
+  | { kind: "offer"; trial: boolean }
+  | { kind: "trial" | "active" | "ending" | "switching" | "failed" };
+
+/** Where someone stands with Premium, which decides what the Premium and Account pages show. */
+export function premiumState(billing: Billing | null): PremiumState {
+  // Asked first, because a subscription that has ended can still have dates.
+  if (!billing || !isLive(billing.status)) return { kind: "offer", trial: billing?.trialUsedAt == null };
+  if (billing.status !== "active" && billing.status !== "trialing") return { kind: "failed" };
+  if (billing.cancelAt !== null) return { kind: "ending" };
+  if (billing.nextPlan !== null || billing.nextChangeAt !== null) return { kind: "switching" };
+  return { kind: billing.status === "trialing" ? "trial" : "active" };
 }
 
 /** The Premium features a free user can run into, and what each one does. */
@@ -19,7 +33,9 @@ export const isFeature = (value: string | undefined): value is Feature => !!valu
 
 /** The Premium page's address, with whatever someone has chosen so far, so that nothing is lost on the way back. */
 export function premiumPath(choices: {
-  country?: CountryCode; plan?: PlanName; feature?: Feature; trip?: string; problem?: "checkout" | "changed" | "checking" | "portal";
+  country?: CountryCode; plan?: PlanName; feature?: Feature; trip?: string; problem?: "checkout" | "changed" | "checking";
+  /** Set when they pressed the button to pay but had to sign in first. */
+  pay?: "1";
 }): string {
   const query = new URLSearchParams(Object.entries(choices).filter(([, value]) => value)).toString();
   return query ? `/premium?${query}` : "/premium";

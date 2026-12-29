@@ -1,7 +1,7 @@
 import type { Child } from "hono/jsx";
 import type { User } from "./auth";
 import { Band, Llama, Mark } from "./art";
-import { COUNTRIES, type CountryCode, FREE_PLANS_PER_MONTH, MAX_TRIP_DAYS, PLANS_PER_USER_PER_DAY, type PlanName, TRIAL_DAYS } from "./config";
+import { COUNTRIES, type Currency, FREE_PLANS_PER_MONTH, MAX_TRIP_DAYS, PLANS_PER_USER_PER_DAY, type PlanName, TRIAL_DAYS } from "./config";
 import { money, perMonth } from "./countries";
 import { dateRange, dayMonth, daysLabel, eachDay, weekday } from "./dates";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
@@ -14,6 +14,18 @@ export type Site = { user: User | null; testSite: boolean; /** Whether Premium c
 export type TripInput = { to: string; start: string; end: string };
 
 const tripName = (trip: Trip) => `${daysLabel(eachDay(trip.start, trip.end).length)} in ${trip.place}`;
+
+const SignOut = ({ user }: { user: User }) => (
+  <form method="post" action="/logout"><button class="link" title={`Signed in as ${user.email}`}>Sign out</button></form>
+);
+
+/** Opens and closes by itself in every browser, by mouse or keyboard, without JavaScript. */
+const AccountMenu = ({ user }: { user: User }) => (
+  <details class="menu">
+    <summary>Account</summary>
+    <div><a href="/account">Account</a><SignOut user={user} /></div>
+  </details>
+);
 
 export function Layout({ site, title, children, wide }: { site: Site; title: string; children?: Child; wide?: boolean }) {
   return (
@@ -37,12 +49,11 @@ export function Layout({ site, title, children, wide }: { site: Site; title: str
         <header class="top">
           <a class="logo" href="/"><Mark />Llama</a>
           <nav aria-label="Main">
-            <a href="/pricing">Pricing</a>
+            {site.selling ? <a href="/premium">Premium</a> : <a href="/pricing">Pricing</a>}
             {site.user ? (
               <>
-                {site.selling && <a href="/premium">Premium</a>}
                 <a href="/trips">My trips</a>
-                <form method="post" action="/logout"><button class="link" title={`Signed in as ${site.user.email}`}>Sign out</button></form>
+                {site.selling ? <AccountMenu user={site.user} /> : <SignOut user={site.user} />}
               </>
             ) : <a href="/login">Sign in</a>}
           </nav>
@@ -135,51 +146,58 @@ export const LandingPage = ({ site, today }: { site: Site; today: string }) => (
       <div class="wrap">
         <h2>Plan as many trips as you like, free</h2>
         <p>Premium is for when you're on the road: better routes, Google Maps and your trip offline.{!site.selling && " It's coming soon."}</p>
-        <p><a href="/pricing">See pricing</a></p>
+        <p>{site.selling ? <a href="/premium">Get Llama Premium</a> : <a href="/pricing">See pricing</a>}</p>
       </div>
     </section>
   </Layout>
 );
 
-/** The price of a plan for someone new, such as A$59. */
-const price = (country: CountryCode, plan: PlanName) => money(COUNTRIES[country][plan], COUNTRIES[country].currency);
+/** Everything in the free plan. The price is left out where it isn't known which currency to show. */
+export const FreePlan = ({ currency }: { currency?: Currency }) => (
+  <section class="plan-free">
+    <h2>Free</h2>
+    {currency && <p class="price">{money(0, currency)}</p>}
+    <ul>
+      <li>Unlimited trips</li>
+      <li>{FREE_PLANS_PER_MONTH} AI plans a month</li>
+      <li>Edit every day, or plan it all yourself</li>
+      <li>See each day on a map</li>
+      <li>Invite friends</li>
+    </ul>
+    <a class="button" href="/new">Plan a trip</a>
+  </section>
+);
 
-export const PricingPage = ({ site, country, premium }: {
-  site: Site; country: CountryCode; /** Where the Premium button leads. */ premium: string;
-}) => (
+export const PremiumList = () => (
+  <ul>
+    <li>Everything in Free</li>
+    <li>Unlimited AI plans, within fair use</li>
+    <li>Optimised routes for each day</li>
+    <li>Export to Google Maps</li>
+    <li>Your trips offline</li>
+  </ul>
+);
+
+export const FairUse = () => <p>Fair use means up to {PLANS_PER_USER_PER_DAY} AI plans a day.</p>;
+
+/** The price of a plan in Australia, such as A$59, for the pages that say Premium is coming soon. */
+const price = (plan: PlanName) => money(COUNTRIES.AU[plan], COUNTRIES.AU.currency);
+
+/** What /pricing shows while Premium isn't sold. Once it is, /premium has the prices. */
+export const PricingPage = ({ site }: { site: Site }) => (
   <Layout site={site} title="Pricing | Llama">
     <h1>Pricing</h1>
     <div class="plans">
-      <section class="plan-free">
-        <h2>Free</h2>
-        <p class="price">{money(0, COUNTRIES[country].currency)}</p>
-        <ul>
-          <li>Unlimited trips</li>
-          <li>{FREE_PLANS_PER_MONTH} AI plans a month</li>
-          <li>Edit every day, or plan it all yourself</li>
-          <li>See each day on a map</li>
-          <li>Invite friends</li>
-        </ul>
-        <a class="button" href="/new">Plan a trip</a>
-      </section>
+      <FreePlan currency="aud" />
       <section class="plan-premium">
         <h2>Premium</h2>
-        <p class="price">{price(country, "monthly")} <span>a month</span></p>
-        <p class="or">or {price(country, "yearly")} a year, which works out at about {perMonth(country)} a month</p>
-        {site.selling && <p class="or">New to Premium? Your first {TRIAL_DAYS} days are free.</p>}
-        <ul>
-          <li>Everything in Free</li>
-          <li>Unlimited AI plans, within fair use</li>
-          <li>Optimised routes for each day</li>
-          <li>Export to Google Maps</li>
-          <li>Your trips offline</li>
-        </ul>
-        {site.selling
-          ? <a class="button" href={premium}>Get Premium</a>
-          : <p class="soon">Coming soon, with a {TRIAL_DAYS}-day free trial. You can't sign up for Premium yet.</p>}
+        <p class="price">{price("monthly")} <span>a month</span></p>
+        <p class="or">or {price("yearly")} a year, which works out at about {perMonth("AU")} a month</p>
+        <PremiumList />
+        <p class="soon">Coming soon, with a {TRIAL_DAYS}-day free trial. You can't sign up for Premium yet.</p>
       </section>
     </div>
-    <p>Fair use means up to {PLANS_PER_USER_PER_DAY} AI plans a day.</p>
+    <FairUse />
   </Layout>
 );
 
@@ -195,7 +213,7 @@ export const ComingSoonPage = ({ site, feature, trip }: { site: Site; feature?: 
       <h1>Premium is coming soon</h1>
       {feature && <FeaturePitch feature={feature} />}
       <p>
-        Premium will be {price("AU", "monthly")} a month or {price("AU", "yearly")} a year, starting with a {TRIAL_DAYS}-day free
+        Premium will be {price("monthly")} a month or {price("yearly")} a year, starting with a {TRIAL_DAYS}-day free
         trial. You'll get optimised routes, Google Maps export, offline trips and unlimited AI plans.
       </p>
       <p class="actions">

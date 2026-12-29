@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
+import { AccountPage } from "./account-pages";
 import { checkCode, cleanEmail, endSession, sendCode, type User, userFromToken } from "./auth";
 import { getBilling, givesPremium } from "./billing";
 import { finishCheckout, latestBilling, openPortal, startCheckout } from "./checkout";
@@ -16,7 +17,7 @@ import { blankPlan, makePlan } from "./planner";
 import { hasPremium, isFeature, PREMIUM_FEATURES, premiumPath } from "./premium";
 import { PremiumPage, WelcomePage } from "./premium-pages";
 import { errorForLog, salesOn } from "./stripe";
-import { addTrip, claimPlan, deleteTrip, getTrip, listTrips, plansLeft, plansReset, refundPlan, saveDay, type Trip } from "./trips";
+import { addTrip, claimPlan, deleteTrip, getTrip, isTripId, listTrips, plansLeft, plansReset, refundPlan, saveDay, type Trip } from "./trips";
 import { handleWebhook } from "./webhook";
 
 type App = { Bindings: Env; Variables: { user: User | null } };
@@ -68,28 +69,34 @@ app.get("/", (c) => page(c, <LandingPage site={site(c)} today={earliest()} />));
 /** The country to show prices for, or null where Premium isn't sold. */
 const countryFor = (c: Ctx) => visitorCountry(c.req.query("country"), c.req.header("cf-ipcountry"));
 
-app.get("/pricing", (c) => {
-  const chosen = c.req.query("country");
-  const premium = premiumPath({ country: isCountry(chosen) ? chosen : undefined });
-  return page(c, <PricingPage site={site(c)} country={(salesOn(c.env) && countryFor(c)) || "AU"} premium={premium} />);
-});
+// Once Premium is sold, one page has the prices and the way to buy it.
+app.get("/pricing", (c) => (salesOn(c.env)
+  ? c.redirect(`/premium${new URL(c.req.url).search}`)
+  : page(c, <PricingPage site={site(c)} />)));
+
+/** What someone has chosen, as far as the address says so. Anything unknown is left out. */
+function chosen(c: Ctx) {
+  const { plan, feature, trip } = c.req.query();
+  return {
+    plan: isPlan(plan) ? plan : undefined, feature: isFeature(feature) ? feature : undefined,
+    // Whose trip it is can only be checked once they have signed in, so until then it's just carried along.
+    trip: isTripId(trip) ? trip : undefined,
+  };
+}
 
 app.get("/premium", async (c) => {
-  const user = c.get("user"), id = c.req.query("trip");
-  const trip = (user && id ? await getTrip(c.env, user.id, id) : null) ?? undefined;
-  const asked = c.req.query("feature"), feature = isFeature(asked) ? asked : undefined;
-  if (!salesOn(c.env)) return page(c, <ComingSoonPage site={site(c)} trip={trip} feature={feature} />);
+  const user = c.get("user"), choices = chosen(c);
+  const trip = (user && choices.trip ? await getTrip(c.env, user.id, choices.trip) : null) ?? undefined;
+  if (!salesOn(c.env)) return page(c, <ComingSoonPage site={site(c)} trip={trip} feature={choices.feature} />);
 
-  const plan = c.req.query("plan"), problem = c.req.query("problem");
-  // Back from Stripe's portal, where they may have just changed something, or waiting for an earlier payment.
-  const ask = c.req.query("updated") === "1" || problem === "checking";
-  // If this can't be read the page fails, because a subscriber mustn't be shown an offer.
-  const billing = user && await (ask ? latestBilling(c.env, user) : getBilling(c.env, user.id));
+  const problem = c.req.query("problem");
+  // If this can't be read the page fails, because a subscriber mustn't be shown an offer. An earlier payment that was
+  // still being checked may have gone through by now, so then Stripe is asked.
+  const billing = user && await (problem === "checking" ? latestBilling(c.env, user) : getBilling(c.env, user.id));
   return page(c, (
     <PremiumPage
       site={site(c)} billing={billing} trip={trip} problem={problem} country={countryFor(c)}
-      // Whose trip it is can only be checked once they have signed in, so until then it's just carried along.
-      choices={{ plan: isPlan(plan) ? plan : undefined, feature, trip: user ? trip?.id : id }}
+      choices={user ? { ...choices, trip: trip?.id } : choices}
     />
   ));
 });
@@ -140,6 +147,7 @@ const signedIn = async (c: Ctx, next: () => Promise<void>) => {
   if (c.get("user")) return next();
   const url = new URL(c.req.url);
   const back = c.req.method === "GET" ? url.pathname + url.search
+    : url.pathname === "/premium/manage" ? "/account"
     : url.pathname.startsWith("/premium/") ? "/premium" : "/trips";
   return c.redirect(`/login?next=${encodeURIComponent(back)}`, 303);
 };
@@ -149,6 +157,21 @@ app.use("/trips/*", signedIn);
 
 /** Hides the pages for paying while Premium isn't sold. */
 const whenSelling = async (c: Ctx, next: () => Promise<void>) => (salesOn(c.env) ? next() : c.notFound());
+
+/** The button for someone signed out: they sign in, then come back to what they chose. */
+app.get("/premium/start", whenSelling, (c) => {
+  const country = c.req.query("country");
+  const next = premiumPath({ country: isCountry(country) ? country : undefined, ...chosen(c), pay: "1" });
+  return c.redirect(`/login?next=${encodeURIComponent(next)}`);
+});
+
+app.get("/account", whenSelling, signedIn, async (c) => {
+  const user = c.get("user")!;
+  // Back from Stripe's portal, where they may have just changed something. If this can't be read the page fails,
+  // because a subscriber mustn't be told that they have nothing.
+  const billing = await (c.req.query("updated") === "1" ? latestBilling(c.env, user) : getBilling(c.env, user.id));
+  return page(c, <AccountPage site={site(c)} user={user} billing={billing} problem={c.req.query("problem")} />);
+});
 
 /** Something a payment shouldn't fail for, so if it can't be read it's as if it weren't there. */
 const ifReadable = <T,>(lookup: Promise<T | null>): Promise<T | null> => lookup.catch((error) => {
@@ -169,7 +192,7 @@ app.post("/premium/checkout", whenSelling, signedIn, async (c) => {
     plan, country, terms: await field(c, "terms"), origin: new URL(c.req.url).origin, tripId: trip?.id,
   });
   if ("url" in started) return c.redirect(started.url, 303);
-  if (started.problem === "subscribed") return c.redirect("/premium", 303);
+  if (started.problem === "subscribed") return c.redirect("/account", 303);
   const problem = started.problem === "failed" ? "checkout" : started.problem;
   return c.redirect(premiumPath({ country, plan, trip: trip?.id, problem }), 303);
 });
@@ -178,10 +201,9 @@ app.post("/premium/manage", whenSelling, signedIn, async (c) => {
   const cancel = (await field(c, "cancel")) === "1";
   try {
     const url = await openPortal(c.env, c.get("user")!, { origin: new URL(c.req.url).origin, cancel });
-    return c.redirect(url ?? "/premium", 303);
+    return c.redirect(url ?? "/account", 303);
   } catch {
-    const trip = await cameFrom(c, await field(c, "trip"));
-    return c.redirect(premiumPath({ trip: trip?.id, problem: "portal" }), 303);
+    return c.redirect("/account?problem=portal", 303);
   }
 });
 
@@ -199,7 +221,7 @@ app.get("/premium/welcome", whenSelling, signedIn, async (c) => {
     ));
   }
   // An old link, opened after Premium has ended.
-  if (!givesPremium(billing.status)) return c.redirect("/premium", 303);
+  if (!givesPremium(billing.status)) return c.redirect("/account", 303);
   const trip = await cameFrom(c, c.req.query("trip"));
   return trip ? c.redirect(`/trips/${trip.id}`, 303) : page(c, <WelcomePage site={site(c)} billing={billing} />);
 });

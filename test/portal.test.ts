@@ -3,14 +3,12 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
 import { stripeFor } from "../src/stripe";
 import { ensureCustomer, getBilling, syncCustomer } from "../src/billing";
-import { blankPlan } from "../src/planner";
-import { addTrip } from "../src/trips";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import { catchLogs, get, ORIGIN, post, resetDb, signIn } from "./helpers";
 
 const PORTAL = "/v1/billing_portal/sessions";
-const PROBLEM = "/premium?problem=portal";
-const RETURN = `${ORIGIN}/premium?updated=1`;
+const PROBLEM = "/account?problem=portal";
+const RETURN = `${ORIGIN}/account?updated=1`;
 
 let stripe: FakeStripe;
 let user: User;
@@ -198,9 +196,9 @@ describe("the fake Stripe's cancel step", () => {
 });
 
 describe("when the portal can't be opened", () => {
-  it("goes back to Premium without asking Stripe if they have no customer", async () => {
-    expect(await manage()).toBe("/premium");
-    expect(await cancel()).toBe("/premium");
+  it("goes back to their account without asking Stripe if they have no customer", async () => {
+    expect(await manage()).toBe("/account");
+    expect(await cancel()).toBe("/account");
     expect(stripe.calls).toEqual([]);
   });
 
@@ -211,15 +209,6 @@ describe("when the portal can't be opened", () => {
     expectLogged(customer, "StripeAPIError 500");
   });
 
-  it("keeps a trip of theirs, and no other", async () => {
-    await subscriber();
-    stripe.fail(PORTAL, 500);
-    const newTrip = (owner: User) => addTrip(env, owner.id, "Kyoto", "2027-04-02", "2027-04-03", blankPlan(2));
-    const mine = await newTrip(user), theirs = await newTrip((await signIn("ana@example.com")).user);
-    expect(await manage({ trip: mine })).toBe(`/premium?trip=${mine}&problem=portal`);
-    for (const trip of [theirs, "nonsense&x=1", ""]) expect(await manage({ trip })).toBe(PROBLEM);
-  });
-
   it("says so if the setup script hasn't been run", async () => {
     const { customer } = await subscriber();
     stripe.configurations.length = 0;
@@ -228,7 +217,7 @@ describe("when the portal can't be opened", () => {
   });
 
   it("sends signed-out people to sign in", async () => {
-    expect(await manage({ cancel: "1" }, { cookie: undefined })).toBe("/login?next=%2Fpremium");
+    expect(await manage({ cancel: "1" }, { cookie: undefined })).toBe("/login?next=%2Faccount");
     expect(stripe.calls).toEqual([]);
   });
 
@@ -248,7 +237,7 @@ describe("when the portal can't be opened", () => {
 
 describe("coming back from the portal", () => {
   const back = async (o: Parameters<typeof get>[1] = {}) => {
-    const response = await get("/premium?updated=1", { cookie, ...o });
+    const response = await get("/account?updated=1", { cookie, ...o });
     expect(response.status).toBe(200);
     return response.text();
   };
@@ -271,18 +260,16 @@ describe("coming back from the portal", () => {
 
   it("isn't asked about on a plain visit", async () => {
     await subscriber();
-    expect((await get("/premium", { cookie })).status).toBe(200);
+    expect((await get("/account", { cookie })).status).toBe(200);
     expect(stripe.calls).toEqual([]);
   });
 
   it("asks Stripe nothing for someone signed out or with no customer, or while sales are off", async () => {
     await back();
-    await back({ cookie: undefined });
     await subscriber();
-    await back({ cookie: undefined });
-    await back({ env: { STRIPE_SECRET_KEY: "" } });
-    await back({ env: { SITE_URL: "" } });
+    const others = [{ cookie: undefined }, { env: { STRIPE_SECRET_KEY: "" } }, { env: { SITE_URL: "" } }];
+    const statuses = await Promise.all(others.map(async (o) => (await get("/account?updated=1", { cookie, ...o })).status));
+    expect(statuses).toEqual([303, 404, 404]);
     expect(stripe.calls).toEqual([]);
-    expect((await get("/premium", { cookie, env: { STRIPE_SECRET_KEY: "" } })).status).toBe(200);
   });
 });

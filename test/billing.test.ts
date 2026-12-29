@@ -475,6 +475,12 @@ describe("changes waiting to happen", () => {
     expect((await syncCustomer(env, customer))!.billing.cancelAt).toBeNull();
   });
 
+  it("keeps the day it really ended, not a later one it was once set to end", async () => {
+    const customer = await customerIn();
+    stripe.addSubscription({ customer, status: "canceled", cancel_at: T + 365 * DAY, ended_at: T + DAY });
+    expect((await syncCustomer(env, customer))!.billing.cancelAt).toBe((T + DAY) * 1000);
+  });
+
   it("records a waiting switch, until its schedule is released", async () => {
     const customer = await customerIn();
     const subscription = stripe.addSubscription({ customer, created: T });

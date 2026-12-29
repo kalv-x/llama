@@ -1,6 +1,6 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { onTestFinished, vi } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 import type { User } from "../src/auth";
 import { type Env, SESSION_LIFETIME } from "../src/config";
 import worker from "../src/index";
@@ -56,6 +56,24 @@ export const get = (path: string, o: Options = {}) => send(path, {}, o);
 
 export const post = (path: string, form: Record<string, string>, o: Options = {}) =>
   send(path, { method: "POST", body: new URLSearchParams(form), headers: { origin: ORIGIN } }, o);
+
+/** A page that loads, as HTML, as the words on it, and as the tags that matter for a form. */
+export async function readPage(path: string, o: Options = {}) {
+  const response = await get(path, o);
+  expect(response.status).toBe(200);
+  const html = (await response.text()).replaceAll("&#39;", "'").replaceAll("&amp;", "&");
+  const main = html.match(/<main.*<\/main>/s)![0];
+  return {
+    html, main, header: html.match(/<header.*<\/header>/s)![0],
+    text: main.replace(/<svg.*?<\/svg>/gs, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ ([,.])/g, "$1"),
+    /** The hidden fields of the form that starts with this. */
+    hidden: (form: string) => Object.fromEntries([...main.slice(main.indexOf(form)).split("</form>")[0]
+      .matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]])),
+    /** The plan that is selected to begin with. */
+    selected: main.match(/<input type="radio" name="plan" value="(\w+)" checked=""/g)?.map((m) => m.match(/value="(\w+)"/)![1]),
+  };
+}
+export type Page = Awaited<ReturnType<typeof readPage>>;
 
 /** Sets the clock by hand, so that times are known. Timers still run. */
 export function stopClock(at: number) {

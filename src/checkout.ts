@@ -213,7 +213,7 @@ export async function openPortal(
     const visit = async (use: "manage" | "cancel_now", flow?: Stripe.BillingPortal.SessionCreateParams.FlowData) =>
       (await stripe.billingPortal.sessions.create({
         customer: id, configuration: await portalConfig(stripe, use),
-        return_url: `${o.origin}/premium?updated=1`, ...(flow && { flow_data: flow }),
+        return_url: `${o.origin}/account?updated=1`, ...(flow && { flow_data: flow }),
       })).url;
 
     if (cancelling) {

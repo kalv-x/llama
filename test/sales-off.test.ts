@@ -45,4 +45,14 @@ describe("pages while Premium isn't sold", () => {
     expect(outline(await response.text()).replaceAll(trip, "TRIP_ID")).toMatchSnapshot();
     expect(stripe.calls).toEqual([]);
   });
+
+  it("there's no Account page or menu", async () => {
+    for (const who of [undefined, cookie]) {
+      const response = await get("/account", { cookie: who, env: { STRIPE_SECRET_KEY: "" } });
+      expect(response.status).toBe(404);
+      const html = await response.text();
+      expect(html).toContain("Page not found");
+      expect(html).not.toMatch(/<details|\/account/);
+    }
+  });
 });
