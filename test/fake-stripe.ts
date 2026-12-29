@@ -49,8 +49,11 @@ export type FakeStripe = {
    * `route` is a path, or a method and a path such as "GET /v1/checkout/sessions".
    */
   holdNextAnswer(route: string): { answered: Promise<void>; arrive(): void };
-  /** The same, except that Stripe only works out the answer once it's told to, from how things are by then. */
-  holdNextRequest(route: string): { sent: Promise<void>; arrive(): void };
+  /**
+   * The same, except that Stripe only works out the answer once it's told to, from how things are by then. `arrive` does
+   * that too, if it hasn't been.
+   */
+  holdNextRequest(route: string): { sent: Promise<void>; workOut(): Promise<void>; arrive(): void };
 };
 
 class StripeFailure extends Error {
@@ -96,7 +99,7 @@ function catalogue() {
 export function fakeStripe(): FakeStripe {
   const failures: { path: string | RegExp; status: number; times: number }[] = [];
   const losses: { route: string; times: number }[] = [];
-  const holds: { route: string; answer(): void; arrival: Promise<void>; early: boolean }[] = [];
+  const holds: { route: string; sent(): void; start: Promise<void>; answer(): void; arrival: Promise<void> }[] = [];
   const replies = new Map<string, { body: string; result: Obj | StripeFailure }>();
   const failedKeys = new Map<string, number>();
   const emailKeys = new Set<string>();
@@ -166,20 +169,23 @@ export function fakeStripe(): FakeStripe {
     },
     loseAnswer: (route, times = Infinity) => void losses.push({ route, times }),
     fail: (path, status, times = Infinity) => void failures.push({ path, status, times }),
-    holdNextAnswer: (route) => hold(route, false),
+    holdNextAnswer(route) {
+      const { workOut, arrive } = fake.holdNextRequest(route);
+      return { answered: workOut(), arrive };
+    },
     holdNextRequest(route) {
-      const { answered: sent, arrive } = hold(route, true);
-      return { sent, arrive };
+      const [sent, start, answered, arrival] = Array.from({ length: 4 }, () => {
+        let resolve = () => {};
+        const promise = new Promise<void>((done) => void (resolve = done));
+        return { promise, resolve };
+      });
+      holds.push({ route, sent: sent.resolve, start: start.promise, answer: answered.resolve, arrival: arrival.promise });
+      return {
+        sent: sent.promise, workOut: () => (start.resolve(), answered.promise),
+        arrive: () => (start.resolve(), arrival.resolve()),
+      };
     },
   };
-
-  function hold(route: string, early: boolean) {
-    let arrive = () => {}, answer = () => {};
-    const arrival = new Promise<void>((resolve) => void (arrive = resolve));
-    const answered = new Promise<void>((resolve) => void (answer = resolve));
-    holds.push({ route, answer, arrival, early });
-    return { answered, arrive };
-  }
 
   /** What an invoice says it's for: the time that this amount pays for. */
   function lineOf({ items: { data: [item] } }: Obj, amount: number): Obj {
@@ -400,6 +406,9 @@ export function fakeStripe(): FakeStripe {
       const session = byId(fake.sessions, match[1], "checkout.session");
       if (session.status !== "open") throw new StripeFailure(400, "Only open sessions can be expired.");
       session.status = "expired";
+      // A payment that was on its way can't go through any more.
+      const paying = fake.subscriptions.find((s) => s.id === session.paying && s.status === "incomplete");
+      if (paying) paying.status = "incomplete_expired";
       return session;
     }
 
@@ -600,10 +609,8 @@ export function fakeStripe(): FakeStripe {
     // Taken off the list first, so only one request is held.
     const at = holds.findIndex((h) => h.route === pathname || h.route === `${method} ${pathname}`);
     const [held] = at < 0 ? [] : holds.splice(at, 1);
-    if (held?.early) {
-      held.answer();
-      await held.arrival;
-    }
+    held?.sent();
+    await held?.start;
     const response = await fakeFetch(request);
     held?.answer();
     await held?.arrival;

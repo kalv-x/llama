@@ -97,10 +97,11 @@ export type LiveSubscription = {
 /**
  * `startedAt` is when the subscription was created. `live` is whether Stripe has just listed any live subscription,
  * even if a sync that began later, or on a machine whose clock is ahead, stopped it from being saved. `subscriptions`
- * are those live ones. `listed` is the IDs of all that Stripe listed, ended ones too.
+ * are those live ones. `settled` is the IDs of all that Stripe listed, ended ones too, except any whose first payment is
+ * still on its way and could yet start it.
  */
 export type Synced = {
-  billing: Billing; startedAt: number | null; live: boolean; subscriptions: LiveSubscription[]; listed: string[];
+  billing: Billing; startedAt: number | null; live: boolean; subscriptions: LiveSubscription[]; settled: string[];
 };
 
 /**
@@ -140,7 +141,7 @@ export async function syncCustomer(env: Env, customerId: string, maxRetries?: nu
   const live = subscriptions.filter((s) => isLive(s.status));
   return {
     billing, startedAt: current ? ms(current.created) : null, live: live.length > 0, subscriptions: live.map(forChanging),
-    listed: subscriptions.map((s) => s.id),
+    settled: subscriptions.filter((s) => s.status !== "incomplete").map((s) => s.id),
   };
 }
 

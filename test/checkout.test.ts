@@ -83,12 +83,29 @@ async function stopBeforeMaking(isNew: boolean, form: Record<string, string> = {
 const newTrip = (owner = user) => addTrip(env, owner.id, "Kyoto", "2027-04-02", "2027-04-03", blankPlan(2));
 
 /** What Stripe does when someone pays on a session's page. */
-function pay(session: Record<string, any>, { plan = "yearly", ...rest }: { plan?: PlanName; status?: string } = {}) {
+function pay(session: Record<string, any>, { plan = "yearly", status = "trialing" }: { plan?: PlanName; status?: string } = {}) {
   expect(session.status).toBe("open");
-  const { id } = stripe.addSubscription({
-    customer: session.customer, currency: session.currency, plan, status: "trialing", ...rest,
-  });
-  Object.assign(session, { status: "complete", url: null, client_secret: null, subscription: id });
+  const steps = stepsOfPaying(session, plan, status);
+  for (const step of [steps.made, steps.through, steps.complete]) step();
+}
+
+/** The same, one step at a time. A page that has been closed goes no further. */
+function stepsOfPaying(session: Record<string, any>, plan: PlanName = "yearly", status = "active") {
+  let subscription: Record<string, any> | undefined;
+  const whileOpen = (step: () => void) => () => void (session.status === "expired" || step());
+  return {
+    /** The subscription is there, but its first payment hasn't gone through. */
+    made: whileOpen(() => {
+      const trial = status === "trialing";
+      subscription = stripe.addSubscription({ customer: session.customer, currency: session.currency, plan, status });
+      if (!trial) subscription.status = "incomplete";
+      session.paying = subscription.id;
+    }),
+    through: whileOpen(() => void (subscription!.status = status)),
+    complete: whileOpen(() => void Object.assign(session, {
+      status: "complete", url: null, client_secret: null, subscription: subscription!.id,
+    })),
+  };
 }
 
 /** Where Stripe sends someone after paying. */
@@ -631,6 +648,17 @@ for (const [who, isNew] of PEOPLE) bothWays(`another click's page, paid around t
       stripe.subscriptions.length = 0;
     })).toBe(CHECKING);
     expect(open()).toEqual([]);
+    // Someone could be stuck here, so the owner is told.
+    expectLogged(stripe.customers[0].id, stripe.sessions[0].id);
+  });
+
+  it("says the same if other pages were open too and Stripe can't be asked again", async () => {
+    expect(await paidBetween((theirs) => {
+      stripe.sessions.push({ ...stripe.sessions[1], id: "cs_test_third", created: 1 });
+      stripe.fail("/v1/subscriptions", 500);
+      expect(theirs.status).toBe("complete");
+    })).toBe(CHECKING);
+    expect(open()).toEqual([]);
   });
 
   it("says the same if Stripe can't be asked again", async () => {
@@ -640,12 +668,89 @@ for (const [who, isNew] of PEOPLE) bothWays(`another click's page, paid around t
   });
 });
 
+bothWays("another click's page, paid step by step by someone who is charged at once", () => {
+  const TERMS = { terms: offerTerms("AU", false) };
+  /**
+   * When each step can come, once this click's page is made: before either of Stripe's two answers, between them, after
+   * both, and after this click has been answered. Coming before the page is made is the same to it as the first of these.
+   */
+  const MOMENTS = [1, 2, 3, 4], BETWEEN = 2, AFTER = 4;
+  const placings = MOMENTS.flatMap((made) => MOMENTS.flatMap((through) => MOMENTS.map((complete) => ({ made, through, complete }))))
+    .filter(({ made, through, complete }) => through >= made && complete >= made);
+  const cases = placings.flatMap((when) => ["subscriptions", "pages"].flatMap((first) => [true, false].map((newest) => ({ ...when, first, newest }))))
+    // Which answer comes first only matters if something happens between them.
+    .filter(({ made, through, complete, first }) => first === "subscriptions" || [made, through, complete].includes(BETWEEN));
+
+  beforeEach(async () => {
+    stripe.addSubscription({ customer: await ensureCustomer(env, user, "AU"), status: "canceled", trial_start: 1_790_000_000 });
+  });
+
+  async function payDuring({ made, through, complete, first, newest }: (typeof cases)[number], refuses = false) {
+    const { click, arrive } = await stopBeforeMaking(false, TERMS);
+    const theirWay = await choose(TERMS);
+    const [theirs] = stripe.sessions, steps = stepsOfPaying(theirs);
+    if (newest) theirs.created += 10;
+    if (refuses) stripe.fail(`${SESSIONS}/${theirs.id}/expire`, 400);
+    const reach = (moment: number) => {
+      if (made === moment) steps.made();
+      if (through === moment) steps.through();
+      if (complete === moment) steps.complete();
+    };
+    const making = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    arrive();
+    await making.answered;
+    reach(1);
+    const routes = ["GET /v1/subscriptions", `GET ${SESSIONS}`];
+    if (first === "pages") routes.reverse();
+    const early = stripe.holdNextAnswer(routes[0]), late = stripe.holdNextRequest(routes[1]);
+    making.arrive();
+    await Promise.all([early.answered, late.sent]);
+    reach(BETWEEN);
+    await late.workOut();
+    reach(3);
+    early.arrive();
+    late.arrive();
+    const answer = await click;
+    reach(AFTER);
+    return { answer, theirWay, theirs, own: stripe.sessions[1] };
+  }
+  const running = () => stripe.subscriptions.filter((s) => s.status === "active");
+
+  it.each(cases)("leaves one way to pay at most (%o)", async (when) => {
+    const { answer, theirWay, theirs, own } = await payDuring(when);
+    if (running().length === 0) {
+      // Their page was closed in time, so this click's page is the one way.
+      expect([theirs.status, answer]).toEqual(["expired", wayInto(own)]);
+      expect(open()).toEqual([own]);
+    } else {
+      expect(["/account", CHECKING, theirWay]).toContain(answer);
+      expect(open()).toEqual([]);
+      expect(running()).toHaveLength(1);
+    }
+  });
+
+  it.each(cases.filter((c) => c.complete === AFTER && c.made < AFTER))(
+    "says it's being checked, or that they have Premium, if Stripe won't close a page that is being paid (%o)", async (when) => {
+      const { answer, theirWay } = await payDuring(when, true);
+      expect(["/account", CHECKING, theirWay]).toContain(answer);
+      expect(open()).toEqual([]);
+      expect(running()).toHaveLength(1);
+    });
+
+  it("says it's being checked, and tells the owner, if the page is complete but its payment still hasn't gone through", async () => {
+    const { answer, theirs, own } = await payDuring({ made: 1, through: AFTER, complete: BETWEEN, first: "subscriptions", newest: false });
+    expect(answer).toBe(CHECKING);
+    expect(own.status).toBe("expired");
+    expectLogged(theirs.id, theirs.customer);
+  });
+});
+
 bothWays("someone coming back with old pages", () => {
   /** They have subscribed and left before. */
-  async function boughtBefore(times: number) {
+  async function boughtBefore(times: number, status = "canceled") {
     const customer = await ensureCustomer(env, user, "AU");
     for (let i = 0; i < times; i++) {
-      const { id } = stripe.addSubscription({ customer, status: "canceled", trial_start: 1_790_000_000, created: 1_790_000_000 + i });
+      const { id } = stripe.addSubscription({ customer, status, trial_start: 1_790_000_000, created: 1_790_000_000 + i });
       stripe.sessions.push({ id: `cs_test_old${i}`, mode: "subscription", status: "complete", customer, subscription: id, created: 1_790_000_000 + i });
     }
     // Entering a card doesn't make a subscription.
@@ -654,8 +759,8 @@ bothWays("someone coming back with old pages", () => {
   }
   const again = () => choose({ terms: offerTerms("AU", false) });
 
-  it("waits no longer than anyone else", async () => {
-    await boughtBefore(3);
+  it.each(["canceled", "incomplete_expired"])("waits no longer than anyone else (%s)", async (status) => {
+    await boughtBefore(3, status);
     stripe.calls.length = 0;
     expect(await again()).toEqual(opened());
     expect(requests("GET", "/v1/subscriptions")).toHaveLength(2);

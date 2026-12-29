@@ -23,7 +23,7 @@ export const offerTerms = (country: CountryCode, trial: boolean): string =>
 /**
  * Makes a payment page for the plan at the price that was shown. Gives its secret, to open it in the pop-up, or its
  * address at Stripe. The order of the steps is there to stop someone paying twice, whatever other clicks do meanwhile: a
- * page is only given out once every other page Stripe has listed is closed, or known to have led to no live subscription.
+ * page is only given out once every other payment page Stripe has listed is closed, or was for a subscription that is over.
  * A page made after that list was read is found by the click that made it, which lists them after making its own.
  */
 export async function startCheckout(
@@ -104,19 +104,26 @@ export async function startCheckout(
     // Another click may have made one too. Both keep the newest, so they agree.
     const [kept, ...others] = newest.filter((s) => s.status === "open");
     const expired = await expireAll(stripe, others);
-    // Whether a page has been paid that these subscriptions don't show yet. The two questions were answered separately, so
-    // another click's page may have been paid in between. Old pages don't count, because their subscriptions are listed.
-    const missesPayment = (synced: Synced | null) => newest.some(({ mode, status, subscription }) =>
-      mode === "subscription" && status === "complete" && !(subscription && synced?.listed.includes(idOf(subscription))));
+    // The pages that are complete, but whose subscription isn't there yet, or hadn't started. The two questions were
+    // answered separately, so another click's payment may have gone through in between. Old pages don't count, because
+    // what became of their subscriptions is known.
+    const unmatched = (synced: Synced | null) => newest.filter(({ mode, status, subscription }) =>
+      mode === "subscription" && status === "complete" && !(subscription && synced?.settled.includes(idOf(subscription))));
     // Usually nothing else was open or has just been paid, and then nobody waits for another answer. Otherwise it's asked
     // again, now that the list has been read and the others are closed.
-    const doubt = !expired || (others.length === 0 && missesPayment(await syncingAgain));
+    const doubt = !expired || unmatched(await syncingAgain.catch(() => null)).length > 0;
     const after = await (doubt ? syncAfterDoubt() : others.length > 0 ? sync() : syncingAgain);
     if (subscribed(after)) {
       if (kept) await expireAll(stripe, [kept]);
       return { problem: "subscribed" };
     }
-    if (missesPayment(after)) {
+    const stillUnmatched = unmatched(after);
+    if (stillUnmatched.length > 0) {
+      // If they couldn't be looked up, that has been logged.
+      if (after) {
+        console.error(`Customer ${id} has completed ${stillUnmatched.map((s) => s.id).join(", ")}, but Stripe shows no subscription `
+          + "that has started from it, so they can't buy until it does");
+      }
       if (kept) await expireAll(stripe, [kept]);
       return { problem: "checking" };
     }
@@ -142,7 +149,8 @@ export async function startCheckout(
   } catch (error) {
     console.error(`Checkout failed for ${customer ? `customer ${customer}` : "someone with no customer yet"}:`, errorForLog(error));
     // Whether they have paid couldn't be checked, so it mustn't stay open. If another click has given it to them, they have
-    // to open the form again, but they can't pay twice.
+    // to open the form again. This can fail too, if Stripe can't be reached. Then only a click that has already found this
+    // page could have given it out, and the next click closes it.
     if (made) await expireAll(stripe, [made]);
     return { problem: "failed" };
   }
