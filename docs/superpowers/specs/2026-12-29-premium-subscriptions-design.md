@@ -130,7 +130,7 @@ Someone who cancels keeps Premium until the period they paid for ends, because S
 - If the person already has a subscription that counts as Premium, or one that is `unpaid` or `paused`, `POST /premium/checkout` sends them to the portal.
 - Before creating a session, expire that customer's open Checkout Sessions, so two tabs can't both be paid.
 - Two clicks at once must not create two Stripe customers.
-- A sync never replaces a current subscription with an older or ended one. If a customer ever has two live subscriptions, keep the stored one and log an error for the owner.
+- A sync never replaces a current subscription with an older or ended one. If a customer ever has two live subscriptions, keep the stored one and log an error for the owner, unless only the other one gives Premium.
 - As a backstop, turn on Stripe's own [limit of one subscription per customer](https://docs.stripe.com/payments/checkout/limit-subscriptions), sending people to `/premium`. Stripe's list of statuses it checks doesn't include trials, so test that case and don't rely on this alone.
 
 ### Prices

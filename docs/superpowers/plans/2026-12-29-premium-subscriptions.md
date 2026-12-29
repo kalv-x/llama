@@ -282,10 +282,10 @@ CREATE INDEX billing_by_period ON billing (status, current_period_end);
 
 - [ ] **Step 4: Implement.** Decisions the tests don't show:
   - List subscriptions with `customer`, `status: "all"`, `limit: 100`, `expand: ["data.schedule"]`.
-  - Choose: the stored subscription if it's still live; otherwise the newest live one; otherwise the newest by `created`. Ignore `incomplete_expired`.
+  - Choose, in this order: the stored subscription if it gives Premium; the newest that gives Premium; the stored one if it's live; the newest live one; the newest by `created`. Ignore `incomplete_expired`.
   - The period end is on `items.data[0]`. The subscription's price shows its default currency, and Stripe limits `expand` to four levels, so fetch the price separately with `expand: ["currency_options"]` and read `currency_options[subscription.currency]`.
   - Note the time before calling Stripe. Write only `WHERE updated_at <= ?` that time, and set `updated_at` to it.
-  - `ensureCustomer` uses idempotency key `llama-customer-<user id>`, sends the email and `metadata.user_id`, keeps any customer already stored, and updates `country`.
+  - `ensureCustomer` uses idempotency key `llama-customer-<user id>-<UTC hour>` (Stripe replays even an error for a repeated key, so a fixed one could block someone for a day), sends the email and `metadata.user_id`, keeps any customer already stored, and updates `country`.
   - `hasPremium(env, user)` becomes `givesPremium((await getBilling(env, user.id))?.status ?? null)`.
 
 - [ ] **Step 5: Run** `npm test && npm run check`. Expected: PASS.
