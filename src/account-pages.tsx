@@ -156,7 +156,7 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
         busy={owed ? "Paying…" : "Saving…"} or={owed ? `or pay ${money(owed.amount, owed.currency)} another way` : undefined}
         problem="Something went wrong while saving your card, so try again, or close this and start over."
       >
-        {!details && <p>We can't check what you owe right now, so only your card will change.</p>}
+        {!details && <p>This only changes your card. It doesn't take a payment.</p>}
       </PayPopup>
     )}>
       <div class="account">
@@ -275,6 +275,12 @@ export const CancelPage = ({ site, billing, endings, changed }: {
 function whatEnds(ending: Ending, billing: Billing): string {
   if (ending.ends === "today") {
     if (ending.why === "due") return "Your next payment hasn't been taken yet, so Premium ends today and you won't be charged.";
+    if (ending.why === "older") {
+      const { currentPeriodEnd: end } = billing;
+      return "An earlier payment hasn't gone through, so Premium ends today. We won't try your card again."
+        // Otherwise they'd lose time that they have paid for.
+        + (end === null ? "" : ` To keep Premium until ${dayOf(billing)(end)}, pay that bill in your account before you cancel.`);
+    }
     if (ending.status === "paused") return "Your subscription ends today. You won't be charged again.";
     // Someone who is unpaid has already lost Premium.
     return `We couldn't take your last payment, so ${givesPremium(ending.status) ? "Premium" : "your subscription"} ends today. We won't try your card again.`;
@@ -407,7 +413,7 @@ function whatIsNext(billing: Billing, details: MembershipDetails | null | undefi
   const forPlan = toPay(plan, amount, currency, details), when = on(currentPeriodEnd);
   if (premiumState(billing).kind !== "switching") {
     // An older bill that hasn't been paid holds up a switch too.
-    const holdUp = details?.owed ? OWING : due ? "You can switch plan once it goes through." : details?.billDue && BILL_DUE;
+    const holdUp = details?.owed ? OWING : due && "You can switch plan once it goes through.";
     return [due ?? nextPayment(first, forPlan, when), plan && holdUp].filter(Boolean).join(" ");
   }
 

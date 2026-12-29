@@ -5,7 +5,7 @@ import { getBilling } from "../src/billing";
 import type { CountryCode } from "../src/config";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import {
-  brokenDb, catchLogs, ensureCustomer, editBilling, from, get, IN_A_WEEK, NEXT_YEAR, NOW, type Page, readPage, resetDb, signIn, stopClock, subscribe, switching,
+  brokenDb, catchLogs, ensureCustomer, editBilling, from, get, IN_A_WEEK, NEXT_YEAR, NOW, owesOlder, type Page, readPage, resetDb, signIn, stopClock, subscribe, switching,
 } from "./helpers";
 
 const CHANGE_CARD = 'action="/account/card"';
@@ -237,9 +237,7 @@ describe("what a subscriber sees", () => {
   });
 
   it.each(["/account", "/account?change=cancelled"])("cancelled, with an older bill that they still owe (%s)", async (path) => {
-    const { id, customer } = await subscriber({ cancel_at: IN_A_WEEK });
-    stripe.addInvoice({ customer, subscription: id, status: "open", amount_due: 5900 });
-    stripe.addInvoice({ customer, subscription: id, amount_paid: 5900 });
+    owesOlder(stripe, await subscriber({ cancel_at: IN_A_WEEK }));
     expect(await membership(path)).toBe("Premium Premium ends on 5 January Keep Premium");
     const page = await visit(path);
     expect(page.part("account-card")).toContain("You owe A$59. Change your card to pay it.");
@@ -247,25 +245,30 @@ describe("what a subscriber sees", () => {
   });
 
   const ENDING = { cancel_at_period_end: true };
-  it.each<[string, Record<string, unknown>, "a bill" | "a paid bill" | "no bill", boolean]>([
+  it.each<[string, Record<string, unknown>, "a bill" | "a paid bill" | "an older bill" | "no bill", boolean]>([
     ["unpaid", {}, "no bill", false], ["paused", {}, "no bill", false], ["paused", ENDING, "no bill", true], ["canceled", {}, "no bill", true],
     // Stripe still collects a bill it has made from one that is set to end.
-    ...["active", "trialing", "past_due", "unpaid", "paused"].flatMap((status): [string, Record<string, unknown>, "a bill" | "a paid bill", boolean][] =>
-      [[status, ENDING, "a bill", false], [status, ENDING, "a paid bill", true]]),
+    ...["active", "trialing", "past_due", "unpaid", "paused"].flatMap((status): [string, Record<string, unknown>, "a bill" | "a paid bill" | "an older bill", boolean][] =>
+      [[status, ENDING, "a bill", false], [status, ENDING, "a paid bill", true], [status, ENDING, "an older bill", false]]),
   ])("cancelled, with another subscription that is %s (%o) and has %s", async (status, o, bill, promised) => {
     const { customer } = await subscriber({ cancel_at: IN_A_WEEK });
-    const { id: subscription } = stripe.addSubscription({ customer, status, periodEnd: NEXT_YEAR, ...o });
+    const second = stripe.addSubscription({ customer, status, periodEnd: NEXT_YEAR, ...o }), subscription = second.id;
+    if (bill === "an older bill") owesOlder(stripe, second);
     if (bill === "a bill") stripe.addInvoice({ customer, subscription, status: "open", amount_due: 5900 });
     if (bill === "a paid bill") stripe.addInvoice({ customer, subscription, amount_paid: 5900 });
     expect(await membership()).toBe(`Premium Premium ends on 5 January ${promised ? "You won't be charged again. " : ""}Keep Premium`);
   });
 
-  it("cancelled, with another subscription whose bill Stripe doesn't tell about", async () => {
-    const { customer } = await subscriber({ cancel_at: IN_A_WEEK });
-    const { id: subscription } = stripe.addSubscription({ customer, periodEnd: NEXT_YEAR, ...ENDING });
-    stripe.addInvoice({ customer, subscription, amount_paid: 5900 });
-    stripe.listsBills = false;
+  it("cancelled, with a bill behind over a hundred newer ones", async () => {
+    const subscription = await subscriber({ cancel_at: IN_A_WEEK });
+    owesOlder(stripe, subscription);
+    for (let i = 0; i < 120; i++) stripe.addInvoice({ customer: subscription.customer, subscription: subscription.id, amount_paid: 1200 });
     expect(await membership()).toBe("Premium Premium ends on 5 January Keep Premium");
+  });
+
+  it("cancelled, with a draft that Stripe will never charge", async () => {
+    stripe.addDraft(await subscriber({ cancel_at: IN_A_WEEK }), 5900).auto_advance = false;
+    expect(await membership()).toBe("Premium Premium ends on 5 January You won't be charged again. Keep Premium");
   });
 
   it.each([
@@ -289,6 +292,33 @@ describe("what a subscriber sees", () => {
     stripe = fakeStripe();
     Object.assign(await subscriber({ cancel_at: IN_A_WEEK }), { cancel_at: null });
     expect(await membership()).toBe("Premium Yearly plan Your next payment is A$59 on 5 January 2028. Switch to monthly");
+  });
+
+  it.each(["fails", "is too slow"])("shows what a webhook has saved by the time asking Stripe %s", async (how) => {
+    await subscriber({ cancel_at: IN_A_WEEK });
+    const held = stripe.holdNextAnswer("GET /v1/subscriptions");
+    if (how === "fails") stripe.fail("/v1/subscriptions", 400);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: NOW });
+    const loading = visit("/account");
+    await held.answered;
+    await editBilling({ cancel_at: null, plan: "monthly", amount: 1200 });
+    if (how === "fails") held.arrive();
+    else await vi.advanceTimersByTimeAsync(5_000);
+    expect((await loading).part("membership")).toContain("Premium Monthly plan");
+    held.arrive();
+  });
+
+  it("shows what it read first if the saved membership can't be read again", async () => {
+    await subscriber({ cancel_at: IN_A_WEEK });
+    stripe.fail("/v1/subscriptions", 400);
+    let reads = 0;
+    // One for who they are, two for the page, and then the one after Stripe has failed.
+    const prepare = env.DB.prepare.bind(env.DB), broken = brokenDb("FROM billing").DB!;
+    const DB = { prepare: (sql: string) => (sql.includes("FROM billing WHERE user_id") && ++reads > 2 ? broken.prepare(sql) : prepare(sql)) } as unknown as D1Database;
+    const page = await visit("/account", { env: { DB } });
+    expect(reads).toBe(3);
+    expect(page.part("membership")).toContain("Premium ends on 5 January");
+    expect(logs.text()).toContain("D1 is down");
   });
 
   describe("when Stripe doesn't answer", () => {

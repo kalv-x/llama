@@ -523,7 +523,7 @@ describe("what the page showed is all that is paid", () => {
     stripe.fail("GET /v1/invoices", 500, 2);
     const page = await visit("/account");
     expect(page.text).toContain(FAILED_UNREAD);
-    expect(popupOf(page.html)).toContain("<p>We can't check what you owe right now, so only your card will change.</p>");
+    expect(popupOf(page.html)).toContain("<p>This only changes your card. It doesn't take a payment.</p>");
     expect([payButton(page.html), orLine(page.html)]).toEqual(["Save card", "or"]);
     expect(page.hidden(FORM)).toEqual({ owed: "unknown" });
     const session = await start(page.hidden(FORM));

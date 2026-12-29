@@ -80,6 +80,13 @@ export async function subscribe(stripe: FakeStripe, user: User, o: Record<string
   return subscription;
 }
 
+/** Adds a bill that was never paid, then a newer one that was, which is all that the subscription itself tells of. Gives the older. */
+export function owesOlder(stripe: FakeStripe, { id: subscription, customer, currency }: Record<string, any>, amount_due = 5900) {
+  const older = stripe.addInvoice({ customer, subscription, currency, status: "open", amount_due, auto_advance: true });
+  stripe.addInvoice({ customer, subscription, currency, amount_paid: 100 });
+  return older;
+}
+
 /** Sets a subscription to change plan later, with a schedule attached to it. */
 export function switching(stripe: FakeStripe, subscription: Record<string, any>, plan: "monthly" | "yearly", at: number) {
   const schedule = {

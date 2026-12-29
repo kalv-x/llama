@@ -30,8 +30,6 @@ export type FakeStripe = {
   testClocks: Obj[];
   /** Whether a list of sessions includes the secret that opens each one in a page. */
   listsSecrets: boolean;
-  /** Set to false to have the list of subscriptions give only the ID of a bill, though it was asked for all of it. */
-  listsBills: boolean;
   /** Seconds are used for times, as Stripe does. */
   addSubscription(o: NewSubscription): Obj;
   /** An invoice, as if just paid unless told otherwise. With a `subscription`, it's that one's latest. */
@@ -112,7 +110,7 @@ export function fakeStripe(): FakeStripe {
 
   const fake: FakeStripe = {
     calls: [], emails: [], emailProblem: "validation_error", customers: [], sessions: [], subscriptions: [], schedules: [], invoices: [],
-    paymentMethods: [], setupIntents: [], testClocks: [], listsSecrets: true, listsBills: true, cardProblem: null, ...catalogue(),
+    paymentMethods: [], setupIntents: [], testClocks: [], listsSecrets: true, cardProblem: null, ...catalogue(),
     addSubscription({ customer, plan = "yearly", currency = "aud", status = "active", periodEnd, ...rest }) {
       const price = fake.prices.find((p) => p.lookup_key === LOOKUP_KEYS[plan])!;
       const created = rest.created ?? now();
@@ -440,7 +438,7 @@ export function fakeStripe(): FakeStripe {
       const full = (list: Obj[], id: string | null, name: string) =>
         (id && expand.includes(`data.${name}`) ? byId(list, id, name) : id);
       return listOf(found.map((s) => ({
-        ...s, schedule: full(fake.schedules, s.schedule, "schedule"), latest_invoice: fake.listsBills ? full(fake.invoices, s.latest_invoice, "latest_invoice") : s.latest_invoice,
+        ...s, schedule: full(fake.schedules, s.schedule, "schedule"), latest_invoice: full(fake.invoices, s.latest_invoice, "latest_invoice"),
       })), path, p.limit);
     }
 
@@ -538,9 +536,11 @@ export function fakeStripe(): FakeStripe {
     }
 
     if (route === "GET invoices") {
-      return listOf(fake.invoices.filter((i) => (!p.customer || i.customer === p.customer)
+      const found = fake.invoices.filter((i) => (!p.customer || i.customer === p.customer)
         && (!p.subscription || i.parent?.subscription_details.subscription === p.subscription)
-        && (!p.status || i.status === p.status)), path, p.limit);
+        && (!p.status || i.status === p.status));
+      // The next page starts after the last one of the page before, and the newest are first.
+      return listOf(p.starting_after ? found.slice(0, found.findIndex((i) => i.id === p.starting_after)) : found, path, p.limit);
     }
     if ((match = route.match(/^GET invoices\/([^/]+)$/))) return byId(fake.invoices, match[1], "invoice");
     if ((match = route.match(/^POST invoices\/([^/]+)\/pay$/))) {

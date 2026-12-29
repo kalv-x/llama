@@ -16,7 +16,7 @@ import { LEGAL, type LegalName } from "./legal";
 import { LegalTextPage } from "./legal-pages";
 import {
   cancelMembership, type ChangeResult, endForTesting, isChangeResult, keepMembership, latestBilling, membershipDetails,
-  previewCancel, refreshBilling, sayChange, startLimit,
+  nothingElseCharges, previewCancel, refreshBilling, sayChange, startLimit,
 } from "./membership";
 import {
   CodePage, ComingSoonPage, EditDayPage, LandingPage, LoginPage, MessagePage, NewTripPage, PlaceholderPage, PricingPage,
@@ -303,16 +303,12 @@ app.get("/account", whenMembers, signedIn, async (c) => {
   const latest = refresh ? await refreshBilling(c.env, user, limit) : { billing: stored, live: null };
   const { billing } = latest, details = billing ? await membershipDetails(c.env, billing, limit) : undefined;
   const { say, showRow } = isChangeResult(change) ? sayChange(change, latest, details) : { say: null, showRow: true };
-  // If Stripe couldn't be asked, only a cancellation of everything that has just worked tells.
-  // One that is set to end can still have a bill to collect. Those of the subscription shown are in its details.
-  const nothingElse = latest.live
-    ? latest.live.every((s) => (s.ending && s.billDue === false) || s.id === billing?.stripeSubscriptionId) : say === "cancelled";
   // Only someone with a membership can change their card, whether or not anyone new can buy.
   const popupKey = showRow && premiumState(billing).kind !== "offer" ? keyForPopup(c) : undefined;
   return page(c, (
     <AccountPage
       site={site(c)} user={user} billing={billing} change={say} showRow={showRow} selling={salesOn(c.env)} popupKey={popupKey}
-      details={details} nothingElse={nothingElse}
+      details={details} nothingElse={nothingElseCharges(latest, details, say)}
     />
   ));
 });

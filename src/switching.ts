@@ -1,9 +1,9 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { type Bill, billOf, type Billing, idOf, isDue, laterChange, type LiveSubscription, ms, type Synced } from "./billing";
+import { type Bill, billOf, type Billing, idOf, laterChange, type LiveSubscription, ms, type Synced } from "./billing";
 import { type Currency, type Env, HOUR, LOOKUP_KEYS, MINUTE, type PlanName } from "./config";
 import { countryOf } from "./countries";
-import { type Changed, logFor, release, syncAfter, syncBefore } from "./membership";
+import { type Changed, logFor, readOwing, release, syncAfter, syncBefore } from "./membership";
 import { premiumState } from "./premium";
 import { findPrice, RETRIES, stripeFor } from "./stripe";
 
@@ -67,7 +67,8 @@ async function workOut(stripe: Stripe, { billing, subscriptions }: Synced, to: P
   if (periodEnd - Date.now() < MINUTE) return "due";
 
   try {
-    if (await hasBillDue(stripe, main.id)) return "due";
+    // However old the bill is.
+    if ((await readOwing(stripe, customer)).has(main.id)) return "due";
     const price = await findPrice(stripe, to, country.currency);
     if (price?.amount !== country[to]) {
       return refuse(price ? `${price.id} is ${price.amount} ${currency} in Stripe, but the site shows ${country[to]}`
@@ -96,13 +97,6 @@ async function workOut(stripe: Stripe, { billing, subscriptions }: Synced, to: P
     logFor(customer, `A switch to ${to} couldn't be worked out`, error);
     return "failed";
   }
-}
-
-/** Whether anything is still to be paid for a subscription, however old the bill is. */
-async function hasBillDue(stripe: Stripe, subscription: string): Promise<boolean> {
-  const lists = await Promise.all((["draft", "open"] as const).map(
-    (status) => stripe.invoices.list({ subscription, status, limit: 100 })));
-  return lists.some(({ data }) => data.some(isDue));
 }
 
 /**

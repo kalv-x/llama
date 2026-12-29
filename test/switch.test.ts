@@ -951,12 +951,13 @@ describe("the Account page", () => {
     const bill = stripe.addDraft(subscription, 1500);
     bill.currency = "nzd";
     expect((await visit("/account")).text).toContain("Monthly plan Your next payment of NZ$15 is due now. You can switch plan once it goes through.");
-    // One that Stripe won't charge by itself isn't about to be.
-    bill.auto_advance = false;
     const page = await visit("/account");
-    expect(page.text).toContain(DUE);
     expect(page.main).not.toContain("/account/switch");
     expect(page.text).not.toMatch(/Save [A-Z]*\$/);
+    // One that Stripe will never charge doesn't hold anything up.
+    bill.auto_advance = false;
+    expect((await visit("/account")).main).toContain(link("yearly"));
+    expect(await quoteSwitch(env, user, "yearly")).toMatchObject({ quote: { dueNow: 6000 } });
     bill.auto_advance = true;
     stripe.chargeDrafts();
     expect((await visit("/account")).main).toContain(link("yearly"));
