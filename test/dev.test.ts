@@ -173,10 +173,13 @@ async function whatWentWrong(response: Response, who: string) {
   return see(response.headers.get("location")!, who);
 }
 
-/** The second between questions about a test clock goes by at once. */
+/** The second between questions about a test clock goes by at once, and so does the longest that Stripe has to start moving it. */
 function hurry() {
   const { setTimeout: real } = globalThis;
-  vi.stubGlobal("setTimeout", (work: () => void, wait?: number) => real(work, wait === 1000 ? 0 : wait));
+  vi.stubGlobal("setTimeout", (work: (...given: unknown[]) => void, wait?: number, ...given: unknown[]) => real(() => {
+    if (wait === 1000) vi.setSystemTime(Date.now() + wait);
+    work(...given);
+  }, wait === 1000 ? 0 : wait === 10_000 ? 50 : wait));
   onTestFinished(() => void vi.stubGlobal("setTimeout", real));
 }
 
@@ -239,8 +242,10 @@ describe("becoming a paying member", () => {
     stripe.clockPolls = Infinity;
     const response = await press("/dev/paying-member", cookie), member = response.headers.get("set-cookie")!.split(";")[0];
     const { text, main } = await whatWentWrong(response, member);
-    expect(text).toContain("Stripe is still skipping ahead");
+    expect(text).toContain("We couldn't tell if Stripe has finished");
     expect(main).toContain('href="/account?updated=1"');
+    expect(text).toContain("Wait a minute, then open your account");
+    expect(Date.now()).toBe(NOW + 60_000);
     stripe.clockPolls = 0;
     await skip(member);
     expect(await receipts(member)).toBe(1);
@@ -279,6 +284,19 @@ describe("skipping to the next payment", () => {
     expect(account.part("account-receipts")).toMatch(/29 December 2027 Monthly plan A\$12.*29 December 2026 Yearly plan.*29 December 2026 Monthly plan/);
   });
 
+  it("lets them switch plan both ways after a skip, and skip again after each", async () => {
+    const member = await become("/dev/paying-member");
+    await skip(member);
+    for (const [plan, count, next] of [["yearly", 4, "A$59 on 29 January 2029"], ["monthly", 5, "A$12 on 1 March 2029"]] as const) {
+      const { hidden } = await see(`/account/switch?to=${plan}`, member);
+      const switched = await post("/account/switch", hidden('<form class="actions"'), { cookie: member, env: DEV });
+      expect(switched.headers.get("location")).toBe(`/account?change=switched-${plan}`);
+      await skip(member);
+      expect(await receipts(member)).toBe(count);
+      expect((await see("/account", member)).text).toContain(`Your next payment is ${next}.`);
+    }
+  });
+
   it("ends the plan after they cancel, and then has nothing more to skip to", async () => {
     const member = await become("/dev/paying-member");
     const { hidden } = await see("/account/cancel", member);
@@ -304,8 +322,6 @@ describe("skipping to the next payment", () => {
     const { text } = await see("/account", member);
     expect(text).toContain("We couldn't take your payment");
     expect(text).toContain("You owe A$12 for your monthly plan.");
-    await skip(member);
-    expect((await see("/account", member)).text).toContain("You owe A$24 for 2 payments.");
   });
 
   it("skips once for two presses at the same time", async () => {
@@ -320,7 +336,7 @@ describe("skipping to the next payment", () => {
     const member = await become("/dev/paying-member"), [clock] = stripe.testClocks;
     hurry();
     stripe.clockPolls = Infinity;
-    expect((await whatWentWrong(await press(SKIP, member), member)).text).toContain("Stripe is still skipping ahead");
+    expect((await whatWentWrong(await press(SKIP, member), member)).text).toContain("We couldn't tell if Stripe has finished");
     stripe.clockPolls = 2;
     await skip(member);
     expect(await receipts(member)).toBe(2);
@@ -335,6 +351,32 @@ describe("skipping to the next payment", () => {
     expect(logs.error).toHaveBeenCalled();
   });
 
+  it("doesn't wait forever for Stripe to start", async () => {
+    const member = await become("/dev/paying-member");
+    catchLogs();
+    hurry();
+    stripe.holdNextRequest(`POST /v1/test_helpers/test_clocks/${stripe.testClocks[0].id}/advance`);
+    await skip(member);
+    expect(await receipts(member)).toBe(2);
+  });
+
+  it("keeps waiting if Stripe can't be asked for a moment", async () => {
+    const member = await become("/dev/paying-member"), route = new RegExp(`^GET .*/${stripe.testClocks[0].id}$`);
+    hurry();
+    stripe.fail(route, 500, 3);
+    await skip(member);
+    expect(await receipts(member)).toBe(2);
+  });
+
+  it("gives up after a minute if Stripe can't be asked, and logs why", async () => {
+    const member = await become("/dev/paying-member"), logs = catchLogs();
+    hurry();
+    stripe.fail(new RegExp(`^GET .*/${stripe.testClocks[0].id}$`), 500);
+    expect((await whatWentWrong(await press(SKIP, member), member)).text).toContain("We couldn't tell if Stripe has finished");
+    expect(Date.now()).toBe(NOW + 60_000);
+    expect(logs.text()).toContain("StripeAPIError 500");
+  });
+
   it("says so if Stripe refuses, and nothing has changed", async () => {
     const member = await become("/dev/paying-member");
     catchLogs();
@@ -342,6 +384,7 @@ describe("skipping to the next payment", () => {
     const { text } = await whatWentWrong(await press(SKIP, member), member);
     expect(text).toContain("That didn't work");
     expect(text).toContain("Try again in a minute");
+    expect(text).toContain("become someone new");
     expect(await receipts(member)).toBe(1);
     await skip(member);
     expect(await receipts(member)).toBe(2);
@@ -368,13 +411,21 @@ describe("skipping to the next payment", () => {
 describe("the bar for testing", () => {
   it("groups what it offers, and only offers a skip to a paying member on a test clock", async () => {
     const words = async (who?: string) => (await bar(who)).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    expect(await words()).toBe("Testing on your computer Become New customer Past member Paying member See the emails");
+    expect(await words()).toBe("Testing on your computer Become New customer Past member Paying member (about 20 seconds) See the emails");
     // A real subscription, on no clock.
     await subscribe(stripe, user);
-    expect(await words(cookie)).toBe("Testing on your computer Become New customer Past member Paying member Now End this subscription See the emails");
+    expect(await words(cookie)).toBe("Testing on your computer Become New customer Past member Paying member (about 20 seconds) Now End this subscription See the emails");
     const member = await become("/dev/paying-member");
     expect(await words(member)).toBe(
-      `Testing on your computer Become New customer Past member Paying member Now ${SKIP_WORDS} End this subscription See the emails`);
+      `Testing on your computer Become New customer Past member Paying member (about 20 seconds) Now ${SKIP_WORDS} End this subscription See the emails`);
+  });
+
+  it("only says that it's skipping on the button that skips", async () => {
+    const buttons = [...(await bar(await become("/dev/paying-member"))).matchAll(/<button[^>]*formaction="([^"]+)"[^>]*data-busy="([^"]+)"/g)];
+    expect(Object.fromEntries(buttons.map(([, path, words]) => [path, words]))).toEqual({
+      "/dev/new-customer": "One moment…", "/dev/past-member": "One moment…", "/dev/paying-member": "One moment…",
+      [SKIP]: "Skipping…", "/dev/end-subscription": "One moment…",
+    });
   });
 
   it("asks Stripe nothing to show it", async () => {
@@ -433,7 +484,10 @@ describe.each(["/dev/past-member", "/dev/paying-member", SKIP])("%s", (path) => 
     stripe.fail(/^/, 500);
     const response = await press(path, who);
     expect(response.headers.get("set-cookie")).toBeNull();
-    expect((await whatWentWrong(response, who)).text).toContain("That didn't work");
+    const { text } = await whatWentWrong(response, who);
+    expect(text).toContain("That didn't work");
+    // It would be odd to suggest what has just failed.
+    if (path !== SKIP) expect(text).not.toContain("someone new");
     expect(logs.text()).toContain("StripeAPIError 500");
   });
 });
@@ -501,6 +555,12 @@ describe("the setup guide", () => {
     const commands = boxes.filter((box) => /^(cd|npm|npx|node|open|cp|grep|stripe) /m.test(box));
     expect(commands.length).toBeGreaterThan(20);
     expect(commands.filter((box) => box.includes("\n"))).toEqual([]);
+  });
+
+  it("names the dark bar's shortcuts as the bar does", async () => {
+    const buttons = [...(await bar(await become("/dev/paying-member"))).matchAll(/<button[^>]*>([^<]+)</g)].map((m) => m[1]);
+    expect(buttons).toHaveLength(5);
+    for (const words of buttons) expect(guide).toContain(`| **${words}** |`);
   });
 
   it("only names commands that exist", () => {

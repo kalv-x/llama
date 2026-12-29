@@ -19,13 +19,17 @@ export const PROBLEMS = {
     title: "That didn't work",
     text: "Stripe couldn't be reached, or refused. Try again in a minute. If it keeps happening, become someone new with the dark bar. The reason is in the Terminal window that runs Llama.",
   },
+  notMade: {
+    title: "That didn't work",
+    text: "Stripe couldn't be reached, or refused, so you're still who you were. Try again in a minute. The reason is in the Terminal window that runs Llama.",
+  },
   prices: {
     title: "Llama's prices aren't in Stripe",
     text: "Your sandbox doesn't have the prices that Llama shows. The setup guide says how to add them, in part 2, step 5. Then try again.",
   },
   slow: {
-    title: "Stripe is still skipping ahead",
-    text: "It's taking longer than usual. Wait a minute, then open your account to see if it's done.",
+    title: "We couldn't tell if Stripe has finished",
+    text: "Wait a minute, then open your account to see.",
   },
   gone: {
     title: "This person is no longer in Stripe",
@@ -65,7 +69,7 @@ async function makePerson(
   } catch (error) {
     logFor(undefined, "A person for testing couldn't be made", error);
     if (token) await endSession(env, token);
-    return { token: null, problem: "refused" };
+    return { token: null, problem: "notMade" };
   }
 }
 
@@ -120,7 +124,7 @@ export async function skipToNextPayment(env: Env, user: User): Promise<Problem |
     if (!clock || typeof clock === "string") return null;
     if (clock.status === "advancing") {
       // An earlier press is still going, so this one waits for it instead of skipping twice.
-      problem = await waitForClock(stripe, clock.id);
+      problem = await waitForClock(stripe, clock.id, Date.now() + PATIENCE);
     } else {
       const billing = (await syncCustomer(env, customer, RETRIES))?.billing;
       if (!billing || !isRunning(billing.status) || billing.currentPeriodEnd === null) return null;
@@ -134,37 +138,42 @@ export async function skipToNextPayment(env: Env, user: User): Promise<Problem |
   return (await syncAfter(env, customer)) ? problem : "slow";
 }
 
+/** How long a clock has to be moved, in milliseconds. It usually takes 11 to 20 seconds. */
+const PATIENCE = 60_000;
+
 /** Moves a test clock and waits until Stripe has done all that happens on the way. Only throws if it hasn't moved. */
-async function moveClock(stripe: Stripe, id: string, to: number): Promise<Problem | null> {
+async function moveClock(stripe: Stripe, id: string, to: number): Promise<"refused" | "slow" | null> {
+  const ends = Date.now() + PATIENCE;
   try {
-    await stripe.testHelpers.testClocks.advance(id, { frozen_time: to });
+    // Stripe answers this at once, before it starts.
+    await stripe.testHelpers.testClocks.advance(id, { frozen_time: to }, { timeout: 10_000 });
   } catch (error) {
     logFor(undefined, `Test clock ${id} couldn't be moved`, error);
     // Another press may have moved it first, or only Stripe's answer was lost.
-    const { status, frozen_time: time } = await stripe.testHelpers.testClocks.retrieve(id);
+    const { status, frozen_time: time } = await stripe.testHelpers.testClocks.retrieve(id, undefined, { timeout: 5_000 });
     if (status !== "advancing" && time < to) return "refused";
   }
-  return waitForClock(stripe, id);
+  return waitForClock(stripe, id, ends);
 }
 
-/** It usually takes 11 to 15 seconds. */
-const MOST_TRIES = 45, BETWEEN_TRIES = 1000;
-
-async function waitForClock(stripe: Stripe, id: string): Promise<"refused" | "slow" | null> {
-  try {
-    for (let tries = 0; tries < MOST_TRIES; tries++) {
-      if (tries > 0) await new Promise((resolve) => setTimeout(resolve, BETWEEN_TRIES));
-      const { status } = await stripe.testHelpers.testClocks.retrieve(id, undefined, { timeout: 5_000 });
+async function waitForClock(stripe: Stripe, id: string, ends: number): Promise<"refused" | "slow" | null> {
+  let failure: { error: unknown } | null = null;
+  for (let left = ends - Date.now(); left > 0; left = ends - Date.now()) {
+    try {
+      const { status } = await stripe.testHelpers.testClocks.retrieve(id, undefined, { timeout: Math.min(left, 5_000), maxNetworkRetries: 0 });
       if (status === "ready") return null;
       if (status !== "advancing") {
         console.error(`Test clock ${id} stopped with the status ${status}`);
         return "refused";
       }
+      failure = null;
+    } catch (error) {
+      // It's still moving, whether or not Stripe can be asked, so it's asked again.
+      failure = { error };
     }
-  } catch (error) {
-    // It's still moving, whether or not Stripe can be asked.
-    logFor(undefined, `Test clock ${id} couldn't be read`, error);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
   }
+  if (failure) logFor(undefined, `Test clock ${id} couldn't be read`, failure.error);
   return "slow";
 }
 

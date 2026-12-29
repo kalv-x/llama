@@ -33,21 +33,26 @@ const AccountMenu = ({ user }: { user: User }) => (
   </details>
 );
 
+/** `busy` is what public/app.js shows on it once it's pressed. */
+const Shortcut = ({ to, busy = "One moment…", children }: { to: string; busy?: string; children: Child }) => (
+  <button class="link" formaction={`/dev/${to}`} data-busy={busy}>{children}</button>
+);
+
 /** Shortcuts for testing, only ever on your own computer. */
 const TestingBar = ({ signedIn, canSkip }: { signedIn: boolean; canSkip: boolean }) => (
   <form class="test-site testing" method="post" data-testing>
     <p>Testing on your computer</p>
     <div role="group" aria-labelledby="testing-become">
       <strong id="testing-become">Become</strong>
-      <button class="link" formaction="/dev/new-customer">New customer</button>
-      <button class="link" formaction="/dev/past-member">Past member</button>
-      <button class="link" formaction="/dev/paying-member">Paying member</button>
+      <Shortcut to="new-customer">New customer</Shortcut>
+      <Shortcut to="past-member">Past member</Shortcut>
+      <Shortcut to="paying-member">Paying member (about 20 seconds)</Shortcut>
     </div>
     {signedIn && (
       <div role="group" aria-labelledby="testing-now">
         <strong id="testing-now">Now</strong>
-        {canSkip && <button class="link" formaction="/dev/next-payment">Skip to the next payment (about 15 seconds)</button>}
-        <button class="link" formaction="/dev/end-subscription">End this subscription</button>
+        {canSkip && <Shortcut to="next-payment" busy="Skipping…">Skip to the next payment (about 15 seconds)</Shortcut>}
+        <Shortcut to="end-subscription">End this subscription</Shortcut>
       </div>
     )}
     <a href="/dev/emails">See the emails</a>

@@ -480,6 +480,9 @@ describe("if what they were shown is no longer so", () => {
   it.each<[string, (form: Record<string, string>) => void]>([
     ["a page over an hour old", () => void vi.setSystemTime(NOW + HOUR + 1_000)],
     ["a time still to come", (form) => void (form.at = String(NOW + 60_000))],
+    ["a time just further ahead than clocks differ", (form) => void (form.at = String(NOW + 11_000))],
+    ["a time far ahead", (form) => void (form.at = String(NOW + 40 * 24 * HOUR))],
+    ["a time without end", (form) => void (form.at = "9".repeat(400))],
     ["a time that isn't a whole second", (form) => void (form.at = String(NOW - 500))],
     ["no time", (form) => void delete form.at],
     ["a smaller charge", (form) => void (form.dueNow = "5999")],
@@ -513,6 +516,34 @@ describe("if what they were shown is no longer so", () => {
     const form = await formFor("yearly");
     vi.setSystemTime(NOW - 5_000);
     expect(await press("/account/switch", form)).toBe("/account?change=switched-yearly");
+  });
+
+  it.each(["monthly", "yearly"] as const)("changes nothing for a time ahead of both now and their %s period", async (plan) => {
+    await (plan === "monthly" ? monthly() : yearly());
+    const to = plan === "monthly" ? "yearly" : "monthly", form = await formFor(to);
+    expect(await press("/account/switch", { ...form, at: String(NOW + 11_000) })).toBe(`/account/switch?to=${to}&changed=1`);
+    expect(sent()).toEqual([]);
+    expect(await press("/account/switch", { ...form, at: String(NOW + 10_000) })).toBe(`/account?change=switched-${to}`);
+  });
+
+  describe.each(["monthly", "yearly"] as const)("when Stripe's time is ahead of this clock, on the %s plan", (plan) => {
+    const to = plan === "monthly" ? "yearly" : "monthly", began = IN_A_MONTH * 1000;
+    beforeEach(async () => {
+      const subscription = await (plan === "monthly" ? monthly() : yearly());
+      Object.assign(subscription.items.data[0], { current_period_start: IN_A_MONTH, current_period_end: NEXT_YEAR });
+    });
+
+    it("switches, going by when their period began", async () => {
+      const form = await formFor(to);
+      expect(form.at).toBe(String(began));
+      expect(await press("/account/switch", form)).toBe(`/account?change=switched-${to}`);
+    });
+
+    it.each([["before it began", -1_000], ["further after it than clocks differ", 11_000]])("changes nothing for a time %s", async (_, by) => {
+      const form = await formFor(to);
+      expect(await press("/account/switch", { ...form, at: String(began + by) })).toBe(`/account/switch?to=${to}&changed=1`);
+      expect(sent()).toEqual([]);
+    });
   });
 
   it("asks again after a renewal, though the numbers are the same", async () => {
