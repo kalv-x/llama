@@ -92,7 +92,11 @@ The screens are drawn in [docs/design/premium-screens.html](../../design/premium
 
 ### Account
 
-The header's "Sign out" becomes an **Account** menu with "Account" and "Sign out". `/account` shows their email and their membership. It has three panels: the membership, the card (with its logo, last 4 digits and expiry date) and receipts in a table.
+The header's "Sign out" becomes an **Account** menu with "Account" and "Sign out". `/account` shows their email and their membership. Drawn in [docs/design/account-welcome-emails.html](../../design/account-welcome-emails.html), approved by the owner on 29 December 2026. It answers, in this order: what plan am I on and when do I pay next, which card is used, where are my receipts, how do I cancel.
+
+- One soft highlighted area for the plan, with no outlines anywhere. The rest is plain text on white in one column, separated by thin lines, with what someone can do at the right.
+- The highlight turns red only when a payment has failed. Then it leads with the problem, what is owed and how to fix it.
+- One main button at most. Cancelling is a quiet link at the bottom.
 
 | Membership | What they see | What they can do |
 |---|---|---|
@@ -111,11 +115,13 @@ The header's "Sign out" becomes an **Account** menu with "Account" and "Sign out
 
 ### After subscribing
 
-"You're on Premium", when the next payment is and how much, then four tiles. Two work now and have a button: Google Maps, and 10 AI plans a day. Two say "Coming soon": optimised routes and offline trips. They aren't built, so a new member mustn't be sent to them.
+Drawn in the same file. "You're on Premium", when the next payment is and how much. Then "What you've unlocked", a line saying what the list is, and four features. Each says what it does in a full sentence and has a button that names what happens. The buttons line up.
+
+Optimised routes and offline trips aren't built. For now their buttons open a page that says so (decided by the owner). They must be real, or labelled, before charging real customers.
 
 ### Wording
 
-Say each thing once, in the fewest plain words. No sentence repeats a price, date or button beside it.
+Say each thing once, in plain words. Short, but never so short that someone has to guess: use full sentences to explain, and buttons that say what will happen.
 
 | Where | Wording |
 |---|---|
@@ -128,11 +134,21 @@ Say each thing once, in the fewest plain words. No sentence repeats a price, dat
 | Pop-up, paying today | "Subscribe". "Yearly plan, A$59 a year." Button: "Pay A$59" |
 | Pop-up, change card | "Change card", and no sentence. Button: "Save card" |
 | Pop-up, change card with a bill | Button: "Save card and pay A$12" |
-| Account, active | Plan: Yearly, A$59 a year. Next payment: 29 December 2027. The amount is added only if it differs from the plan's price |
-| Account, trial | Tag "Free trial". First payment: 5 January |
-| Account, switching | Plan: Yearly. Next plan: "Monthly, A$12 a month from 29 December 2027" |
-| Account, ending | Tag "Cancelled". Premium ends: 29 December 2027 |
-| Account, failed payment | Tag "Payment failed". "We couldn't take your A$12 payment. Change your card and we'll try again." |
+| Account, active | "Monthly plan". "Your next payment is A$12 on 29 January." Button: "Switch to yearly", beside "Save A$85 a year". The amount is what will really be charged |
+| Account, trial | "Yearly plan, free trial". "Your first payment is A$59 on 5 January." |
+| Account, about to be charged | "Your next payment of A$59 is due now." |
+| Account, switching | "Yearly plan". "You'll move to the monthly plan on 29 December 2027. Your next payment is A$12 that day." Button: "Keep yearly" |
+| Account, ending | "Premium ends on 29 December 2027". "You won't be charged again." Button: "Keep Premium" |
+| Account, failed payment | "We couldn't take your payment". "You owe A$12 for your monthly plan. Change your card to pay it and keep Premium." Button: "Change card". Link: "Approve or pay this bill" |
+| Account, no membership | "You're on the free plan". Button: "Get Premium" |
+| Account, card | "Payment card". "Visa ending in 4242", "Expires 12/27". Button: "Change card" |
+| Account, cancelling | "Your trips stay in your account if you cancel." Link: "Cancel Premium" |
+| Welcome, features | "What you've unlocked". "Four things you can now do that aren't on the free plan." |
+| Google Maps | "Directions in Google Maps". "Open any day of a trip in Google Maps, with that day's stops already added." Button: "Choose a trip to open" |
+| AI plans | "10 AI plans a day". "Ask Llama to plan a new trip whenever you like. The free plan stops at 5 a month." Button: "Plan a new trip" |
+| Routes | "Optimised routes". "Reorder a day's stops so you spend less time getting between them." Button: "Optimise a trip" |
+| Offline | "Offline trips". "Save a trip to your phone and open it without internet, like on a plane." Button: "Save a trip offline" |
+| Welcome, last line | "To switch plan or cancel, go to your account." |
 | Switch to yearly | Rows: Yearly plan A$59. Unused days on your monthly plan −A$12. Pay today A$47. Then "Your next payment is A$59 on 29 December 2027." Buttons: "Pay A$47", "Keep monthly" |
 | Switch during a trial | "You'll pay A$12 a month when your trial ends on 5 January." Button: "Switch to monthly" |
 | Switch to monthly | "Your yearly plan runs until 29 December 2027. After that, you'll pay A$12 a month." Button: "Switch to monthly" |
@@ -331,6 +347,8 @@ So launch uses standard Checkout, without Managed Payments. Track sales by count
 
 ## AI plan limits
 
+**Put aside for later (decided by the owner, 29 December 2026).** Until then, one cap of 200 AI plans a day covers everyone, so do this before free use gets busy.
+
 Today one cap of 200 AI plans a day covers the whole site, so free use could block paying customers.
 
 - Record whether each plan was made on Premium, and give free and Premium separate daily site caps: 200 free and 500 Premium (my call). The owner should compare these with the spending limit in the Claude Console.
@@ -387,7 +405,7 @@ By hand in the sandbox, in two groups:
 - In Stripe: tax threshold monitoring on, which needs the head office address, and automatic card updates on.
 - **Decide what a refund or dispute does to Premium.** Until then, someone who is refunded or disputes a charge keeps Premium unless the owner also cancels their subscription. Ending it automatically means also listening for `charge.refunded` and `charge.dispute.created`.
 - An accountant's advice on GST in all three countries.
-- The text for terms, a privacy policy and a refund policy. Llama has none of these today. The build adds the pages and footer links, and Checkout must not go live with them empty.
+- The text for terms, a privacy policy and a refund policy. Llama has none of these today. The build adds the pages and footer links, and Checkout must not go live with them empty, or with the placeholder text they start with.
 - Working emails from a verified domain, with `SHOW_CODES` off. Sign-in codes and all three Premium emails depend on this.
 - Stripe's trial reminder turned off in live mode, if Llama's welcome is the one you keep.
 - Confirmation from Stripe that the sign-up email and 1-day reminder meet the current card rules for a 7-day trial.

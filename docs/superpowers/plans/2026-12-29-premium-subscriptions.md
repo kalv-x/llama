@@ -701,6 +701,29 @@ From the owner's notes at Stop 3.
 
 ---
 
+### Task 13d: Calmer Account page, clearer welcome page
+
+From the owner's notes at the second Stop 3, and drawn in `docs/design/account-welcome-emails.html`.
+
+**Files:**
+- Modify: `src/account-pages.tsx`, `src/premium-pages.tsx`, `src/index.tsx`, `src/icons.tsx`, `public/styles.css`
+- Test: `test/account.test.ts`, `test/premium-page.test.ts`, `test/membership.test.ts`, `test/card.test.ts`, `test/switch.test.ts`
+
+**Interfaces:**
+- Produces: `GET /premium/soon/route` and `GET /premium/soon/offline`, for signed-in members
+
+- [ ] **Step 1: Write the failing tests** for each Account and welcome row of the spec's "Wording" table, word for word, in every membership state, and:
+  - The next payment's amount is always there when it's known, and is what will really be charged, credit included. When it isn't known, the date alone is given.
+  - One main button at most in the highlighted area. The change card form, its `owed` field and what it may charge work as before.
+  - The two dummy buttons open a page with the feature's name, what it will do, and "This feature isn't built yet.", with a way back to their trips. Signed out leads to sign-in. Without Premium leads to `/premium`.
+- [ ] **Step 2: Run** `npm test`. Expected: FAIL.
+- [ ] **Step 3: Implement** the drawing. Remove styles and markup that nothing uses any more. Receipts stay a table for screen readers, with quiet column names.
+- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [ ] **Step 5: Look at every state** at 320px, 768px and 1080px beside the drawing.
+- [ ] **Step 6: Commit** as `feat: a calmer Account page and a clearer welcome`.
+
+---
+
 ### Task 14: Emails and the hourly job
 
 **Files:**
@@ -738,6 +761,8 @@ From the owner's notes at Stop 3.
 
 ### Task 15: AI plan limits
 
+**Put aside for later by the owner (29 December 2026). Skip it.**
+
 **Files:**
 - Create: `migrations/0004_premium_plans.sql`
 - Modify: `src/config.ts`, `src/trips.ts`
@@ -767,9 +792,9 @@ From the owner's notes at Stop 3.
 **Interfaces:**
 - Consumes: `LEGAL`, `salesProblem` (Task 3 already refuses live keys while any text is null)
 
-- [ ] **Step 1: Write the failing tests.** `/terms`, `/privacy` and `/refunds` return 200 with their title, and "This page hasn't been written yet." while the text is null. The footer links to all three when sales are on.
-- [ ] **Step 2: Run** `npm test -- legal`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Don't draft legal wording: the owner supplies it. Blank lines in `text` separate paragraphs.
+- [ ] **Step 1: Write the failing tests.** `/terms`, `/privacy` and `/refunds` return 200 with their title and headings, for anyone. Each starts with "This is placeholder text, not legal advice. It will be replaced before Llama takes real payments." The footer links to all three on every page. **A live key is still refused while any page is a placeholder**, however long its text is, and once all three are marked as final it isn't.
+- [ ] **Step 2: Run** `npm test -- legal stripe`. Expected: FAIL.
+- [ ] **Step 3: Implement.** `LEGAL` entries become `{ title: string; placeholder: boolean; sections: { heading: string; text: string }[] }`. The owner asked for placeholder text: short, plain sections that describe only what Llama really does today (accounts by email code, trips stored, Stripe for payments, Resend for emails, Claude for writing plans, cancelling, trials), with "[To be decided]" wherever a real decision, name, address or law is needed. Don't promise refunds, name a company or cite laws.
 - [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
 - [ ] **Step 5: Commit** as `feat: add terms, privacy and refund pages`.
 
