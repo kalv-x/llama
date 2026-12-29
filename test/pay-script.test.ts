@@ -485,19 +485,18 @@ describe("paying", () => {
     expect(page.state()).toEqual(CLOSED);
   });
 
-  it("isn't affected by how an earlier try ends, if Stripe had asked twice", async () => {
+  it("takes one payment at a time, however often Stripe asks", async () => {
     await load();
     await openForm();
-    const [first, second] = [await pressPay(), await pressPay()];
-    await first.finish({ type: "error", error: { message: "Declined" } });
-    page.closing();
-    await openForm();
-    stripe.confirm.mockReturnValueOnce(new Promise(() => {}));
-    void stripe.forms[1].emit("confirm", event);
-    await second.fail();
-    // The new try is still paying.
+    const { finish } = await pressPay();
+    await lateFromFirst("confirm");
+    expect(stripe.confirm).toHaveBeenCalledTimes(1);
     expect(page.parts.close.disabled).toBe(true);
-    expect(page.parts.problem.hidden).toBe(true);
+    await finish({ type: "error", error: { message: "Declined" } });
+    expect(page.parts.close.disabled).toBe(false);
+    // Once it has been declined, they can try again.
+    await pressPay();
+    expect(stripe.confirm).toHaveBeenCalledTimes(2);
   });
 
   it("starts without the last try's message", async () => {

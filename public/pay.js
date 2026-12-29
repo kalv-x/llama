@@ -125,10 +125,11 @@
 
   /**
    * Takes the payment. If it works, Stripe goes to the welcome page. If not, its form says why. Stripe can ask for this
-   * late, such as from a wallet's window that was still open, so a try that is over takes and changes nothing.
+   * late, such as from a wallet's window that was still open, so a try that is over takes and changes nothing. Nor does
+   * one that is already paying, so that a second answer can't let someone close the pop-up while the first is on its way.
    */
   async function pay(attempt, actions, event) {
-    if (attempt.over) return;
+    if (attempt.over || attempt.paying) return;
     problem.hidden = true;
     setPaying(attempt, true);
     try {
