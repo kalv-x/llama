@@ -7,14 +7,16 @@ const TAX_CODE = "txcd_10103000"; // software as a service, for personal use
 const PLANS: PlanName[] = ["monthly", "yearly"];
 const INTERVALS = { monthly: "month", yearly: "year" } as const;
 
-/** Why a script must not run with this key, or null. The message never includes the key. */
-export function keyProblem(key: string | undefined, allowLive: boolean): string | null {
+/** Why a script must not run with this key, or null. `live` is whether it's meant for the live account. The message never includes the key. */
+export function keyProblem(key: string | undefined, live: boolean): string | null {
   if (!key) return "STRIPE_SECRET_KEY is missing. Put it in .dev.vars and run with --env-file=.dev.vars.";
-  if (allowLive) {
-    return /^(sk|rk)_(test|live)_/.test(key) ? null
+  const sandbox = /^(sk|rk)_test_/.test(key);
+  if (live) {
+    if (isLiveKey(key)) return null;
+    return sandbox ? "STRIPE_SECRET_KEY is a sandbox key, so nothing was done. --live is only for your real account's key."
       : "STRIPE_SECRET_KEY isn't a Stripe secret or restricted key, so nothing was done.";
   }
-  if (/^(sk|rk)_test_/.test(key)) return null;
+  if (sandbox) return null;
   if (isLiveKey(key)) return "STRIPE_SECRET_KEY is a live key, so nothing was done.";
   return "STRIPE_SECRET_KEY isn't a sandbox key (sk_test_ or rk_test_), so nothing was done.";
 }

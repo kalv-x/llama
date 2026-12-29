@@ -55,7 +55,7 @@ Answer yes if it asks to update the local database, then open http://localhost:8
 - `src/emails.ts`: the emails, and the job that sends them. `src/dev-emails.tsx` shows them all on your own computer
 - `src/legal.ts`: the terms, privacy policy and refund policy
 - `migrations/`: the database tables
-- `scripts/`: sets up Stripe's product and prices
+- `scripts/`: set up Stripe's product and prices, or empty a test site
 - `wrangler.jsonc`: settings for the live site
 
 [How Premium works](docs/premium-flow.md) has diagrams of the whole journey.

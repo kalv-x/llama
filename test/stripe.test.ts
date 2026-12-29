@@ -244,19 +244,20 @@ describe("setting up Stripe", () => {
     });
   });
 
-  it("only uses a live key when told to", () => {
+  it("only uses a live key when told to, and then no other", () => {
     for (const key of ["sk_live_x", "rk_live_x"]) {
       expect(keyProblem(key, false)).toContain("live");
       expect(keyProblem(key, true)).toBeNull();
     }
     for (const key of ["sk_test_x", "rk_test_x"]) {
       expect(keyProblem(key, false)).toBeNull();
-      expect(keyProblem(key, true)).toBeNull();
+      // Otherwise the owner would think that their real account had been set up.
+      expect(keyProblem(key, true)).toMatch(/is a sandbox key, so nothing was done.*real account/);
     }
     for (const key of ["pk_test_x", "whsec_x", "sk_x", " sk_test_x", "something"]) {
-      for (const allowLive of [false, true]) {
-        expect(keyProblem(key, allowLive)).toContain("nothing was done");
-        expect(keyProblem(key, allowLive)).not.toContain(key);
+      for (const live of [false, true]) {
+        expect(keyProblem(key, live)).toContain("nothing was done");
+        expect(keyProblem(key, live)).not.toContain(key);
       }
     }
     expect(keyProblem(undefined, true)).toContain("STRIPE_SECRET_KEY");

@@ -15,7 +15,7 @@ You don't need to do all of this now. Find where you are in the table, and stop 
 
 ## Before you type any command
 
-**Commands go in Terminal.** To open it, press Command and Space, type `Terminal`, then press Return. Paste one command at a time and press Return after each.
+**Commands go in Terminal.** To open it, press Command and Space, type `Terminal`, then press Return. Each grey box here holds one command. Paste it, press Return, and wait for it to finish before the next one.
 
 **Terminal has to be in Llama's folder.** Each part starts with this command, which takes you there. Every new Terminal window needs it too:
 
@@ -98,11 +98,14 @@ A **sandbox** is a practice copy of Stripe. Cards are pretend and no money moves
 3. **Open the file that holds your keys:**
 
    ```
-   cp -n .dev.vars.example .dev.vars
    open -e .dev.vars
    ```
 
-   The first line makes the file if you don't have one, and never replaces yours. The second opens it in TextEdit.
+   It opens in TextEdit. If Terminal says the file doesn't exist, make it with this command, then open it again:
+
+   ```
+   cp -n .dev.vars.example .dev.vars
+   ```
 
 4. **Paste in two keys.** They're on Stripe's [API keys page](https://dashboard.stripe.com/apikeys). Paste each one straight after its `=`, with no spaces or quote marks, then save.
 
@@ -153,7 +156,7 @@ A **sandbox** is a practice copy of Stripe. Cards are pretend and no money moves
 
    **Try it:** open [localhost:8787/premium](http://localhost:8787/premium) and start a trial with card `4242 4242 4242 4242`, any future date and any security code. You should land on **You're on Premium**, and see lines with `[200]` in the second window. If they say `[400]`, the signing secret in `.dev.vars` isn't the one that window shows.
 
-   The dark bar at the top of Llama has two shortcuts: **Switch to a new customer** and **End this subscription**. Two more cards to try: `4000 0025 0000 3155` asks for the bank's approval, and `4000 0000 0000 9995` is declined.
+   Now that Stripe is connected, a dark bar at the top of Llama has two shortcuts: **Switch to a new customer** and **End this subscription**. Two more cards to try: `4000 0025 0000 3155` asks for the bank's approval, and `4000 0000 0000 9995` is declined.
 
 7. **Choose Stripe's settings.** Do these in the sandbox now. Your real account has its own copy, and part 5 brings you back here. Save on each page that has a save button.
 
@@ -166,8 +169,9 @@ A **sandbox** is a practice copy of Stripe. Cards are pretend and no money moves
    | [Subscriptions and emails](https://dashboard.stripe.com/settings/billing/automatic) | On: **Send a Stripe-hosted link for customers to confirm their payments when required** | Some banks ask the customer to approve a renewal |
    | The same page | **Send a reminder email 7 days before a free trial ends**: on in the sandbox if you'd like to compare it with Llama's, off in your real account | Your trial is 7 days, so it would say the trial is ending on the day it starts |
    | The same page | Off: **Send emails about upcoming renewals** | Llama sends its own |
-   | [Customer emails](https://dashboard.stripe.com/settings/emails), under **Settings > Business** | On: **Successful payments** | Receipts. A sandbox never sends them by itself |
-   | [Business details](https://dashboard.stripe.com/settings/business-details) | Shortened descriptor: `LLAMA` | It's the name on card statements. With 10 letters or fewer, Stripe has room to add that a trial is over |
+   | [Customer emails](https://dashboard.stripe.com/settings/emails), under **Settings > Business** | On: **Successful payments** | Receipts. A sandbox never sends them by itself. In your real account, they also need the details in the next row |
+   | [Business details](https://dashboard.stripe.com/settings/business), then **Edit** beside **Public details** | Your legal business name, support address, support email and privacy page address | Receipts have to show them. They can wait for your real account |
+   | [Card statements](https://dashboard.stripe.com/settings/business-details) | Shortened descriptor: `LLAMA` | It's the name people see on their statement. With 10 letters or fewer, Stripe has room to add that a trial is over |
    | [Branding](https://dashboard.stripe.com/settings/branding) | Colours `#f9be1a` and `#1b2559`. A logo has to be a square PNG or JPG | Stripe's emails, bills and backup payment page look like Llama |
 
    Stripe also has a customer portal. Leave it alone, because Llama has its own Account page.
@@ -180,7 +184,7 @@ A **sandbox** is a practice copy of Stripe. Cards are pretend and no money moves
 
 **Probably not done.** To check, open [resend.com/api-keys](https://resend.com/api-keys). If there's no key for Llama, start here.
 
-**To read the emails without sending any,** start Llama and open [localhost:8787/dev/emails](http://localhost:8787/dev/emails), or click **See the emails** in the dark bar. It uses your own plan and price if you're on Premium. It isn't on the live site.
+**To read the emails without sending any,** start Llama and open [localhost:8787/dev/emails](http://localhost:8787/dev/emails). Once Stripe is connected, the dark bar has a link to it: **See the emails**. It uses your own plan and price if you're on Premium. It isn't on the live site.
 
 ### Get them in your own inbox
 
@@ -190,10 +194,15 @@ Resend is the service that sends Llama's emails. Until you add a web address you
 
 2. On the [API keys page](https://resend.com/api-keys), click **Create API Key**. Name it `Llama on my computer`, choose **Sending access** and create it. Copy the key, which is only shown once.
 
-3. Go to Llama's folder and open your keys:
+3. Go to Llama's folder:
 
    ```
    cd ~/Career/*/llama
+   ```
+
+   Then open your keys:
+
+   ```
    open -e .dev.vars
    ```
 
@@ -201,7 +210,7 @@ Resend is the service that sends Llama's emails. Until you add a web address you
 
 5. In the window running Llama, press Control and C, then start it again with `npm run dev`.
 
-6. In Llama, sign out. Then sign in with the address you used for Resend. A code should arrive by email. If Llama says it couldn't send the email, check that it's exactly the same address. If nothing arrives, look in your spam folder.
+6. In Llama, sign out. Then sign in with the address you used for Resend. A code should arrive by email. If Llama fills in the code for you instead, either the key wasn't saved, or `SHOW_CODES` in `wrangler.jsonc` is `"true"`. That's the setting for a test site (part 4), and it stops emails on your computer too. If Llama says it couldn't send the email, check that it's exactly the same address. If nothing arrives, look in your spam folder.
 
 7. Start a trial on [the Premium page](http://localhost:8787/premium). You should get **Your free trial of Llama Premium has started**.
 
@@ -219,10 +228,15 @@ You only need this for a real site. You need a **domain**, which is a web addres
 
 4. Wait until Resend says the domain is verified. It usually takes 15 minutes, but can take 3 days. If it hasn't happened by then, click **Restart verification**.
 
-5. Open Llama's settings:
+5. Go to Llama's folder:
 
    ```
    cd ~/Career/*/llama
+   ```
+
+   Then open Llama's settings:
+
+   ```
    open -e wrangler.jsonc
    ```
 
@@ -234,12 +248,19 @@ This starts to count when you next publish, in part 4.
 
 ## 4. Put Llama online
 
-**Probably not done.** To check, run these two lines. If the second prints a line with `database_id`, Llama has been online before, and to publish a change you only need [Publish a change](#publish-a-change).
+**Probably not done.** To check, go to Llama's folder:
 
 ```
 cd ~/Career/*/llama
+```
+
+Then look for the live database:
+
+```
 grep database_id wrangler.jsonc
 ```
+
+If that prints a line, Llama has been online before, and you only need [Publish a change](#publish-a-change). If it prints nothing, start here.
 
 Llama runs on Cloudflare, which hosts the site and its database. The free plan is enough to start.
 
@@ -256,14 +277,15 @@ Llama runs on Cloudflare, which hosts the site and its database. The free plan i
 
 ### Publish it for the first time
 
-1. Go to Llama's folder and open its settings:
+1. In Llama's folder, open its settings:
 
    ```
-   cd ~/Career/*/llama
    open -e wrangler.jsonc
    ```
 
 2. Find `SHOW_CODES`. For a test site, change `"false"` to `"true"`. For a real site, leave it. Save. Always change only what's between the quote marks.
+
+   While it's `"true"`, Llama on your own computer sends no emails either. Codes are shown on screen, and other emails are printed in its Terminal window.
 
 3. Connect Cloudflare:
 
@@ -279,14 +301,21 @@ Llama runs on Cloudflare, which hosts the site and its database. The free plan i
    npm run deploy:first
    ```
 
-   - If it asks for a `workers.dev` subdomain, choose a short name. It becomes part of your web address.
-   - If it asks to continue with `migration(s)`, type `y` and press Return. That sets up the database.
+   If this is a new Cloudflare account, it asks three questions about your web address:
+
+   | It asks | Answer |
+   |---|---|
+   | `Would you like to register a workers.dev subdomain now?` | `y` |
+   | `What would you like your workers.dev subdomain to be?` | A short name in small letters, such as your own. It can't be one that somebody else has |
+   | `Creating a workers.dev subdomain for your account at …. Ok to proceed?` | `y`, if the address looks right |
+
+   Then it says `About to apply … migration(s)` and asks to continue. Answer `y`, which sets up the database.
 
    It prints your address, which ends in `workers.dev`, and finishes with a list of ticks. It also adds a `database_id` line to `wrangler.jsonc`, which has to stay. If it stops with an error, copy the last few lines and get help before you try again.
 
    **Use this command once only.** After this, it's always `npm run deploy`.
 
-5. In `wrangler.jsonc`, put your address between the quote marks of `SITE_URL`, starting with `https://`. The links in emails need it. Save, close the file, then run:
+5. Open `wrangler.jsonc` again, because it has just changed. Put your address between the quote marks of `SITE_URL`, starting with `https://`. The links in emails need it. Save, then publish that:
 
    ```
    npm run deploy
@@ -312,12 +341,25 @@ Llama runs on Cloudflare, which hosts the site and its database. The free plan i
 
 ### Publish a change
 
+Go to Llama's folder:
+
 ```
 cd ~/Career/*/llama
+```
+
+Then publish:
+
+```
 npm run deploy
 ```
 
 It updates the database first, then the site. If it asks about `migration(s)`, answer `y`: with `n`, the new site is published without the database it needs.
+
+**It worked** if you see `Deployed llama triggers`, your address, and `Current Version ID`.
+
+**If it ends with an error instead,** the site that was online before is nearly always still running. Open it to check, then look at the last line you changed. In `wrangler.jsonc`, the usual cause is a missing quote mark, or a missing comma at the end of a line. Fix it and run the command again.
+
+**It publishes everything in the folder,** including changes that aren't finished yet.
 
 ### Use your own address (optional)
 
@@ -330,26 +372,36 @@ This changes the address from `workers.dev` to your own. Do it before part 5, be
    ```
 
 2. Change `SITE_URL` to match, such as `https://llama.example.com`, then save.
-3. Run `npm run deploy`. The `workers.dev` address stops working, and the new one starts within a few minutes.
+3. [Publish it](#publish-a-change). The `workers.dev` address stops working, and the new one starts within a few minutes.
+
+If publishing fails because of the address, your domain probably isn't on Cloudflare yet. To go back, delete the line you added, put `SITE_URL` back as it was, and publish again.
 
 ### Turn a test site into a real one
 
-People could sign in as each other there, so nothing on it can be trusted. You have to empty it.
+People could sign in as each other there, so nothing saved on it can be trusted. You have to empty it.
 
 1. Do the second half of part 3, so that email works.
-2. In `wrangler.jsonc`, change `SHOW_CODES` back to `"false"`, save, and run `npm run deploy`.
-3. Do step 7 above, if you haven't.
-4. **This deletes every account and trip on the live site, and can't be undone. Never run it once you have real customers.** If it asks to proceed, type `y`.
+2. In `wrangler.jsonc`, change `SHOW_CODES` back to `"false"`, save, and [publish it](#publish-a-change). That stops anyone new signing in as someone else. Step 4 signs out those who already have.
+3. Turn on email for the live site, as in step 7 of [Publish it for the first time](#publish-it-for-the-first-time), if you haven't.
+4. Empty the site. **This deletes every account and trip on the live site.** In Llama's folder, run:
 
    ```
-   npx wrangler d1 execute DB --remote --command "DELETE FROM sessions; DELETE FROM trips; DELETE FROM billing; DELETE FROM plan_requests; DELETE FROM login_codes; DELETE FROM login_sends; DELETE FROM users;"
+   npm run empty:test-site
    ```
+
+   It first checks whether anyone on the live site has a customer record in Stripe. If so, or if it can't tell, it stops without deleting anything. Otherwise it says how many accounts and trips there are. **If that's more than you expect, press Return to stop.** To go ahead, type `delete everything` and press Return.
+
+   You should see `Done`. Everyone is signed out, including you.
+
+**If you emptied it by mistake, get help straight away.** On the free plan, Cloudflare can put a database back to how it was at any time in the last 7 days, but not after that.
 
 ---
 
 ## 5. Take real payments
 
 **Not done.** Llama refuses to sell with real Stripe keys until the terms, privacy and refund pages are final. You need a real site first (part 4), not a test site.
+
+It's in five sections, and each one ends by saying whether you can stop there.
 
 ### Decide and prepare
 
@@ -359,6 +411,8 @@ People could sign in as each other there, so nothing on it can be trusted. You h
 - [ ] **Card rules.** Ask Stripe whether Llama's sign-up email, and its reminder one day before a trial ends, meet the current Visa and Mastercard rules for a 7-day trial.
 - [ ] **Your Stripe account.** [Verify your business](https://dashboard.stripe.com/account/onboarding), turn on two-step sign-in in your [personal settings](https://dashboard.stripe.com/settings/user), and add your bank account in [payout settings](https://dashboard.stripe.com/settings/money-management).
 - [ ] **The three pages below.** Get legal advice on them.
+
+**You can stop here safely.** Nothing on the site has changed.
 
 ### Finish the terms, privacy and refund pages
 
@@ -400,7 +454,9 @@ Each of these says "[To be decided]" on the site today.
 - [ ] The privacy page only mentions emails sent through Resend. Add Stripe's receipts and payment emails if they're on.
 - [ ] The terms say optimised routes and offline trips aren't built yet.
 
-**To put your words in:** open `src/legal.ts`, or ask Claude to do it with you. Replace every "[To be decided]" and leave no square brackets on the page. Then change that page's `placeholder: true` to `placeholder: false`, and run `npm run deploy`. The note at the top of the page should be gone.
+**To put your words in:** open `src/legal.ts`, or ask Claude to do it with you. Replace every "[To be decided]" and leave no square brackets on the page. Then change that page's `placeholder: true` to `placeholder: false`, and [publish it](#publish-a-change). The note at the top of the page should be gone.
+
+**You can stop here safely.** The pages are online, and Premium still isn't on sale.
 
 ### Connect your real Stripe account
 
@@ -408,7 +464,7 @@ Your real account has its own keys, settings and prices. Nothing carries over fr
 
 1. **Switch to your real account** in the [Stripe Dashboard](https://dashboard.stripe.com), from the same menu as in part 2. The sandbox banner should be gone.
 
-2. **Go through the settings table** in [part 2, step 7](#2-connect-your-stripe-sandbox) again. Turn the trial reminder **off** this time.
+2. **Go through the settings table** in [part 2, step 7](#2-connect-your-stripe-sandbox) again. Turn the trial reminder **off** this time, and fill in the public details.
 
 3. **On the same [Subscriptions and emails](https://dashboard.stripe.com/settings/billing/automatic) page,** find where Stripe's emails send people to manage their subscription or card. Choose your own page instead of the one Stripe hosts, and enter your site's address followed by `/account`.
 
@@ -443,66 +499,90 @@ Your real account has its own keys, settings and prices. Nothing carries over fr
    5. Choose **Webhook endpoint**, then **Continue**. For the **Endpoint URL**, enter your site's address followed by `/stripe/webhook`, such as `https://llama.example.com/stripe/webhook`. Finish creating it.
    6. Click **Reveal secret** and keep that page open for the next step.
 
-7. **Give the live site two of its three Stripe keys.** Paste each one when asked:
+7. **Give the live site two of its three Stripe keys.** Go to Llama's folder:
 
    ```
    cd ~/Career/*/llama
+   ```
+
+   Then run this, and paste the signing secret you just revealed. It starts with `whsec_`.
+
+   ```
    npx wrangler secret put STRIPE_WEBHOOK_SECRET
    ```
 
-   That's the one you just revealed, starting with `whsec_`.
+   Then run this, and paste the publishable key from the [API keys page](https://dashboard.stripe.com/apikeys). It starts with `pk_live_`.
 
    ```
    npx wrangler secret put STRIPE_PUBLISHABLE_KEY
    ```
 
-   That's on the [API keys page](https://dashboard.stripe.com/apikeys), starting with `pk_live_`.
+**You can stop here safely.** Nothing is on sale without the third key.
 
-8. **Create the third key.** On the API keys page, click **Create secret key**. Say it's for building your own integration, and choose **Full access (except sensitive permissions)**, so that it can't send money out of your account. Copy it. Stripe never shows it again, so leave the page open until step 11 is done.
+### Open sales
 
-9. **Put it in `.dev.vars` for a few minutes,** so that you can create your real prices. Stop `npm run dev` first. Open the file with `open -e .dev.vars` and change the secret key's line to two lines like these, then save:
+**From step 4, anyone who visits can buy Premium,** and nobody can test buying before that, not even you. So pick a quiet time, with an hour free, and do the next section straight after this one. Read [part 7](#7-in-a-hurry-stop-new-sales) first.
+
+1. **Create the third key.** On your real account's [API keys page](https://dashboard.stripe.com/apikeys), click **Create secret key**. Say it's for building your own integration, and choose **Full access (except sensitive permissions)**, so that it can't send money out of your account. Copy it. Stripe never shows it again, so leave the page open until step 4 is done.
+
+   It should start with `rk_live_`. **If it has `test` in it, stop:** you're in the sandbox.
+
+2. **Put it in `.dev.vars` for a few minutes,** so that you can create your real prices. Stop `npm run dev` first. In Llama's folder, open the file:
+
+   ```
+   open -e .dev.vars
+   ```
+
+   Change the secret key's line to two lines like these, then save. The `#` tells Llama to skip a line.
 
    ```
    # STRIPE_SECRET_KEY=(your sandbox key stays here)
    STRIPE_SECRET_KEY=(paste the real key here)
    ```
 
-   The `#` tells Llama to skip that line.
+3. **Create the real product and prices:**
 
-10. **Create the real product and prices:**
+   ```
+   node --env-file=.dev.vars scripts/stripe-setup.ts --live
+   ```
 
-    ```
-    node --env-file=.dev.vars scripts/stripe-setup.ts --live
-    ```
+   You should see `Stripe is set up`. Check that **Llama Premium** is now on your real account's [Product catalogue page](https://dashboard.stripe.com/products). If it says the key is a sandbox key, go back to step 1. If it says the key doesn't have permission, see the end of this section.
 
-    You should see `Stripe is set up`. Check that **Llama Premium** is now on your real account's [Product catalogue page](https://dashboard.stripe.com/products).
+4. **Give the live site the same key. This opens sales.**
 
-11. **Give the live site the same key. This opens sales.**
+   ```
+   npx wrangler secret put STRIPE_SECRET_KEY
+   ```
 
-    ```
-    npx wrangler secret put STRIPE_SECRET_KEY
-    ```
+5. **Take the real key off your computer.** In `.dev.vars`, delete its line, remove the `#` and the space from the sandbox one, and save. Until you do, Premium is off on your computer.
 
-12. **Take the real key off your computer.** In `.dev.vars`, delete its line, remove the `#` and the space from the sandbox one, and save. Until you do, Premium is off on your computer.
+6. **Open your site's Premium page.** You should see prices. If not:
 
-13. **Open your site's Premium page.** You should see prices. If not:
+   - "Premium is coming soon": one of the keys is missing, or `SHOW_CODES` is `"true"`. This shows the names of the keys that are there:
 
-    - "Premium is coming soon": one of the keys is missing, or `SHOW_CODES` is `"true"`. `npx wrangler secret list` shows the names of the keys that are there.
-    - "Premium isn't open to new members right now": look in [the logs](#see-what-went-wrong) for a line that starts `New sales are closed`. It says why.
+     ```
+     npx wrangler secret list
+     ```
+
+   - "Premium isn't open to new members right now": look in [the logs](#see-what-went-wrong) for a line that starts `New sales are closed`. It says why.
+
+**If a permission is missing:** Stripe doesn't list exactly what the kind of key in step 1 can do. If step 3 says it doesn't have permission, or the logs show `StripePermissionError`, create another key with **Full access**, which starts with `sk_live_`. Use it in steps 2 to 5 instead. It can do anything in your account, so take extra care with it.
+
+**Don't stop here.** Premium is on sale, and nobody has tried it yet.
 
 ### Try it with your own card
 
-You get your money back, but Stripe keeps its fee.
+**If anything doesn't match, do [part 7](#7-in-a-hurry-stop-new-sales) first, then look at [the logs](#see-what-went-wrong).** You get your money back at the end, but Stripe keeps its fee.
 
 1. On the live site, sign in with your own email and start a **monthly** trial with your own card. You should land on **You're on Premium** and get an email.
 2. On Stripe's [Webhooks page](https://dashboard.stripe.com/webhooks), open your destination, then **Event deliveries**. They should say **Delivered**.
 3. A trial charges nothing, so end it. On the [Subscriptions page](https://dashboard.stripe.com/subscriptions), click the three dots beside yours, then **Cancel subscription**. Choose to end it immediately, with no refund.
 4. On the live site, open the Premium page. It should say **Subscribe**, because you've had your trial. Buy the monthly plan. This is a real payment.
 5. Check that the payment is on Stripe's [Payments page](https://dashboard.stripe.com/payments), and the receipt is on your Account page.
-6. Cancel it in the same way, but this time choose to refund the last payment in full. Your Account page should say that Premium ended.
+6. Cancel it in the same way, but this time choose to refund the last payment in full. Your Account page should say that Premium ended. The refund may say it's pending: see [Give a refund](#give-a-refund).
 7. Try the pay buttons on an iPhone (Apple Pay) and in Chrome (Google Pay). You can close the form without paying.
 
-[Check the email job](#check-the-email-job) again a day after your first real member joins.
+**You can stop here safely.** Premium is on sale and works. [Check the email job](#check-the-email-job) again a day after your first real member joins.
 
 ---
 
@@ -514,7 +594,7 @@ Members can switch plan, cancel, change card and see receipts by themselves on t
 
 On the [Customers page](https://dashboard.stripe.com/customers), look for their email address and open their name. You'll see their subscription, payments and card.
 
-**Don't delete a customer in Stripe.** That person couldn't buy Premium with the same Llama account again.
+**Don't delete a customer in Stripe.** That person could never buy Premium again with the same Llama account.
 
 ### Give a refund
 
@@ -522,7 +602,7 @@ On the [Customers page](https://dashboard.stripe.com/customers), look for their 
 2. Click the three dots beside it, then **Refund payment**.
 3. Change the amount if you're only refunding part of it, choose a reason, then click **Refund**.
 
-It takes about 5 to 10 business days to reach them. **They keep Premium, and will be charged next time,** unless you also cancel.
+It takes about 5 to 10 business days to reach them. Refunds come out of your Stripe balance. On a new account that can be too low, and then the refund stays **pending** until enough payments come in. **They keep Premium, and will be charged next time,** unless you also cancel.
 
 ### Cancel for someone
 
@@ -538,10 +618,15 @@ If you chose the end of the period and they change their mind, they can press **
 A **log** is the site's diary of what it did and what failed.
 
 - **The past few days:** in the [Cloudflare dashboard](https://dash.cloudflare.com), go to **Workers & Pages**, select **llama**, then **Observability**.
-- **Right now:** run this, then do the thing that fails. Press Control and C to stop.
+- **Right now:** go to Llama's folder:
 
   ```
   cd ~/Career/*/llama
+  ```
+
+  Run this, then do the thing that fails. Press Control and C to stop.
+
+  ```
   npx wrangler tail
   ```
 
@@ -564,27 +649,41 @@ If you do see that error, some emails may not be sent. Moving to Cloudflare's Wo
 
 This stops new people buying. Members keep Premium, and everything on their Account page still works.
 
-**The quickest way, from any computer:**
+### Close
+
+**Use the Cloudflare dashboard.** It works from any computer, and changes nothing else. Publishing from your own computer would also put any unfinished changes online.
 
 1. In the [Cloudflare dashboard](https://dash.cloudflare.com), go to **Workers & Pages**, select **llama**, then **Settings**.
 2. Under **Variables and Secrets**, find `PREMIUM_SALES` and edit it. Change `open` to `closed`.
 3. Click **Deploy**.
-4. Open your Premium page. It should say **Premium isn't open to new members right now.** If you're a member, sign out first.
+4. Open your Premium page while signed out. It should say **Premium isn't open to new members right now.** That usually takes less than a minute, so reload it until it does. If it still shows prices after 5 minutes, check that the change was saved.
 
-**Then do this, or the next `npm run deploy` opens sales again,** because it puts back what's in the file:
+**When things are calm, change the file too.** Otherwise the next `npm run deploy` opens sales again, because it puts back what's in the file.
 
-1. Open the file:
+1. Go to Llama's folder:
 
    ```
    cd ~/Career/*/llama
+   ```
+
+2. Open the file:
+
+   ```
    open -e wrangler.jsonc
    ```
 
-2. Change `PREMIUM_SALES` to `"closed"` and save.
+3. Change `PREMIUM_SALES` to `"closed"` and save. You don't need to publish it now.
 
-If you're at your own computer, you can do only this second half, then run `npm run deploy`.
+### Open again
 
-**To open again,** change it to `"open"` in the file, save, and run `npm run deploy`.
+1. In `wrangler.jsonc`, change `PREMIUM_SALES` to `"open"` and save.
+2. [Publish it](#publish-a-change).
+3. It may warn that your settings differ from the ones **set via the Cloudflare Dashboard**. That's the change you made there. Check that the only setting it shows is `PREMIUM_SALES`, going from `closed` to `open`, then answer `y` to `Would you like to continue?`
+
+   If it shows anything else, answer `n`. If it then offers to update your local file, answer `n` again, and get help.
+4. Open your Premium page while signed out, and check that the prices are back.
+
+### Good to know
 
 **Someone with the payment form already open can still pay,** for up to a day. They get Premium as normal, and you can refund them.
 
@@ -596,13 +695,11 @@ If you're at your own computer, you can do only this second half, then run `npm 
 
 **Placeholders.** These have a page or a drawing, but don't work: optimised routes, offline trips, the map of each day, and inviting friends.
 
-**Refunds and disputes don't end Premium.** A **dispute** is when someone asks their bank to take a payment back. In both cases they keep Premium until you cancel it ([part 6](#cancel-for-someone)). For disputes, Stripe can cancel for you: look for **Manage disputed payments** on its [Subscriptions and emails](https://dashboard.stripe.com/settings/billing/automatic) page. For refunds, you'd need a change to Llama.
+**Refunds and disputes don't end Premium.** A **dispute** is when someone asks their bank to take a payment back. In both cases they keep Premium until you cancel it ([part 6](#cancel-for-someone)). For disputes, Stripe can cancel for you, about an hour later: look for **Manage disputed payments** on its [Subscriptions and emails](https://dashboard.stripe.com/settings/billing/automatic) page. It only does that for card payments, and only if they dispute the whole amount, so still check each one. For refunds, you'd need a change to Llama.
 
 **AI plans share one limit.** Everyone together gets 200 a day, free and Premium. If free users reach it, paying members can't get a plan either. Separate limits are planned. Do that before the free plan gets busy.
 
 **There's no way to delete an account on the site.** Someone who asks has to be deleted from the database by hand, so get help with the first one.
-
-**Someone whose customer was deleted in Stripe can't buy again** with the same Llama account.
 
 **Stripe's page for a bill has no link back to Llama.** After paying a failed bill there, people have to go back by themselves.
 

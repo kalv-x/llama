@@ -148,6 +148,11 @@ describe("the commands in package.json", () => {
     expect(address).toBe("localhost:8787/stripe/webhook");
   });
 
+  it("runs on this computer as localhost, even once the site has its own address", () => {
+    // With routes in wrangler.jsonc, the code would otherwise be told it's on the live site, and send people back there from Stripe.
+    expect(scripts.dev).toMatch(/&& wrangler dev .*--host localhost:8787( |$)/);
+  });
+
   it("updates the database before the site, except the first time", () => {
     const publish = "wrangler deploy", update = "wrangler d1 migrations apply DB --remote";
     expect(scripts.deploy).toBe(`${update} && ${publish}`);
@@ -162,13 +167,17 @@ describe("the setup guide", () => {
     expect(guide).toContain(`\`${STRIPE_API_VERSION}\``);
   });
 
-  it("empties every table when a test site becomes a real one", async () => {
-    const command = guide.match(/--command "(DELETE [^"]+)"/)![1];
-    await env.DB.batch(command.split(";").filter((sql) => sql.trim()).map((sql) => env.DB.prepare(sql)));
-    const { results } = await env.DB.prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' AND name != 'd1_migrations'",
-    ).all<{ name: string }>();
-    expect([...command.matchAll(/FROM (\w+)/g)].map((m) => m[1]).sort()).toEqual(results.map((r) => r.name).sort());
-    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first("n")).toBe(0);
+  it("has one command to a box, to paste one at a time", () => {
+    const boxes = [...guide.matchAll(/^ *```\n(.*?)^ *```$/gms)].map((m) => m[1].trim());
+    const commands = boxes.filter((box) => /^(cd|npm|npx|node|open|cp|grep|stripe) /m.test(box));
+    expect(commands.length).toBeGreaterThan(20);
+    expect(commands.filter((box) => box.includes("\n"))).toEqual([]);
+  });
+
+  it("only names commands that exist", () => {
+    const named = [...guide.matchAll(/npm run ([\w:-]+)/g)].map((m) => m[1]);
+    expect(named.filter((name) => !Object.hasOwn(packageJson.scripts, name))).toEqual([]);
+    expect(named).toContain("empty:test-site");
+    expect(guide).not.toMatch(/DELETE FROM/);
   });
 });

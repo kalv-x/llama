@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler d1 migrations apply DB --local && wrangler dev --var DEV_MODE:true",
+    "dev": "wrangler d1 migrations apply DB --local && wrangler dev --var DEV_MODE:true --host localhost:8787",
     "stripe:listen": "stripe listen --events checkout.session.completed,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted,customer.subscription.paused,customer.subscription.resumed,invoice.paid,invoice.payment_failed,subscription_schedule.created,subscription_schedule.updated,subscription_schedule.released,subscription_schedule.canceled,subscription_schedule.completed,subscription_schedule.aborted --forward-to localhost:8787/stripe/webhook",
     "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
     "deploy:first": "wrangler deploy && wrangler d1 migrations apply DB --remote",
+    "empty:test-site": "node scripts/empty-test-site.ts",
     "check": "tsc --noEmit && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
     "test": "vitest run"
   },
