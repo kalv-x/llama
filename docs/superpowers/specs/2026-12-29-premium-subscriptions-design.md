@@ -129,7 +129,7 @@ Say each thing once, in plain words. Short, but never so short that someone has 
 | Under the button, first time | "Free until 5 January. Cancel any time." |
 | Under the button, subscribed before | "Cancel any time." The button says "Subscribe" |
 | Signed out | "Sign in to start. The free trial is for new members. Cancel any time." |
-| Premium list | Everything in Free. 10 AI plans a day. Google Maps directions. Optimised routes. Offline trips. (No fair use note: the limit is in the list) |
+| Premium list | Everything in Free. 10 AI plans a day. Directions in Google Maps. Optimised routes. Offline trips. (No fair use note: the limit is in the list) |
 | Pop-up, trial | "Start your free trial". "Free until 5 January, then A$59 a year." Button: "Start free trial" |
 | Pop-up, paying today | "Subscribe". "Yearly plan, A$59 a year." Button: "Pay A$59" |
 | Pop-up, change card | "Change card", and no sentence. Button: "Save card" |
@@ -153,7 +153,7 @@ Say each thing once, in plain words. Short, but never so short that someone has 
 | Switch during a trial | "You'll pay A$12 a month when your trial ends on 5 January." Button: "Switch to monthly" |
 | Switch to monthly | "Your yearly plan runs until 29 December 2027. After that, you'll pay A$12 a month." Button: "Switch to monthly" |
 | Cancel | "You'll keep Premium until 29 December 2027. You won't be charged again." Then "Your trips stay in your account." |
-| After switching | "You're on the yearly plan." or "You'll move to the monthly plan on 29 December 2027." |
+| After switching | "You're on the yearly plan." or "Your switch to the monthly plan is saved.", with the date in the highlight below |
 | After keeping | "You're keeping Premium." or "You're staying on the yearly plan." |
 | After a card change | "Card changed." or "Card changed and payment made." |
 
@@ -181,11 +181,12 @@ Each of these was tried in the owner's sandbox on 29 December 2026.
 | Cancel while a switch is waiting | Remove the schedule first, because Stripe refuses otherwise |
 | Cancel when a payment has failed | End it straight away, so the card isn't tried again |
 | Cancel just after a trial ends or a plan renews | Stripe waits about an hour before charging. Until the new bill is paid, end it straight away, because ending with the period would still charge them |
+| Cancel with any older bill unpaid | End it straight away. In the sandbox, ending with the period still let Stripe charge the old bill afterwards |
 | Cancel with more than one subscription | End all of them, so "You won't be charged again" is true |
 | Change card | Collect the card in the pop-up without charging, then use it for this subscription. If the page showed a payment that's owed, pay that bill with the new card, and never more than was shown |
 
 - **Nobody pays more than the amount they confirmed.** Stripe works out the credit at the moment of the switch and won't take a fixed moment. So Llama checks the amount again when they press the button. If it's the same or less, it goes ahead. If it's more, even by a cent, or the page is over an hour old, Llama shows the new amount and asks again. The credit falls by about a cent every half hour, so this is rare.
-- **What the cancel page promises is what happens.** If the answer has changed since the page opened, Llama shows the page again. If Stripe can't confirm a change, Llama says so rather than "Nothing has changed".
+- **What the cancel page promises is what happens.** The button sends back everything the page said: when each membership ends, why, and which bills are due. If any of it has changed, such as a payment going through, nothing is cancelled and the page is shown again. If Stripe can't confirm a change, Llama says so rather than "Nothing has changed".
 - **A declined card changes nothing.** The person keeps their current plan and is told to try another card.
 - **If their bank must approve a payment:** a switch isn't made, nothing is charged, and Llama says why. For a failed renewal, Stripe's page for that one bill opens. This is the only time a member leaves Llama.
 - Switching uses today's price in the currency they already pay in. Nobody can change currency while they have a membership.
@@ -359,7 +360,7 @@ Today one cap of 200 AI plans a day covers the whole site, so free use could blo
 
 ## Stripe setup
 
-The README gets step-by-step instructions, for the sandbox and then live:
+[The setup guide](../../setup-guide.md) has step-by-step instructions, for the sandbox and then live:
 
 - **Product:** one "Llama Premium" product, with a software-as-a-service tax code for personal use (`txcd_10103000`), which Managed Payments accepts. Two prices, monthly and yearly, each with A$, NZ$ and S$ amounts and A$ as the default currency, tax-inclusive, with the lookup keys above.
 - **Webhook:** `checkout.session.completed`; `customer.subscription.created`, `.updated` and `.deleted`; `invoice.paid` and `invoice.payment_failed`, which Stripe's guide lists as the minimum along with `checkout.session.completed`; and the `subscription_schedule` events, which report plan switches waiting to happen. All of them run the same sync.
@@ -389,7 +390,7 @@ Sandbox customers don't exist in live mode, so test records must never reach the
 
 ## Releasing
 
-`npm run deploy` publishes new code before updating the database, so Premium checks would briefly fail. Update the database first. The very first deploy is the exception, because it creates the database, so it needs its own documented step. This copy has no database ID in `wrangler.jsonc`, so it appears not to have been deployed yet.
+`npm run deploy` updates the database, then publishes the code. The very first release is the exception, because publishing creates the database: that one is `npm run deploy:first`.
 
 ## Testing
 

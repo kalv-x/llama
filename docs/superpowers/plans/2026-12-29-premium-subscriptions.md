@@ -712,15 +712,15 @@ From the owner's notes at the second Stop 3, and drawn in `docs/design/account-w
 **Interfaces:**
 - Produces: `GET /premium/soon/route` and `GET /premium/soon/offline`, for signed-in members
 
-- [ ] **Step 1: Write the failing tests** for each Account and welcome row of the spec's "Wording" table, word for word, in every membership state, and:
+- [x] **Step 1: Write the failing tests** for each Account and welcome row of the spec's "Wording" table, word for word, in every membership state, and:
   - The next payment's amount is always there when it's known, and is what will really be charged, credit included. When it isn't known, the date alone is given.
   - One main button at most in the highlighted area. The change card form, its `owed` field and what it may charge work as before.
   - The two dummy buttons open a page with the feature's name, what it will do, and "This feature isn't built yet.", with a way back to their trips. Signed out leads to sign-in. Without Premium leads to `/premium`.
-- [ ] **Step 2: Run** `npm test`. Expected: FAIL.
-- [ ] **Step 3: Implement** the drawing. Remove styles and markup that nothing uses any more. Receipts stay a table for screen readers, with quiet column names.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Look at every state** at 320px, 768px and 1080px beside the drawing.
-- [ ] **Step 6: Commit** as `feat: a calmer Account page and a clearer welcome`.
+- [x] **Step 2: Run** `npm test`. Expected: FAIL.
+- [x] **Step 3: Implement** the drawing. Remove styles and markup that nothing uses any more. Receipts stay a table for screen readers, with quiet column names.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Look at every state** at 320px, 768px and 1080px beside the drawing.
+- [x] **Step 6: Commit** as `feat: a calmer Account page and a clearer welcome`.
 
 ---
 
@@ -792,11 +792,11 @@ From the owner's notes at the second Stop 3, and drawn in `docs/design/account-w
 **Interfaces:**
 - Consumes: `LEGAL`, `salesProblem` (Task 3 already refuses live keys while any text is null)
 
-- [ ] **Step 1: Write the failing tests.** `/terms`, `/privacy` and `/refunds` return 200 with their title and headings, for anyone. Each starts with "This is placeholder text, not legal advice. It will be replaced before Llama takes real payments." The footer links to all three on every page. **A live key is still refused while any page is a placeholder**, however long its text is, and once all three are marked as final it isn't.
-- [ ] **Step 2: Run** `npm test -- legal stripe`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `LEGAL` entries become `{ title: string; placeholder: boolean; sections: { heading: string; text: string }[] }`. The owner asked for placeholder text: short, plain sections that describe only what Llama really does today (accounts by email code, trips stored, Stripe for payments, Resend for emails, Claude for writing plans, cancelling, trials), with "[To be decided]" wherever a real decision, name, address or law is needed. Don't promise refunds, name a company or cite laws.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Commit** as `feat: add terms, privacy and refund pages`.
+- [x] **Step 1: Write the failing tests.** `/terms`, `/privacy` and `/refunds` return 200 with their title and headings, for anyone. Each starts with "This is placeholder text, not legal advice. It will be replaced before Llama takes real payments." The footer links to all three on every page. **A live key is still refused while any page is a placeholder**, however long its text is, and once all three are marked as final it isn't.
+- [x] **Step 2: Run** `npm test -- legal stripe`. Expected: FAIL.
+- [x] **Step 3: Implement.** `LEGAL` entries become `{ title: string; placeholder: boolean; sections: { heading: string; text: string }[] }`. The owner asked for placeholder text: short, plain sections that describe only what Llama really does today (accounts by email code, trips stored, Stripe for payments, Resend for emails, Claude for writing plans, cancelling, trials), with "[To be decided]" wherever a real decision, name, address or law is needed. Don't promise refunds, name a company or cite laws.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Commit** as `feat: add terms, privacy and refund pages`.
 
 ---
 
@@ -812,10 +812,10 @@ For the owner, who isn't a developer and has said they get lost in long processe
 **Interfaces:**
 - Produces: `GET /dev/emails`, only on a computer: all the emails as they'd look for the signed-in member, or with sample details for someone without a membership. It sends nothing
 
-- [ ] **Step 1: Write the failing tests.** `/dev/emails` gives 404 without `DEV_MODE`, even with a sandbox key, and with a live key. With it, it shows each email's subject and body using the real code, and never calls Resend or marks anything as sent. The testing bar links to it as "See the emails".
-- [ ] **Step 2: Run** `npm test -- dev`. Expected: FAIL. Then implement it.
-- [ ] **Step 3: Fix the release order.** `deploy` updates the database, then publishes. `deploy:first` publishes, then updates the database, for the very first release only. `stripe:listen` forwards exactly `WEBHOOK_EVENTS` to `localhost:8787/stripe/webhook`: a test compares the two lists. Add `SITE_URL` to `wrangler.jsonc`, empty, with a comment.
-- [ ] **Step 4: Write the guide.** It starts with a table: what each part is for, whether they need it now, and what they'll have at the end. Each part is short, numbered, says what they should see after each step, and what to do if they don't. Parts:
+- [x] **Step 1: Write the failing tests.** `/dev/emails` gives 404 without `DEV_MODE`, even with a sandbox key, and with a live key. With it, it shows each email's subject and body using the real code, and never calls Resend or marks anything as sent. The testing bar links to it as "See the emails".
+- [x] **Step 2: Run** `npm test -- dev`. Expected: FAIL. Then implement it.
+- [x] **Step 3: Fix the release order.** `deploy` updates the database, then publishes. `deploy:first` publishes, then updates the database, for the very first release only. `stripe:listen` forwards exactly `WEBHOOK_EVENTS` to `localhost:8787/stripe/webhook`: a test compares the two lists. Add `SITE_URL` to `wrangler.jsonc`, empty, with a comment.
+- [x] **Step 4: Write the guide.** It starts with a table: what each part is for, whether they need it now, and what they'll have at the end. Each part is short, numbered, says what they should see after each step, and what to do if they don't. Parts:
   1. Try Llama on your computer.
   2. Connect your Stripe sandbox: keys, `scripts/stripe-setup.ts`, updates, and each Dashboard setting in the spec's "Stripe setup", with why it matters in a few words.
   3. Send real emails with Resend.
@@ -824,10 +824,10 @@ For the owner, who isn't a developer and has said they get lost in long processe
   6. Day to day: find a customer, refund, cancel for someone, read the logs.
   7. In a hurry: close new sales, and why not to remove the Stripe keys instead. `npm run deploy` puts back the value in `wrangler.jsonc`.
   8. What Llama doesn't do yet: the open decisions, placeholder features, one shared cap on AI plans, and what a refund doesn't do.
-- [ ] **Step 5: Shorten the README** to what Llama is, what works, how to run it, a link to the guide, and how the code is organised. Correct everything that's out of date, such as "There are no payments yet."
-- [ ] **Step 6: Check every command and setting.** Run each local command that is safe to run. Check each Dashboard name against Stripe's, Cloudflare's or Resend's current documentation, and mark any that couldn't be checked.
-- [ ] **Step 7: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 8: Commit** as `docs: a setup guide, step by step`.
+- [x] **Step 5: Shorten the README** to what Llama is, what works, how to run it, a link to the guide, and how the code is organised. Correct everything that's out of date, such as "There are no payments yet."
+- [x] **Step 6: Check every command and setting.** Run each local command that is safe to run. Check each Dashboard name against Stripe's, Cloudflare's or Resend's current documentation, and mark any that couldn't be checked.
+- [x] **Step 7: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 8: Commit** as `docs: a setup guide, step by step`.
 
 **Stop 4:** the owner tries the new pages, sees the emails, reads the legal pages and follows the guide's Resend part.
 

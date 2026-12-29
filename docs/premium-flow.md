@@ -173,12 +173,12 @@ The rule: if Llama says "You won't be charged", they won't be. In code: `src/mem
 flowchart TD
     A["/account/cancel"] --> S1{"Can Stripe tell us<br/>what's still to be paid?"}
     S1 -- No --> X1["Change nothing, and say so"]
-    S1 -- Yes --> Q1{"Is a bill unpaid?<br/>A failed payment, or the hour<br/>after a trial or renewal"}
+    S1 -- Yes --> Q1{"Is any bill unpaid?<br/>A failed payment, an older bill, or<br/>the hour after a trial or renewal"}
     Q1 -- Yes --> T["Page says: Premium ends today,<br/>and you won't be charged"]
     Q1 -- No --> U["Page says: you keep Premium<br/>until the date you've paid for"]
     T --> C["They confirm"]
     U --> C
-    C --> Q2{"Still the same answer<br/>as the page showed?"}
+    C --> Q2{"Is everything still as<br/>the page said?"}
     Q2 -- No --> A
     Q2 -- Yes --> W["Remove any waiting plan switch"]
     W --> D["End every subscription they have,<br/>now or at the end of its period"]
@@ -263,7 +263,19 @@ flowchart TD
 
 In code: `src/card.ts`. The button names the amount: "Save card and pay A$12". Stripe's page for one bill is the only time a member leaves Llama. It has no link back, so they return by themselves.
 
-## 9. Edge cases at a glance
+## 9. Emails
+
+Every 10 minutes, Llama looks for people who need one, a few at a time.
+
+| Email | When | Never sent if |
+|---|---|---|
+| Premium has started | Straight after signing up | They've already cancelled, or it's over 3 days late |
+| Your free trial ends tomorrow | 1 day before the first charge | They've cancelled, or nothing will be charged because payments are paused |
+| Your yearly plan renews | 14 days before | The same, or they're on the monthly plan |
+
+The amount is Stripe's own figure for the next charge, so credit and a waiting switch are right. Each email goes out once. Test sites only show them. On your computer, **See the emails** in the dark bar shows them all.
+
+## 10. Edge cases at a glance
 
 **Closing new sales:** set `PREMIUM_SALES` to `"closed"` in `wrangler.jsonc` and publish. New people see "Premium isn't open to new members right now." Members keep Premium, their account and Stripe's updates. Never remove the Stripe keys instead: that locks members out while Stripe keeps charging them.
 
@@ -291,13 +303,16 @@ In code: `src/card.ts`. The button names the amount: "Save card and pay A$12". S
 | Cancel and a switch to yearly at the same instant | They could pay for a year that's also set to end | Final review |
 | A new bill appears while changing card | Isn't charged, and the new amount is shown | Built |
 | Old card-change link reopened | The newer card stays | Built |
+| An older bill is still unpaid when they cancel | Premium ends today, so it can't be charged later. The page says so first | Built |
+| A payment goes through while the cancel page is open | Nothing is cancelled, and the page is shown again | Built |
+| Real payments before the legal pages are final | Refused | Built |
 | Something goes wrong after opening | Close new sales. Members notice nothing | Built |
 | The close-sales setting is mistyped | Sales close, and a warning is logged | Built |
 | Bank debits that take days to clear | Not offered: cards, wallets and Link only | Built |
 | Live key used on a computer or open test site | Refused | Built |
 | Refund or dispute | Premium stays on | Owner to decide |
 
-## 10. Testing tools, on your computer only
+## 11. Testing tools, on your computer only
 
 - **Switch to a new customer:** signs in as someone new who has never subscribed.
 - **End this subscription:** ends it straight away, to test coming back with the same email.
@@ -305,13 +320,13 @@ In code: `src/card.ts`. The button names the amount: "Save card and pay A$12". S
 
 Neither button exists on a site online.
 
-## 11. What's left
+## 12. What's left
 
-1. **Stop 3, second time:** the owner tries the new payment form, pages and wording.
-2. **Emails** (14), **AI plan limits** (15), **legal pages** (16), **setup guide** (17). Then Stop 4.
-3. **Full sandbox walk-through and final review** (18). Then Stop 5: merge, and put it on GitHub.
+1. **Stop 4:** the owner tries the new pages, sees the emails and reads the legal pages.
+2. **A last sandbox walk-through and a review of everything** (18). Then Stop 5: merge, and put it on GitHub.
+3. **Put aside for later:** separate AI plan limits for free and Premium.
 
-## 12. Where things are in the code
+## 13. Where things are in the code
 
 | File | What it does |
 |---|---|
@@ -321,6 +336,9 @@ Neither button exists on a site online.
 | `src/checkout.ts`, `public/pay.js` | Buying, and the pop-up |
 | `src/icons.tsx`, `docs/design/premium-screens.html` | Icons and card logos, and the approved designs |
 | `src/webhook.ts` | Updates from Stripe |
+| `src/emails.ts` | The emails, and the job that sends them |
+| `src/legal.ts` | Terms, privacy and refunds |
+| `docs/setup-guide.md` | How to set everything up |
 | `src/membership.ts` | Cancel, keep, card and receipts |
 | `src/switching.ts` | Switching plan |
 | `src/card.ts` | Changing card, and paying a bill with the new one |
