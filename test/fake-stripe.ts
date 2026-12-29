@@ -16,6 +16,8 @@ type NewSubscription = Obj & {
 export type FakeStripe = {
   calls: { method: string; path: string; params: URLSearchParams; idempotencyKey: string | null }[];
   emails: { to: string; subject: string; text: string; html?: string }[];
+  /** What Resend calls the reason when it refuses an email. */
+  emailProblem: string;
   customers: Obj[];
   products: Obj[];
   prices: FakePrice[];
@@ -107,7 +109,7 @@ export function fakeStripe(): FakeStripe {
   const newId = (prefix: string) => `${prefix}_${String(++made).padStart(4, "0")}`;
 
   const fake: FakeStripe = {
-    calls: [], emails: [], customers: [], sessions: [], subscriptions: [], schedules: [], invoices: [],
+    calls: [], emails: [], emailProblem: "validation_error", customers: [], sessions: [], subscriptions: [], schedules: [], invoices: [],
     paymentMethods: [], setupIntents: [], testClocks: [], listsSecrets: true, cardProblem: null, ...catalogue(),
     addSubscription({ customer, plan = "yearly", currency = "aud", status = "active", periodEnd, ...rest }) {
       const price = fake.prices.find((p) => p.lookup_key === LOOKUP_KEYS[plan])!;
@@ -268,6 +270,21 @@ export function fakeStripe(): FakeStripe {
       id: newId("upcoming_in"), object: "invoice", status: "draft", customer: subscription.customer, currency: subscription.currency,
       total: amount - credit, starting_balance, amount_due: due < MINIMUM ? 0 : due,
       lines: { object: "list", has_more: false, data: [...(credit ? [{ amount: -credit }] : []), { amount }] },
+    };
+  }
+
+  /** The bill that Stripe will make when this period ends, for the plan it will be on by then. */
+  function upcomingBill(subscription: Obj): Obj {
+    const [{ price, current_period_end: end }] = subscription.items.data;
+    if (subscription.status === "canceled" || subscription.cancel_at_period_end || subscription.cancel_at !== null) {
+      refuse("No upcoming invoices for customer", "invoice_upcoming_none");
+    }
+    const phase = fake.schedules.find((s) => s.id === subscription.schedule)?.phases.find((p: Obj) => p.start_date === end);
+    const total = amountOf(phase?.items[0].price ?? price.id, subscription.currency);
+    const starting_balance = byId(fake.customers, subscription.customer, "customer").balance ?? 0;
+    return {
+      id: newId("upcoming_in"), object: "invoice", status: "draft", customer: subscription.customer, currency: subscription.currency,
+      total, starting_balance, amount_due: Math.max(total + starting_balance, 0), period_end: end, next_payment_attempt: end + 3600,
     };
   }
 
@@ -541,7 +558,8 @@ export function fakeStripe(): FakeStripe {
     if (route === "POST invoices/create_preview") {
       const { subscription: id, subscription_details: details, ...others } = p;
       if (Object.keys(others).length) throw new Error(`The fake Stripe can't preview with ${Object.keys(others)}`);
-      return previewBill(byId(fake.subscriptions, id, "subscription"), details);
+      const subscription = byId(fake.subscriptions, id, "subscription");
+      return details ? previewBill(subscription, details) : upcomingBill(subscription);
     }
 
     if (route === "POST test_helpers/test_clocks") {
@@ -573,8 +591,11 @@ export function fakeStripe(): FakeStripe {
       if (failure) failure.times--;
       if (isStripe && key && failed >= 500) failedKeys.set(key, failed);
       // Resend can repeat the address in its answer.
-      const about = isStripe ? "" : `: ${(JSON.parse(body) as { to: string | string[] }).to}`;
-      return Response.json({ error: { type: "api_error", message: `The fake was told to fail${about}` } }, { status: failed });
+      if (!isStripe) {
+        const { to } = JSON.parse(body) as { to: string | string[] };
+        return Response.json({ statusCode: failed, name: fake.emailProblem, message: `No email for ${to}` }, { status: failed });
+      }
+      return Response.json({ error: { type: "api_error", message: "The fake was told to fail" } }, { status: failed });
     }
 
     if (!isStripe) {
@@ -612,10 +633,12 @@ export function fakeStripe(): FakeStripe {
     const at = holds.findIndex((h) => h.route === pathname || h.route === `${method} ${pathname}`);
     const [held] = at < 0 ? [] : holds.splice(at, 1);
     held?.sent();
-    await held?.start;
+    const gaveUp = new Promise<never>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+    gaveUp.catch(() => {});
+    await Promise.race([held?.start, gaveUp]);
     const response = await fakeFetch(request);
     held?.answer();
-    await held?.arrival;
+    await Promise.race([held?.arrival, gaveUp]);
     const loss = losses.find((l) => l.times > 0 && l.route === `${method} ${pathname}`);
     if (loss) {
       loss.times--;

@@ -507,7 +507,7 @@ app.onError((error, c) => {
 
 const worker: ExportedHandler<Env> = {
   fetch: app.fetch,
-  // Each hour, as wrangler.jsonc says.
+  // Every 10 minutes, as wrangler.jsonc says.
   scheduled: (_, env) => runEmailJob(env, Date.now()),
 };
 export default worker;

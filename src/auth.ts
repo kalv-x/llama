@@ -41,7 +41,7 @@ export async function sendCode(env: Env, email: string, ip: string): Promise<Sen
      WHERE (SELECT COUNT(*) FROM login_sends WHERE email = ?1) < ?4
        AND (SELECT COUNT(*) FROM login_sends WHERE ip = ?2) < ?5`,
   ).bind(email, ip, now, CODES_PER_EMAIL_PER_HOUR, CODES_PER_IP_PER_HOUR).run();
-  // On a test site no email goes out, so there is nothing to limit.
+  // On a test site codes aren't emailed, so there is nothing to limit.
   if (allowed.meta.changes === 0 && !onScreen) {
     return { ok: false, message: "Too many codes requested. Wait an hour, then try again." };
   }

@@ -9,8 +9,8 @@
   // The database. The first deploy creates it and fills in its ID here.
   "d1_databases": [{ "binding": "DB", "database_name": "llama-db", "migrations_dir": "migrations" }],
 
-  // Each hour, for the emails before a trial ends and before a yearly plan renews.
-  "triggers": { "crons": ["0 * * * *"] },
+  // Every 10 minutes, for the emails about Premium. Each run only sends a few, to stay within Cloudflare's free plan.
+  "triggers": { "crons": ["*/10 * * * *"] },
 
   "vars": {
     // The Claude model that writes trip plans.

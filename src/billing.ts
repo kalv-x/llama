@@ -76,7 +76,7 @@ export async function findCustomer(
 }
 
 /** An invoice, and what was to be paid for it. */
-export type Bill = { id: string; amountDue: number };
+export type Bill = { id: string; status: Stripe.Invoice["status"]; amountDue: number };
 
 /** What it takes to change a live subscription, as Stripe has just listed it. */
 export type LiveSubscription = {
@@ -165,7 +165,7 @@ export const isDue = ({ status, amount_due: amount }: Stripe.Invoice): boolean =
 
 /** Null if there is none, or if Stripe wasn't asked for all of it. */
 export const billOf = (invoice: string | Stripe.Invoice | null): Bill | null =>
-  (invoice && typeof invoice !== "string" ? { id: invoice.id, amountDue: invoice.amount_due } : null);
+  (invoice && typeof invoice !== "string" ? { id: invoice.id, status: invoice.status, amountDue: invoice.amount_due } : null);
 
 /** Stripe's times are in seconds. */
 export const ms = (seconds: number) => seconds * 1000;
