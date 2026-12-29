@@ -16,7 +16,10 @@ const SESSIONS = "/v1/checkout/sessions", LIST = "/v1/subscriptions";
 const FORM = '<form method="post" action="/account/card"';
 const popupOf = (html: string) => html.slice(html.indexOf("</footer>")).split("</body>")[0];
 /** The words on Llama's own button in the pop-up. */
-const payButton = (html: string) => popupOf(html).match(/<button type="button" class="button" data-pay-confirm="true">([^<]*)<\/button>/)?.[1];
+const payButton = (html: string) => popupOf(html).match(/<button type="button" class="button" data-pay-confirm="true" data-pay-busy="[^"]*">([^<]*)<\/button>/)?.[1];
+/** The line above the other ways to pay, and what Llama's button says once it's pressed. */
+const orLine = (html: string) => popupOf(html).match(/<p class="pay-or">([^<]*)<\/p>/)?.[1];
+const busy = (html: string) => popupOf(html).match(/data-pay-busy="([^"]*)"/)?.[1];
 /** The button, and what its form says was shown. It only stands out when a payment has failed. */
 const button = ({ owed = "", quiet = true, popup = true } = {}) => `${FORM}${popup ? ' data-pay="true"' : ""}><input type="hidden" name="owed" value="${owed}"/>`
   + `<button class="${quiet ? "button quiet" : "button"}">Change card</button></form>`;
@@ -511,7 +514,7 @@ describe("what the page showed is all that is paid", () => {
     const page = await visit("/account");
     expect(page.main).toContain(ONLY_CARD);
     expect(popupOf(page.html)).toContain("<p>We can't check what you owe right now, so only your card will change.</p>");
-    expect(payButton(page.html)).toBe("Save card");
+    expect([payButton(page.html), orLine(page.html)]).toEqual(["Save card", "or"]);
     expect(page.hidden(FORM)).toEqual({ owed: "unknown" });
     const session = await start(page.hidden(FORM));
     expect(session.metadata).toEqual({});
@@ -801,9 +804,10 @@ describe("the Account page", () => {
     await member();
     const { html } = await visit("/account");
     const popup = popupOf(html);
-    expect(popup).toMatch(/^<\/footer><div class="pay" data-pay-popup="true" data-key="pk_test_fake" hidden="">/);
+    expect(popup).toMatch(/^<\/footer><div class="pay" data-pay-popup="true" data-key="pk_test_fake" hidden=""/);
     expect(popup).toContain('<h2 id="pay-title">Change card</h2>');
     expect(payButton(html)).toBe("Save card");
+    expect([orLine(html), busy(html)]).toEqual(["or", "Saving…"]);
     // The title and the button say it all.
     expect(popup.split('<p class="unseen"')[0]).not.toContain("<p");
     expect(popup).not.toMatch(/owe|charge/);
@@ -818,6 +822,8 @@ describe("the Account page", () => {
     // On the page too, for people without JavaScript.
     expect(main).toContain("We'll use your new card to pay the A$59 you owe");
     expect(payButton(html)).toBe("Save card and pay A$59");
+    // Link pays it too.
+    expect([orLine(html), busy(html)]).toEqual(["or pay A$59 another way", "Paying…"]);
     expect(popupOf(html)).not.toMatch(/owe/);
     expect(main).toContain(button({ owed: `${bill.id}.5900`, quiet: status !== "past_due" && status !== "unpaid" }));
     openBill(subscription, { amount_due: 1250 });
@@ -825,7 +831,7 @@ describe("the Account page", () => {
     expect(page.main).toContain("to pay the A$71.50 you owe");
     // The same as the bills that the form sends, which are all that may be charged.
     const sent = page.hidden(FORM).owed.split(",").reduce((sum, each) => sum + Number(each.split(".")[1]), 0);
-    expect([payButton(page.html), sent]).toEqual(["Save card and pay A$71.50", 7150]);
+    expect([payButton(page.html), orLine(page.html), sent]).toEqual(["Save card and pay A$71.50", "or pay A$71.50 another way", 7150]);
   });
 
   it.each(["active", "past_due"])("leads to every bill that is due, to approve or pay it (%s)", async (status) => {

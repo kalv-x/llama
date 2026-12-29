@@ -127,6 +127,7 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
         stripeKey={popupKey} title="Change card"
         // The total of the bills that the form sends, because those are all that may be charged.
         button={owed ? `Save card and pay ${money(owed.amount, owed.currency)}` : "Save card"}
+        busy={owed ? "Paying…" : "Saving…"} or={owed ? `or pay ${money(owed.amount, owed.currency)} another way` : undefined}
         problem="Something went wrong while saving your card, so try again, or close this and start over."
       >
         {!details && <p>We can't check what you owe right now, so only your card will change.</p>}

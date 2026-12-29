@@ -164,6 +164,7 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 /* Stripe's frames need their real width while they load. */
 .pay-waiting { visibility: hidden; }
 .pay-others.pay-waiting { height: 0; margin: 0; overflow: hidden; }
+.pay-others[inert] { opacity: 0.6; }
 .pay-or { display: flex; align-items: center; gap: 1rem; max-width: none; color: #4d5785; }
 .pay-or::before, .pay-or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .pay-outline { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-content: start; }

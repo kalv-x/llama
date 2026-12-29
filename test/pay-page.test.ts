@@ -29,7 +29,7 @@ const policyOf = (response: Response) => Object.fromEntries(response.headers.get
 async function readPopup(path = "/premium") {
   const { html, main } = await readPage(path, { cookie });
   const popup = html.slice(html.indexOf("</footer>")).split("</body>")[0];
-  const usual = popup.match(/data-pay-confirm="true">([^<]*)<\/button>/)![1];
+  const usual = popup.match(/data-pay-confirm="true"[^>]*>([^<]*)<\/button>/)![1];
   const says = (plan: string) => {
     const [, own, text] = popup.match(new RegExp(`<p data-pay-plan="${plan}"(?: data-pay-button="([^"]*)")? hidden="">([^<]*)</p>`))!;
     return [text, own ?? usual];
@@ -62,7 +62,7 @@ describe("the pop-up", () => {
 
   it("has the card fields first, then Llama's button, then the other ways to pay", async () => {
     const { popup } = await readPopup();
-    const order = ["data-pay-card", "data-pay-problem", "data-pay-confirm", "data-pay-others", ">or<", "data-pay-express"];
+    const order = ["data-pay-card", "data-pay-problem", "data-pay-confirm", "data-pay-others", '<p class="pay-or">or</p>', "data-pay-express"];
     const places = order.map((part) => popup.indexOf(part));
     expect(places).not.toContain(-1);
     expect(places).toEqual([...places].sort((a, b) => a - b));
@@ -82,6 +82,8 @@ describe("the pop-up", () => {
     expect(says("yearly")).toEqual(["Free until 5 January, then A$59 a year.", "Start free trial"]);
     expect(says("monthly")).toEqual(["Free until 5 January, then A$12 a month.", "Start free trial"]);
     expect(popup).not.toMatch(/due today|first charge|cancel any time/i);
+    expect(popup).toContain('data-pay-busy="Saving…"');
+    expect(popup).toContain('<p class="unseen" role="status" data-pay-status="true"></p>');
   });
 
   it("has the price on the button for someone who has subscribed before", async () => {
@@ -90,6 +92,7 @@ describe("the pop-up", () => {
     expect(says("yearly")).toEqual(["Yearly plan, A$59 a year.", "Pay A$59"]);
     expect(says("monthly")).toEqual(["Monthly plan, A$12 a month.", "Pay A$12"]);
     expect(popup).toContain('<h2 id="pay-title">Subscribe</h2>');
+    expect(popup).toContain('data-pay-busy="Paying…"');
     expect(popup).not.toMatch(/trial/);
   });
 

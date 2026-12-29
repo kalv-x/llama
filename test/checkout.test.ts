@@ -191,16 +191,19 @@ bothWays("someone who already has a subscription", () => {
     expect(created()).toEqual([]);
   });
 
-  it("isn't sent to a second page if they pay meanwhile and the saved row is from a clock that runs ahead", async () => {
-    await choose();
-    const slow = stripe.holdNextAnswer("/v1/prices");
+  it("isn't sent to a second page if they pay on another click's page and the saved row is from a clock that runs ahead", async () => {
+    // Listed before that page was made, so this click can only learn of it from the subscriptions, after making its own.
+    const slow = stripe.holdNextAnswer(`GET ${SESSIONS}`);
     const click = choose();
     await slow.answered;
+    await choose();
     await runAhead();
     pay(stripe.sessions[0]);
     slow.arrive();
     expect(await click).toBe("/account");
+    expect(created()).toHaveLength(2);
     expect(open()).toEqual([]);
+    expect((await row()).status).toBeNull();
   });
 
   it("isn't sold another by going back and pressing the button again", async () => {
@@ -371,7 +374,10 @@ bothWays("asking Stripe several things at once", () => {
       if (!closes) stripe.fail(/\/expire$/, 500);
       expect(await choose()).toBe(expected);
       expect(created()).toHaveLength(1);
-      expectLogged(stripe.customers[0].id);
+      expect(stripe.sessions[0].status).toBe(closes ? "expired" : "open");
+      // Why it began comes first, before anything about closing the page.
+      expect(logs.error.mock.calls[0].join(" ")).toMatch(new RegExp(`^Customer ${stripe.customers[0].id} couldn't be synced`));
+      expectLogged();
     });
 
   it("leaves an earlier page as it is if the price is wrong", async () => {
@@ -605,10 +611,24 @@ bothWays("a session still open in another tab", () => {
 
   it("stops a second sale if it's paid before the open sessions are listed", async () => {
     await choose();
+    const checked = stripe.holdNextAnswer("/v1/subscriptions"), listing = stripe.holdNextRequest(`GET ${SESSIONS}`);
+    const click = choose();
     // By now the person has been checked for a subscription, and had none.
-    const slow = stripe.holdNextAnswer("/v1/prices");
+    await Promise.all([checked.answered, listing.sent]);
+    pay(stripe.sessions[0]);
+    checked.arrive();
+    listing.arrive();
+    expect(await click).toBe("/account");
+    // Nothing was open to be closed, so only the check after making another page could tell.
+    expect(created()).toHaveLength(2);
+    expect(stripe.sessions.map((s) => s.status)).toEqual(["complete", "expired"]);
+  });
+
+  it("stops a second sale if one made after the open sessions were listed is paid", async () => {
+    const slow = stripe.holdNextAnswer(`GET ${SESSIONS}`);
     const click = choose();
     await slow.answered;
+    await choose();
     pay(stripe.sessions[0]);
     slow.arrive();
     expect(await click).toBe("/account");

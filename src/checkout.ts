@@ -36,15 +36,16 @@ export async function startCheckout(
     const id = customer = await ensureCustomer(env, user, o.country, RETRIES);
     const sync = () => syncCustomer(env, id, RETRIES);
 
-    // Each answer takes a while, so all are asked for now. Nothing is made or closed until they've been read in this order.
+    // Each answer takes a while, so all are asked for now. They're read in the order that decides what happens, and no page
+    // is made before that. Earlier pages are closed once the price is known to be right, or if the first can't be told.
     const [syncing, pricing, listing] = await askTogether(sync(), findPrice(stripe, o.plan, currency), openSessions(stripe, id));
     const before = await syncing.catch(async (error) => {
-      // An earlier page that can't be closed may have just been paid, so then it's being checked, not a failure.
-      if (await expireAll(stripe, await listing)) throw error;
-      console.error(`Customer ${id} couldn't be synced, and has a session that couldn't be expired:`, errorForLog(error));
-      return "checking" as const;
+      console.error(`Customer ${id} couldn't be synced before checkout:`, errorForLog(error));
+      // Earlier pages are closed here too. One that can't be may have just been paid, so then it's being checked, not a
+      // failure.
+      return (await expireAll(stripe, await listing)) ? "failed" as const : "checking" as const;
     });
-    if (before === "checking") return { problem: before };
+    if (typeof before === "string") return { problem: before };
     if (subscribed(before)) return { problem: "subscribed" };
     const trial = before?.billing.trialUsedAt == null;
     if (o.terms !== offerTerms(o.country, trial)) return { problem: "changed" };

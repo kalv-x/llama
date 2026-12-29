@@ -49,6 +49,8 @@ export type FakeStripe = {
    * `route` is a path, or a method and a path such as "GET /v1/checkout/sessions".
    */
   holdNextAnswer(route: string): { answered: Promise<void>; arrive(): void };
+  /** The same, except that Stripe only works out the answer once it's told to, from how things are by then. */
+  holdNextRequest(route: string): { sent: Promise<void>; arrive(): void };
 };
 
 class StripeFailure extends Error {
@@ -91,7 +93,7 @@ function catalogue() {
 export function fakeStripe(): FakeStripe {
   const failures: { path: string | RegExp; status: number; times: number }[] = [];
   const losses: { route: string; times: number }[] = [];
-  const holds: { route: string; answer(): void; arrival: Promise<void> }[] = [];
+  const holds: { route: string; answer(): void; arrival: Promise<void>; early: boolean }[] = [];
   const replies = new Map<string, { body: string; result: Obj | StripeFailure }>();
   const failedKeys = new Map<string, number>();
   const emailKeys = new Set<string>();
@@ -155,14 +157,20 @@ export function fakeStripe(): FakeStripe {
     },
     loseAnswer: (route, times = Infinity) => void losses.push({ route, times }),
     fail: (path, status, times = Infinity) => void failures.push({ path, status, times }),
-    holdNextAnswer(route) {
-      let arrive = () => {}, answer = () => {};
-      const arrival = new Promise<void>((resolve) => void (arrive = resolve));
-      const answered = new Promise<void>((resolve) => void (answer = resolve));
-      holds.push({ route, answer, arrival });
-      return { answered, arrive };
+    holdNextAnswer: (route) => hold(route, false),
+    holdNextRequest(route) {
+      const { answered: sent, arrive } = hold(route, true);
+      return { sent, arrive };
     },
   };
+
+  function hold(route: string, early: boolean) {
+    let arrive = () => {}, answer = () => {};
+    const arrival = new Promise<void>((resolve) => void (arrive = resolve));
+    const answered = new Promise<void>((resolve) => void (answer = resolve));
+    holds.push({ route, answer, arrival, early });
+    return { answered, arrive };
+  }
 
   /** Stripe leaves currency_options out unless it is asked to expand it. */
   function withoutOptions({ currency_options: _, ...price }: FakePrice): Obj {
@@ -573,6 +581,10 @@ export function fakeStripe(): FakeStripe {
     // Taken off the list first, so only one request is held.
     const at = holds.findIndex((h) => h.route === pathname || h.route === `${method} ${pathname}`);
     const [held] = at < 0 ? [] : holds.splice(at, 1);
+    if (held?.early) {
+      held.answer();
+      await held.arrival;
+    }
     const response = await fakeFetch(request);
     held?.answer();
     await held?.arrival;

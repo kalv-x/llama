@@ -12,11 +12,13 @@
 
   /** How long everything has to load, in milliseconds, before Stripe's own page is used instead. */
   const PATIENCE = 15_000;
+  /** How long an answer that was asked for before the press can still be used, in milliseconds. */
+  const FRESH = 60_000;
   const forms = document.querySelectorAll("form[data-pay]");
   const panel = popup.querySelector("[role=dialog]");
   const closeButton = part("close"), payButton = part("confirm"), problem = part("problem");
-  /** What shows until the card fields are ready, and what screen readers hear. */
-  const outline = part("outline"), loading = part("loading");
+  /** What shows until the card fields are ready, and what screen readers hear then and while a payment is on its way. */
+  const outline = part("outline"), loading = part("loading"), progress = part("status");
   /** The card fields with all that goes below them, then the other ways to pay, which are the last part of that. */
   const main = part("form"), others = part("others");
   /** Where Stripe puts its fields and its buttons. */
@@ -39,17 +41,53 @@
 
   /** The try that the pop-up is open for, or null while it's closed. */
   let current = null;
+  /** What Llama was last asked for before a press, until a press uses it or asks for something else. */
+  let early = null;
+  /** The contents that Llama has been asked for early, so that it's only done once for each. */
+  const askedEarly = new Set();
+  /** Whether the focus is only going back to where it was. */
+  let returningFocus = false;
+
+  const contentsOf = (form) => new URLSearchParams(new FormData(form)).toString();
+
+  /**
+   * Asks Llama for a session when someone seems about to press the button, which saves most of the wait. Whatever comes
+   * of it, nothing happens until they press.
+   */
+  function askEarly(form) {
+    if (current || returningFocus || navigator.connection?.saveData) return;
+    const contents = contentsOf(form);
+    if (askedEarly.has(contents)) return;
+    askedEarly.add(contents);
+    const request = new AbortController(), answer = ask(form, contents, request.signal, early?.answer);
+    answer.catch(() => {}); // Asked again if they press.
+    early = { form, contents, request, answer, at: Date.now() };
+  }
+
+  /** Asks Llama for a session. Two made at once could each close the other's page, so one still on its way goes first. */
+  async function ask(form, contents, signal, before) {
+    if (before) await before.catch(() => {});
+    const response = await fetch(form.action, {
+      method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams(contents), signal,
+    });
+    const { clientSecret, redirect } = (response.ok && await response.json()) || {};
+    if (!clientSecret && !redirect) throw new Error(`Llama's answer had no session (${response.status})`);
+    return { clientSecret, redirect };
+  }
 
   function open(form) {
     if (current) return;
-    const attempt = current = { form, button: form.querySelector("button"), request: new AbortController(), pieces: [] };
+    const attempt = current = {
+      form, contents: contentsOf(form), button: form.querySelector("button"), request: new AbortController(), pieces: [],
+    };
     attempt.button.disabled = true;
     const plan = form.elements.plan?.value;
-    payButton.textContent = usualButton;
+    attempt.words = usualButton;
     for (const summary of popup.querySelectorAll("[data-pay-plan]")) {
       summary.hidden = summary.dataset.payPlan !== plan;
-      if (!summary.hidden && summary.dataset.payButton) payButton.textContent = summary.dataset.payButton;
+      if (!summary.hidden && summary.dataset.payButton) attempt.words = summary.dataset.payButton;
     }
+    payButton.textContent = attempt.words;
     setReady(false);
     others.classList.add(WAITING);
     problem.hidden = true;
@@ -77,7 +115,9 @@
     for (const area of behind) area.inert = false;
     document.documentElement.classList.remove("paying");
     button.disabled = false;
+    returningFocus = true;
     button.focus();
+    returningFocus = false;
   }
 
   /** Stops a try for good. From here on nobody can pay with it, whatever is still on its way. */
@@ -114,12 +154,20 @@
 
   /** Gives the session's secret. If there's nothing to pay, or the pop-up has been closed, there's never one to give. */
   async function askForSession(attempt) {
-    const { form } = attempt;
-    const response = await fetch(form.action, {
-      method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams(new FormData(form)),
-      signal: attempt.request.signal,
-    });
-    const { clientSecret, redirect } = (response.ok && await response.json()) || {};
+    const { form, contents } = attempt, asked = early;
+    // Either it's used now, or it's for something else or too old. So it's never used twice.
+    early = null;
+    let answer = null;
+    if (asked && asked.form === form && asked.contents === contents && Date.now() - asked.at < FRESH) {
+      attempt.request = asked.request;
+      answer = await asked.answer.catch(() => null);
+      // One that says something went wrong may not be so any more, and nobody was told about it.
+      if (/[?&](problem|change)=/.test(answer?.redirect)) answer = null;
+      answer ??= await ask(form, contents, attempt.request.signal);
+    } else {
+      answer = await ask(form, contents, attempt.request.signal, asked?.answer);
+    }
+    const { clientSecret, redirect } = answer;
     if (attempt.over) throw new Error("The pop-up was closed");
     if (redirect) {
       attempt.leaving = true;
@@ -127,7 +175,6 @@
       location.assign(redirect);
       throw new Error("There's nothing to pay here");
     }
-    if (!clientSecret) throw new Error(`Llama's answer had no session (${response.status})`);
     return clientSecret;
   }
 
@@ -149,6 +196,12 @@
     const ready = new Promise((resolve, reject) => {
       card.on("ready", resolve);
       card.on("loaderror", ({ error }) => reject(new Error(error.message)));
+    });
+    card.on("change", ({ complete }) => {
+      if (attempt.over) return;
+      attempt.complete = complete;
+      // It was about what they had entered before.
+      problem.hidden = true;
     });
     card.mount(cardPlace);
     offerOthers(attempt, checkout);
@@ -181,7 +234,7 @@
         if (!attempt.over) others.classList.toggle(WAITING, !Object.values(works ?? {}).some(Boolean));
       });
       express.on("loaderror", ({ error }) => failed(error));
-      express.on("confirm", (event) => void pay(attempt, { expressCheckoutConfirmEvent: event }));
+      express.on("confirm", (event) => void pay(attempt, event));
       express.mount(expressPlace);
     } catch (error) {
       failed(error);
@@ -189,36 +242,59 @@
   }
 
   /**
-   * Takes the payment, or saves the card. `how` is for a way other than the card fields. If it works, Stripe goes to the
-   * page that finishes it. If not, Stripe says why. It can be asked for late, such as from a wallet's window that was
-   * still open, so a try that is over takes and changes nothing. Nor does one that is already paying, so that a second
-   * answer can't let someone close the pop-up while the first is on its way.
+   * Takes the payment, or saves the card. `express` is Stripe's event if it's by Link or a wallet, not the card fields.
+   * If it works, Stripe goes to the page that finishes it. It can be asked for late, such as from a wallet's window that
+   * was still open, so a try that is over takes and changes nothing. Nor does one that is already paying, so that a
+   * second answer can't let someone close the pop-up while the first is on its way.
    */
-  async function pay(attempt, ...how) {
-    if (!attempt?.actions || attempt.over || attempt.paying) return;
+  async function pay(attempt, express) {
+    if (!attempt?.actions || attempt.over || attempt.paying) return stopWallet(express);
     problem.hidden = true;
     setPaying(attempt, true);
     let why = usualProblem;
     try {
-      const result = await attempt.actions.confirm(...how);
+      const { actions } = attempt;
+      const result = await (express ? actions.confirm({ expressCheckoutConfirmEvent: express }) : actions.confirm());
       if (result.type === "success") return;
-      why = result.error.message || usualProblem;
+      why = whatToSay(attempt, result.error, express);
     } catch (error) {
       console.error("Stripe couldn't confirm it:", error);
+      stopWallet(express);
     }
     if (attempt.over) return;
     setPaying(attempt, false);
-    problem.textContent = why;
-    problem.hidden = false;
-    problem.scrollIntoView({ block: "nearest" });
+    if (why) {
+      problem.textContent = why;
+      problem.hidden = false;
+      problem.scrollIntoView({ block: "nearest" });
+    }
     // Disabling a button takes the focus off it. Stripe may have moved it to the field that's wrong.
     if (document.activeElement === document.body) payButton.focus();
+  }
+
+  /** Why it didn't work, or null if Stripe has already said so beside the card field that's wrong. */
+  function whatToSay(attempt, error, express) {
+    if (attempt.actions.getSession().status?.type === "expired") return popup.dataset.payExpired;
+    if (!express && (error.paymentFailed?.declineCode || attempt.complete === false)) return null;
+    return error.message || usualProblem;
+  }
+
+  /** Lets a wallet's window say that nothing was paid, instead of waiting. */
+  function stopWallet(express) {
+    try {
+      express?.paymentFailed?.({ reason: "fail" });
+    } catch (error) {
+      console.error("The wallet couldn't be told:", error);
+    }
   }
 
   /** Closing half way through would hide whether they paid, and paying another way could pay twice, so both have to wait. */
   function setPaying(attempt, paying) {
     attempt.paying = paying;
     closeButton.disabled = payButton.disabled = others.inert = paying;
+    const busy = payButton.dataset.payBusy;
+    payButton.textContent = paying ? busy : attempt.words;
+    progress.textContent = paying ? busy : "";
     // Screen readers may skip everything outside a modal, and that's where Stripe opens a bank's approval step.
     if (paying) panel.removeAttribute("aria-modal");
     else panel.setAttribute("aria-modal", "true");
@@ -238,8 +314,12 @@
   }
 
   for (const form of forms) {
+    const button = form.querySelector("button");
     // Some browsers remember that it was disabled when someone comes back to the page.
-    form.querySelector("button").disabled = false;
+    button.disabled = false;
+    // This is for a mouse that moves onto it and for a touch that starts on it.
+    button.addEventListener("pointerenter", () => askEarly(form));
+    button.addEventListener("focus", () => button.matches(":focus-visible") && askEarly(form));
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       open(form);

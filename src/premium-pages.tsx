@@ -34,7 +34,7 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
     <Layout site={site} title={`${title} | Llama`} popup={popupKey && state.kind === "offer" && country && (
       <PayPopup
         stripeKey={popupKey} title={state.trial ? "Start your free trial" : "Subscribe"}
-        button={state.trial ? "Start free trial" : payNow(choices.plan ?? "yearly", country)}
+        button={state.trial ? "Start free trial" : payNow(choices.plan ?? "yearly", country)} busy={state.trial ? "Saving…" : "Paying…"}
         problem="Something went wrong with your payment, so try again, or close this and start over."
       >
         {PLANS.map((plan) => <PaySummary plan={plan} country={country} trial={state.trial} />)}
@@ -156,14 +156,21 @@ const PayOutline = () => (
  * Llama's payment form, around the card fields and other buttons that Stripe puts in it. It stays hidden without
  * public/pay.js, which opens it for any form that has data-pay.
  */
-export const PayPopup = ({ stripeKey, title, button, problem, children }: {
+export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, children }: {
   stripeKey: string; title: string;
   /** The words on Llama's button. What is said about a plan can have its own, in data-pay-button. */
   button: string;
+  /** What it says while a payment or card is on its way. */
+  busy: string;
+  /** The line above Link and wallets. */
+  or?: string;
   /** For when Stripe doesn't say what went wrong. */
   problem: string; children?: Child;
 }) => (
-  <div class="pay" data-pay-popup data-key={stripeKey} hidden>
+  <div
+    class="pay" data-pay-popup data-key={stripeKey} hidden
+    data-pay-expired="This form was closed because you opened another one. Close it and start over."
+  >
     <div class="pay-panel" role="dialog" aria-modal="true" aria-labelledby="pay-title" tabindex={-1}>
       <div class="pay-top">
         <h2 id="pay-title">{title}</h2>
@@ -171,14 +178,15 @@ export const PayPopup = ({ stripeKey, title, button, problem, children }: {
       </div>
       {children}
       <p class="unseen" role="status" data-pay-loading>Loading</p>
+      <p class="unseen" role="status" data-pay-status></p>
       <div class="pay-body">
         <PayOutline />
         <div class="pay-form pay-waiting" data-pay-form>
           <div data-pay-card></div>
           <p class="problem" role="alert" data-pay-problem hidden>{problem}</p>
-          <button type="button" class="button" data-pay-confirm>{button}</button>
+          <button type="button" class="button" data-pay-confirm data-pay-busy={busy}>{button}</button>
           <div class="pay-others pay-waiting" data-pay-others>
-            <p class="pay-or">or</p>
+            <p class="pay-or">{or}</p>
             <div data-pay-express></div>
           </div>
         </div>
