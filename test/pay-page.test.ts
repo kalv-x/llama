@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
+import styles from "../public/styles.css?raw";
 import type { User } from "../src/auth";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import { catchLogs, ensureCustomer, from, get, NOW, readPage, resetDb, signIn, stopClock, subscribe } from "./helpers";
@@ -69,6 +70,15 @@ describe("the pop-up", () => {
     // Neither can be seen until pay.js says that it's ready.
     expect(popup).toContain('<div class="pay-form pay-waiting" data-pay-form="true">');
     expect(popup).toContain('<div class="pay-others pay-waiting" data-pay-others="true">');
+  });
+
+  it("grows downwards only, so that nothing moves when the other ways to pay arrive at the end", async () => {
+    const { popup } = await readPopup();
+    // They're the last part of the last part.
+    expect(popup).toMatch(/<div data-pay-express="true"><\/div>(<\/div>)+$/);
+    // Placed by its top. In the middle, it would move up by half of whatever is added.
+    expect(styles).toMatch(/\n\.pay \{[^}]*place-items: start center;/);
+    expect(styles).toMatch(/\n\.pay-panel \{[^}]*scrollbar-gutter: stable;/);
   });
 
   it("links to the terms and refund policy under Llama's button, in a new tab so that the form isn't lost", async () => {

@@ -19,5 +19,6 @@ export default defineConfig({
       },
     },
   }))],
-  test: { setupFiles: ["./test/setup.ts"] },
+  // Without `css`, the stylesheet would be empty for the test that reads it.
+  test: { setupFiles: ["./test/setup.ts"], css: true },
 });

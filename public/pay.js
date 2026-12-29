@@ -94,10 +94,10 @@
       form, contents: contentsOf(form), button: form.querySelector("button"), request: new AbortController(), pieces: [],
       /** The saved cards they have, and the ID of the one they've chosen. Null means a new card. */
       cards: [], saved: null,
-      /** Whether Stripe's card fields can be used, and why they never will if they failed during a payment. */
+      /** Whether Stripe's card fields can be used, and why not if they failed while a new card wasn't being entered. */
       fieldsReady: false, fieldsFailed: null,
-      /** What Llama has noted about saving the card. Null if that isn't known. */
-      agreed: false,
+      /** What Llama has noted about saving the card, and the only answer it can still be given. Null while either will do. */
+      agreed: false, fixed: null,
     };
     attempt.button.disabled = true;
     const plan = form.elements.plan?.value;
@@ -200,8 +200,8 @@
 
   function useStripesPage(attempt, error) {
     if (attempt.over) return;
-    if (attempt.paying) {
-      // It may still go through, so it isn't cut off. If it doesn't, they can read why, and a saved card can still be used.
+    if (attempt.paying || attempt.saved !== null) {
+      // A payment may still go through, so it isn't cut off. And a saved card can be used without the card fields.
       attempt.fieldsFailed = error;
       clearTimeout(attempt.timer);
       return;
@@ -330,13 +330,16 @@
     let why = usualProblem;
     try {
       const { actions } = attempt;
-      if (express || saved || !agreeAt || await noteChoice(attempt, save)) {
+      const { payUnsure: unsure, payFixed: fixed } = popup.dataset, asksLlama = agreeAt && !express && !saved;
+      if (asksLlama && attempt.fixed === !save) why = fixed;
+      else if (asksLlama && !(await noteChoice(attempt, save))) why = unsure;
+      else {
         // Adding a card can't be sent the answer about saving it, which is why Llama has noted that.
         const result = await actions.confirm(...(express ? [{ expressCheckoutConfirmEvent: express }]
           : saved ? [{ paymentMethod: saved }] : agreeAt ? [] : [{ savePaymentMethod: save }]));
         if (result.type === "success") return;
         why = whatToSay(attempt, result.error, Boolean(express || saved));
-      } else why = save ? popup.dataset.payUnsaved : popup.dataset.payStillSaved;
+      }
     } catch (error) {
       console.error("Stripe couldn't confirm it:", error);
       stopWallet(express);
@@ -354,11 +357,11 @@
 
   /**
    * Has Llama note whether they ticked the box, before the card is sent. If it can't be sure, nothing may be sent, because
-   * then a card could be saved that they didn't agree to.
+   * then a card could be saved that they didn't agree to. From then on this session only takes the same answer: the unsure
+   * one could still arrive after another, and undo it.
    */
   async function noteChoice(attempt, save) {
     if (attempt.agreed === save) return true;
-    attempt.agreed = null;
     try {
       const response = await fetch(agreeAt, {
         method: "POST", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(PATIENCE),
@@ -370,6 +373,8 @@
       return true;
     } catch (error) {
       console.error("Whether to save the card couldn't be noted:", error);
+      attempt.agreed = null;
+      attempt.fixed = save;
       return false;
     }
   }

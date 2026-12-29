@@ -84,8 +84,9 @@ The screens are drawn in [docs/design/premium-screens.html](../../design/premium
 - It opens over the page and shows the price, when they first pay, and the card fields. On a phone it fills the screen.
 - **Stripe provides the card fields; Llama provides everything else,** including the button and every word around it (`ui_mode: elements`). Llama first used Stripe's pre-built form, which showed "Total due 0.00" when saving a card and pre-ticked saving it to Link.
 - **Card comes first. Link, Apple Pay and Google Pay are separate buttons below it,** shown only where they work. Nobody's card is saved to Link unless they choose Link.
-- **Someone who has saved cards pays with one of them,** the newest unless they choose another, or uses a new card. A saved card can be used before Stripe's card fields have loaded. See "Saved cards".
+- **Someone who has saved cards pays with one of them,** the newest unless they choose another, or uses a new card. A saved card can be used before Stripe's card fields have loaded, or if they never do. See "Saved cards".
 - **It never opens blank.** An outline of the form shows straight away. Llama asks Stripe its questions at the same time where the order doesn't matter, and Stripe's fields start loading before the answers are back.
+- **Nothing moves when Link and the wallets arrive late.** The pop-up is placed by its top, and they're the last thing in it.
 - Closing it changes nothing. The country and plan stay selected.
 - After paying, they go to the trip they came from or a short welcome.
 - Without JavaScript, or if the form can't load, the same button uses Stripe's full payment page. Nobody is left unable to pay. That page asks for the name on the card. Link is off there, because Stripe would pre-tick saving the card to it.
@@ -106,7 +107,7 @@ The header's "Sign out" becomes an **Account** menu with "Account" and "Sign out
 | Active | Plan, price and renewal date | Switch, cancel, change cards |
 | Cancelled but still paid up | "Premium ends 5 January" | Keep Premium, change cards |
 | Switching to monthly at year end | "Yearly until 5 January, then A$12 a month" | Keep yearly, cancel, change cards |
-| Payment failed | "We couldn't take your payment. Change your card to keep Premium" | Add or use another card, approve or pay the bill, cancel |
+| Payment failed | "We couldn't take your payment. Add a new card or use a saved one to keep Premium" | Add or use another card, approve or pay the bill, cancel |
 | Ended | "Premium ended", any receipts and saved cards | Get Premium, remove cards |
 
 - **Nothing that costs money or ends Premium happens on the first click.** Switching and cancelling each show a short confirmation page with the exact result. These pages work without JavaScript.
@@ -148,15 +149,15 @@ Say each thing once, in plain words. Short, but never so short that someone has 
 | Pop-up, box under the card fields | "Save this card to my account, so I can use it again" |
 | Pop-up, add a card | "Add a new card", and no sentence. Button: "Add and use this card" |
 | Pop-up, add a card with a bill | Button: "Add this card and pay A$12" |
-| Pop-up, the box couldn't be noted | "We couldn't save that choice. Try again, or untick the box." If they had just unticked it: "We couldn't save that choice. Try again, or close this and start over." |
+| Pop-up, the box couldn't be noted | "We couldn't check if your choice about saving this card went through. Try again, or close this and start over." If they then change the box: "We can't change your choice about saving this card now. Close this and start over." |
 | Account, active | "Monthly plan". "Your next payment is A$12 on 29 January." Button: "Switch to yearly", beside "Save A$85 a year". The amount is what will really be charged |
 | Account, trial | "Yearly plan, free trial". "Your first payment is A$59 on 5 January." |
 | Account, about to be charged | "Your next payment of A$59 is due now." |
 | Account, switching | "Yearly plan". "You'll move to the monthly plan on 29 December 2027. Your next payment is A$12 that day." Button: "Keep yearly" |
 | Account, ending | "Premium ends on 29 December 2027". "You won't be charged again." Button: "Keep Premium" |
-| Account, failed payment | "We couldn't take your payment". "You owe A$12 for your monthly plan. Change your card to pay it and keep Premium." Button: "Add a new card". Link: "Approve or pay this bill" |
+| Account, failed payment | "We couldn't take your payment". "You owe A$12 for your monthly plan. Add a new card or use a saved one to pay it and keep Premium. The card you add will be the one in use." A saved one is only mentioned if there is one. Button: "Add a new card". Link: "Approve or pay this bill" |
 | Account, no membership | "You're on the free plan". Button: "Get Premium" |
-| Account, cards | "Payment cards". "Visa ending in 4242", "Expires 12/27" or "Expired 12/25". The one in use says "In use". The others have "Remove" and "Use this card", or "Use this card and pay A$12". Button: "Add a new card" |
+| Account, cards | "Payment cards". "Visa ending in 4242", "Expires 12/27" or "Expired 12/25". The one in use says "In use". The others have "Remove" and "Use this card", or "Use this card and pay A$12". Button: "Add a new card". Beside it, "The card you add will be the one in use." With a bill, "You owe A$12. Add a new card or use a saved one to pay it." comes first |
 | Account, cancelling | "Your trips stay in your account if you cancel." Link: "Cancel Premium" |
 | Welcome, features | "What you've unlocked". "Four things you can now do that aren't on the free plan." |
 | Google Maps | "Directions in Google Maps". "Open any day of a trip in Google Maps, with that day's stops already added." Button: "Choose a trip to open" |
@@ -203,11 +204,11 @@ Each of these was tried in the owner's sandbox on 29 December 2026.
 | The owner sets a later end date in the Dashboard | It isn't a cancellation until its last period, so Account shows the next payment and the end date, and Cancel works. Switching isn't offered |
 | Add a card | Collect the card in the pop-up without charging, then use it for this subscription. If the page showed a payment that's owed, pay that bill with the new card, and never more than was shown |
 | Use a saved card | The same, with a card they already have. Llama first checks that it's theirs, saved and not expired, and that they owe what the button said |
-| Remove a card | Detach every copy of it. Stripe would also detach the card in use, so Llama first checks that no live subscription is paid with it |
+| Remove a card | Detach every copy of it. Stripe would also detach the card in use, so Llama checks just before that no live subscription is paid with it |
 
 - **Stripe marks every card from a page that only collects one as a card to offer again,** though nobody agreed. So Llama changes it to `limited` unless they ticked the box. That's done when they come back, and by the webhook in case they never do.
-- **Stripe only takes the box's answer itself when someone buys.** When adding a card, the pop-up first has Llama note the answer with the session, as `save` beside the bills. If that can't be confirmed, the card isn't sent.
-- **An old link can't bring back an old card.** Choosing a saved card notes on the Stripe customer, as `card_chosen_after`, when the newest card page was made. Cards from that page and earlier ones are then ignored.
+- **Stripe only takes the box's answer itself when someone buys.** When adding a card, the pop-up first has Llama note the answer with the session, as `save` beside the bills. If that can't be confirmed, the card isn't sent, and that session only takes the same answer from then on, because the first could still arrive late and undo another.
+- **An old link can't bring back an old card.** Choosing a saved card first closes any open card page. Then it notes on the Stripe customer, as `card_chosen_after`, when the newest finished one was made. Cards from that page and earlier ones are then ignored. A returning card page checks this last, just before its card is used.
 
 - **Nobody pays more than the amount they confirmed.** Stripe works out the credit at the moment of the switch and won't take a fixed moment. So Llama checks the amount again when they press the button. If it's the same or less, it goes ahead. If it's more, even by a cent, or the page is over an hour old, Llama shows the new amount and asks again. The credit falls by about a cent every half hour, so this is rare.
 - **What the cancel page promises is what happens.** The button sends back everything the page said: when each membership ends, why, and which bills are due. If any of it has changed, such as a payment going through, nothing is cancelled and the page is shown again. If Stripe can't confirm a change, Llama says so rather than "Nothing has changed".

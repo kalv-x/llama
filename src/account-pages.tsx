@@ -54,7 +54,7 @@ const CHANGES: Record<Said, { worked: boolean; text: Child | ((billing: Billing 
   "not-switched-monthly": { worked: false, text: FAILED },
   "not-switched-yearly": { worked: false, text: FAILED },
   "set-to-end": { worked: false, text: "You've cancelled Premium, so you can't switch plan. Choose Keep Premium first." },
-  declined: { worked: false, text: "Your card was declined, so nothing has changed. Change your card, then switch again." },
+  declined: { worked: false, text: "Your card was declined, so nothing has changed. Use another card, then switch again." },
   approve: { worked: false, text: "Nothing has changed. Your bank needs to approve this payment, which you can't do here yet." },
   "kept-plan": { worked: true, text: (billing) => `You're staying on ${billing?.plan ? `the ${billing.plan}` : "your"} plan.` },
   "not-kept-plan": { worked: false, text: FAILED },
@@ -64,7 +64,7 @@ const CHANGES: Record<Said, { worked: boolean; text: Child | ((billing: Billing 
   "card-partly-paid": { worked: false, text: "Card changed and a payment made, but another is still due." },
   "card-owing": { worked: true, text: "Card changed, but a payment is still due." },
   "card-replaced": { worked: true, text: "You've changed your card since then, so we left it as it is." },
-  "card-amount-changed": { worked: false, text: "What you owe has changed. Check it below, then change your card." },
+  "card-amount-changed": { worked: false, text: "What you owe has changed. Check it below, then choose your card again." },
   "card-nothing-owed": { worked: true, text: "You don't owe anything now, so your card wasn't changed." },
   "card-not-changed": { worked: false, text: "Your card wasn't changed. Try again in a minute." },
   "card-declined": {
@@ -88,6 +88,13 @@ const Changed = ({ result, billing, chargesOver, removed }: { result: Said; bill
   return worked ? <p class="notice" role="status">{said}</p> : <Problem>{said}</Problem>;
 };
 
+/** What someone can press on the page to pay with another card. */
+const anotherCard = (details: MembershipDetails | null | undefined): string =>
+  (details?.saved.some((card) => !card.expired) ? "Add a new card or use a saved one" : "Add a new card");
+
+/** Said beside the button that adds a card. The pop-up says it too, but not everyone sees that. */
+const WILL_USE = "The card you add will be the one in use.";
+
 /** How to put a failed payment right, and what it means for their Premium. Only what is said on the page is ever charged. */
 function howToFix({ status, plan }: Billing, details: MembershipDetails | null | undefined): string {
   const hasPremium = givesPremium(status), owed = details?.owed;
@@ -95,20 +102,20 @@ function howToFix({ status, plan }: Billing, details: MembershipDetails | null |
     if (!hasPremium) {
       // Without a bill to pay, a new card doesn't bring Premium back.
       return !details ? "Premium is off. We can't check what you owe right now. Try again in a minute."
-        : details.dueNow ? "Premium is off. Change your card before your next payment is taken."
+        : details.dueNow ? `Premium is off. ${anotherCard(details)} before your next payment is taken.`
         : "Premium is off, and there's no bill to pay. To get it back, cancel Premium below, then subscribe again.";
     }
     return [
-      "Change your card to keep Premium.",
-      !details ? "We can't check what you owe right now, so you won't be charged when you change it."
+      `${anotherCard(details)} to keep Premium.`,
+      !details ? "We can't check what you owe right now, so you won't be charged when you do."
         // The new card may be charged within the hour.
-        : details.dueNow ? "" : "You won't be charged when you change it.",
+        : details.dueNow ? "" : "You won't be charged when you do.",
     ].filter(Boolean).join(" ");
   }
   const { length: count } = owed.bills;
   const what = count === 1 ? `your ${plan ? `${plan} plan` : "plan"}` : `${count} payments`;
   return `You owe ${money(owed.amount, owed.currency)} for ${what}${hasPremium ? "" : ", so Premium is off"}.`
-    + ` Change your card to pay ${count === 1 ? "it" : "them"} and ${hasPremium ? "keep Premium" : "get Premium back"}.`;
+    + ` ${anotherCard(details)} to pay ${count === 1 ? "it" : "them"} and ${hasPremium ? "keep Premium" : "get Premium back"}.`;
 }
 
 /** public/pay.js opens the pop-up for it, if there is one. If not, it leads to Stripe's own page. */
@@ -224,13 +231,13 @@ export const AccountPage = ({ site, user, billing, details, change, removed, sho
             {cards ? <Cards details={details} canUse={current} canRemove={showRow} />
               : <p>{details ? "There's no card on your account." : "We can't show your cards right now."}</p>}
             {canAdd && <AddCard popup={popup} details={details} />}
-            {canAdd && !details && <p>You can still add a card, and you won't be charged when you do.</p>}
-            {canAdd && owed && (
-              <>
-                <p>You owe {money(owed.amount, owed.currency)}. Change your card to pay it.</p>
-                <div class="account-bills"><BillLinks billing={billing!} details={details} /></div>
-              </>
+            {canAdd && (
+              <p>
+                {!details ? "You can still add a card. It will be the one in use, and you won't be charged when you add it."
+                  : `${owed ? `You owe ${money(owed.amount, owed.currency)}. ${anotherCard(details)} to pay it. ` : ""}${WILL_USE}`}
+              </p>
             )}
+            {canAdd && owed && <div class="account-bills"><BillLinks billing={billing!} details={details} /></div>}
           </section>
         )}
         {/* Someone who has left keeps their receipts, but has no use for being told that there are none. */}
@@ -448,10 +455,10 @@ const NoSubscription = ({ billing, selling }: { billing: Billing | null; selling
 };
 
 const FailedPayment = ({ billing, details, popup }: {
-  billing: Billing; details: MembershipDetails | null | undefined; /** Whether the pop-up that changes their card is on the page. */ popup: boolean;
+  billing: Billing; details: MembershipDetails | null | undefined; /** Whether the pop-up that adds a card is on the page. */ popup: boolean;
 }) => (
   <Highlight owing title={`We couldn't take your payment${details?.owed && details.owed.bills.length > 1 ? "s" : ""}`}>
-    <p>{[howToFix(billing, details), dueNow(details)].filter(Boolean).join(" ")}</p>
+    <p>{[howToFix(billing, details), dueNow(details), WILL_USE].filter(Boolean).join(" ")}</p>
     <div class="membership-actions"><AddCard urgent popup={popup} details={details} /><BillLinks billing={billing} details={details} /></div>
   </Highlight>
 );

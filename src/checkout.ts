@@ -19,12 +19,18 @@ type Started = { url: string } | { clientSecret: string; cards: PayCard[] } | { 
 /** A saved card to pay with, as public/pay.js shows it. */
 export type PayCard = { id: string; title: string } & Pick<Card, "brand" | "expires">;
 
-/** Those that can be used, newest first. None if Stripe can't say in time, because a new card will do. */
-async function cardsToPayWith(stripe: Stripe, customer: string): Promise<PayCard[]> {
-  const limit = startLimit();
+/** Those that can be used, newest first. */
+const cardsToPayWith = async (stripe: Stripe, customer: string): Promise<PayCard[]> =>
+  (await savedCards(stripe, customer)).filter((card) => !card.expired)
+    .map((card) => ({ id: card.id, title: titleOf(card), brand: card.brand, expires: card.expires }));
+
+/** How much longer the pop-up waits for those once it could open, in milliseconds. */
+const CARDS_PATIENCE = 1_000;
+
+/** Those, or none if Stripe can't say in time, because a new card will do. */
+async function orNone(cards: Promise<PayCard[]>, customer: string): Promise<PayCard[]> {
   try {
-    return (await limit(() => savedCards(stripe, customer))).filter((card) => !card.expired)
-      .map((card) => ({ id: card.id, title: titleOf(card), brand: card.brand, expires: card.expires }));
+    return await startLimit(CARDS_PATIENCE)(() => cards);
   } catch (error) {
     console.error(`The saved cards of customer ${customer} couldn't be read, so they weren't offered:`, errorForLog(error));
     return [];
@@ -40,9 +46,10 @@ export const offerTerms = (country: CountryCode, trial: boolean): string =>
 
 /**
  * Makes a payment page for the plan at the price that was shown. Gives its secret, to open it in the pop-up with their
- * saved cards, or its address at Stripe. The order of the steps is there to stop someone paying twice, whatever other clicks do meanwhile: a
- * page is only given out once every other payment page Stripe has listed is closed, or was for a subscription that is over.
- * A page made after that list was read is found by the click that made it, which lists them after making its own.
+ * saved cards, or its address at Stripe. The order of the steps is there to stop someone paying twice, whatever other
+ * clicks do meanwhile: a page is only given out once every other payment page Stripe has listed is closed, or was for a
+ * subscription that is over. A page made after that list was read is found by the click that made it, which lists them
+ * after making its own.
  */
 export async function startCheckout(
   env: Env, user: User,
@@ -64,6 +71,7 @@ export async function startCheckout(
     // click finds the same customer from then on, it's like any two clicks at once, which the check after making a page is for.
     // On its own page, Stripe shows them itself.
     const cards = isNew || !o.inPage ? Promise.resolve([]) : cardsToPayWith(stripe, id);
+    cards.catch(() => {}); // Only matters once a page is ready, like the price above.
     const [syncing, listing] = await askTogether(
       isNew ? Promise.resolve(null) : sync(), isNew ? Promise.resolve([]) : openSessions(stripe, id), pricing,
     );
@@ -164,7 +172,7 @@ export async function startCheckout(
       // Stripe's list may leave the secret out. The answer to making this one had it.
       const known = kept.client_secret ? kept : kept.id === session.id ? session : null;
       const { client_secret: clientSecret } = known ?? await stripe.checkout.sessions.retrieve(kept.id);
-      if (clientSecret) return { clientSecret, cards: await cards };
+      if (clientSecret) return { clientSecret, cards: await orNone(cards, id) };
     }
     console.error(`Checkout ${session.id} for customer ${id} has no page to send them to`);
     return { problem: "failed" };

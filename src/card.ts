@@ -100,14 +100,18 @@ async function closeOlder(stripe: Stripe, customer: string, { id, created }: Str
   }
 }
 
+/** How long Stripe gets for each of the two questions below. Together, well under the 15 seconds that public/pay.js waits. */
+const NOTE_PATIENCE = 4_000;
+
 /**
  * Notes with the session whether they ticked the box to save the card they are about to enter on it. False if that isn't
- * certain, and then the card mustn't be sent. Stripe only takes this answer itself when someone buys.
+ * certain, and then the card mustn't be sent, nor another answer: this one could still arrive after it. So it's tried only
+ * once. Stripe only takes this answer itself when someone buys.
  */
 export async function agreeToSave(env: Env, user: User, sessionId: string, save: boolean): Promise<boolean> {
   if (!SESSION_ID.test(sessionId)) return false;
   try {
-    const stripe = stripeFor(env, RETRIES);
+    const stripe = stripeFor(env, 0, NOTE_PATIENCE);
     const [finding, reading] = await askTogether(findSession(stripe, sessionId), getBilling(env, user.id));
     const session = await finding, stored = await reading;
     if (!session || !stored || !isTheirs(session, user, stored) || session.mode !== "setup" || session.status !== "open") return false;
@@ -144,17 +148,17 @@ export async function finishCardChange(env: Env, user: User, sessionId: string):
     if (!session || !stored || !isTheirs(session, user, stored) || session.mode !== "setup") return "unknown";
     if (session.status !== "complete") return "open";
     const customer = stored.stripeCustomerId;
-    const [correcting, checking] = await askTogether(keepToTheirChoice(stripe, session), hasChosenSince(stripe, customer, session));
+    const [correcting, syncing] = await askTogether(keepToTheirChoice(stripe, session), syncCustomer(env, customer, RETRIES));
     // The webhook does this too, and is sent again until it works.
     await correcting.catch((error) => logFor(customer, `Whether to offer the card of ${sessionId} again couldn't be corrected`, error));
-    if (await checking) return "replaced";
-
-    const synced = await syncCustomer(env, customer, RETRIES);
+    const synced = await syncing;
     const subscription = synced?.billing.stripeSubscriptionId;
     if (!subscription || !isLive(synced.billing.status)) return "open";
     const card = cardFrom(session);
     if (!card) throw new Error("it's complete, but has no card");
 
+    // Last, because they may be choosing a saved card in another tab right now.
+    if (await hasChosenSince(stripe, customer, session)) return "replaced";
     // The answer about saving the card is beside the bills, and isn't one.
     const { [SAVE]: _, ...shown } = session.metadata ?? {};
     const result = await putToUse(stripe, { customer, subscription, card: card.id, shown });
@@ -167,8 +171,8 @@ export async function finishCardChange(env: Env, user: User, sessionId: string):
 }
 
 /**
- * Where a customer in Stripe says when the newest card page was made that there was when they last chose a saved card. In
- * Stripe's time, so that no two clocks are compared.
+ * Where a customer in Stripe says when the newest card page was made that had been finished by the time they last chose a
+ * saved card. In Stripe's time, so that no two clocks are compared.
  */
 const CHOSEN_AFTER = "card_chosen_after";
 
@@ -193,7 +197,7 @@ const CARD_ID = /^pm_\w{1,250}$/;
  * - failed: nothing was changed.
  */
 export async function useCard(
-  env: Env, user: User, o: { card: string; owed: string; later: (work: Promise<void>) => void },
+  env: Env, user: User, o: { card: string; owed: string },
 ): Promise<PutToUse | "changed" | "unusable" | "failed"> {
   if (!CARD_ID.test(o.card)) return "unusable";
   const stripe = stripeFor(env, RETRIES);
@@ -215,12 +219,12 @@ export async function useCard(
       return bills.length === 0 && now.cardId === card.id ? "done" : "changed";
     }
 
-    // First, because afterwards it could be too late to stop an old link from undoing this.
-    const pages = (await listing).data.filter((s) => s.mode === "setup" && s.status !== "expired");
-    if (pages.length > 0) {
-      await stripe.customers.update(customer, { metadata: { [CHOSEN_AFTER]: Math.max(...pages.map((s) => s.created)) } });
-      // A card entered on one of these would now be ignored.
-      o.later(expireAll(stripe, pages.filter((s) => s.status === "open")).then(() => {}));
+    // Both first, because afterwards it could be too late to stop an old link from undoing this. A page that can still be
+    // used mustn't be left behind, because its card would be ignored. One that was used just now is the later choice.
+    const pages = (await listing).data.filter((s) => s.mode === "setup"), finished = pages.filter((s) => s.status === "complete");
+    if (!(await expireAll(stripe, pages.filter((s) => s.status === "open")))) return "failed";
+    if (finished.length > 0) {
+      await stripe.customers.update(customer, { metadata: { [CHOSEN_AFTER]: Math.max(...finished.map((s) => s.created)) } });
     }
   } catch (error) {
     logFor(customer, "The card wasn't changed, because what it depends on couldn't be read or saved", error);
@@ -253,17 +257,12 @@ export async function removeCard(env: Env, user: User, id: string): Promise<Card
   try {
     customer = (await getBilling(env, user.id))?.stripeCustomerId;
     if (!customer) return "nothing";
-    const [syncing, reading, asking] = await askTogether(
-      syncCustomer(env, customer, RETRIES), cardsOf(stripe, customer), stripe.customers.retrieve(customer),
-    );
-    const synced = await syncing, cards = await reading, owner = await asking;
-    if (!synced || owner.deleted) return "nothing";
+    const cards = await cardsOf(stripe, customer);
     card = cards.find((c) => c.id === id);
     if (!card) return await wasRemoved(stripe, id);
     copies = cards.filter((c) => isSameCard(c, card!));
-    const { default_payment_method: usual } = owner.invoice_settings;
-    // Each is paid with its own card, or else the customer's.
-    const used = synced.subscriptions.map((s) => s.cardId ?? (usual && idOf(usual)));
+    // Last, because they may be putting it to use in another tab right now.
+    const used = await cardsInUse(stripe, customer);
     if (copies.some((c) => used.includes(c.id))) return "in-use";
     if (!isSaved(card)) return "nothing";
   } catch (error) {
@@ -273,6 +272,18 @@ export async function removeCard(env: Env, user: User, id: string): Promise<Card
   const results = await Promise.all(copies.map((c) => detach(stripe, customer!, c.id)));
   if (results.every((result) => result === "gone")) return { removed: tagFor(card) };
   return results.every((result) => result === "refused") ? "failed" : "unknown";
+}
+
+/** The IDs of the cards that live subscriptions are paid with: each its own, or else the customer's. */
+async function cardsInUse(stripe: Stripe, customer: string): Promise<string[]> {
+  const [{ data }, owner] = await Promise.all([
+    stripe.subscriptions.list({ customer, status: "all", limit: 100 }), stripe.customers.retrieve(customer),
+  ]);
+  const usual = owner.deleted ? null : owner.invoice_settings.default_payment_method;
+  return data.filter((s) => isLive(s.status)).flatMap((s) => {
+    const card = s.default_payment_method ?? usual;
+    return card ? idOf(card) : [];
+  });
 }
 
 const tagFor = (card: Stripe.PaymentMethod): string => tagOf(describeCard(card)!);

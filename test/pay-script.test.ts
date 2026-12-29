@@ -39,7 +39,7 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 const CLOSED = { opened: false, canPay: false };
 /** What the page says if Stripe doesn't say what went wrong. */
 const USUAL_PROBLEM = "Something went wrong.";
-const EXPIRED_WORDS = "This form has expired.", UNSAVED = "Not saved, so untick it.", STILL_SAVED = "Not taken out, so start over.";
+const EXPIRED_WORDS = "This form has expired.", UNSURE = "Not sure, so try again.", FIXED = "Too late, so start over.";
 const WAITING = "pay-waiting";
 
 /** Browsers ignore a press on a button that is disabled. */
@@ -183,7 +183,7 @@ async function load({ address = "https://llama.test/premium", script = "loads", 
     Object.assign(page.form, { action: "https://llama.test/account/card", elements: {} });
     page.summaries.length = 0;
     for (const name of ["pick", "new", "last", "saved"]) delete page.parts[name];
-    Object.assign(page.popup.dataset, { payAgree: "/account/card/agree", payUnsaved: UNSAVED, payStillSaved: STILL_SAVED });
+    Object.assign(page.popup.dataset, { payAgree: "/account/card/agree", payUnsure: UNSURE, payFixed: FIXED });
   }
   for (const name of ["document", "location", "history"] as const) vi.stubGlobal(name, page[name]);
   vi.resetModules();
@@ -1251,11 +1251,34 @@ describe("saved cards", () => {
     expect(stripe.confirm.mock.calls).toEqual([[{ expressCheckoutConfirmEvent: event }]]);
   });
 
-  it.each([["say that they failed", 0], ["take too long", 15_000]])("lead to Stripe's page if the card fields %s, as without any", async (how, wait) => {
+  it.each([["say that they failed", 0], ["take too long", 15_000]])("stay if the card fields %s, and only a new card leads to Stripe's page", async (how, wait) => {
+    const fail = async () => {
+      if (how.startsWith("say")) stripe.cards.at(-1).emit("loaderror", { error: { message: "No" } });
+      await vi.advanceTimersByTimeAsync(wait);
+    };
     await openList();
-    if (how.startsWith("say")) stripe.cards[0].emit("loaderror", { error: { message: "No" } });
-    await vi.advanceTimersByTimeAsync(wait);
-    await expectStripesPage();
+    await fail();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(page.form.submit).not.toHaveBeenCalled();
+    expect(page.shows()).toMatchObject({ outline: false, form: true });
+    declines();
+    await confirm();
+    expect(says()).toBe("Your card has been declined.");
+    useSaved(1);
+    await confirm();
+    expect(stripe.confirm.mock.calls).toEqual([[{ paymentMethod: "pm_visa" }], [{ paymentMethod: "pm_other" }]]);
+  });
+
+  it.each([["say that they failed", 0], ["take too long", 15_000]])("don't matter if a new card is chosen and the card fields %s, before or after that", async (how, wait) => {
+    for (const early of [true, false]) {
+      await load();
+      await openList();
+      if (early) useNew();
+      if (how.startsWith("say")) stripe.cards.at(-1).emit("loaderror", { error: { message: "No" } });
+      await vi.advanceTimersByTimeAsync(wait);
+      if (!early) useNew();
+      await expectStripesPage();
+    }
   });
 
   it("aren't cut off by that while paying, and lead there afterwards only if a new card is wanted", async () => {
@@ -1388,33 +1411,52 @@ describe("adding a card", () => {
   it.each<[string, () => Promise<Response>]>([
     ["fails", fails], ["is lost", lost], ["is refused", async () => Response.json({}, { status: 409 })],
     ["leads somewhere else", async () => Response.json({ redirect: "/login" })], ["says the opposite", async () => Response.json({ save: false })],
-  ])("confirms nothing if that %s, and says so until the box changes", async (_, reply) => {
+  ])("confirms nothing if that %s, and then only takes the same answer, because a late one could still undo another", async (_, reply) => {
     replies = [reply];
     await openForm();
     page.parts.save.press();
     await confirm();
     expect(stripe.confirm).not.toHaveBeenCalled();
-    expect(says()).toBe(UNSAVED);
+    expect(says()).toBe(UNSURE);
     expect(page.parts.confirm.disabled).toBe(false);
-    // It may have been noted, so taking it out is asked for too.
     page.parts.save.press(false);
     expect(says()).toBe(false);
     await confirm();
-    expect(noted()).toEqual(["session=cs_card&save=1", "session=cs_card&save="]);
-    expect(stripe.confirm).toHaveBeenCalledTimes(1);
-  });
-
-  it("never confirms if it can't be sure that it was taken out, and doesn't suggest to untick a box that isn't ticked", async () => {
-    replies = [lost, fails];
-    await openForm();
+    expect(says()).toBe(FIXED);
+    expect(stripe.confirm).not.toHaveBeenCalled();
     page.parts.save.press();
+    declines();
     await confirm();
+    expect(noted()).toEqual(["session=cs_card&save=1", "session=cs_card&save=1"]);
+    expect(stripe.confirm).toHaveBeenCalledTimes(1);
+    // Being sure now doesn't stop the first from arriving late.
     page.parts.save.press(false);
     await confirm();
-    expect(stripe.confirm).not.toHaveBeenCalled();
-    expect(says()).toBe(STILL_SAVED);
+    expect(says()).toBe(FIXED);
+    expect([noted().length, stripe.confirm.mock.calls.length]).toEqual([2, 1]);
+    // A new session has nothing on its way.
+    page.closing();
+    await openForm();
     await confirm();
-    expect(stripe.confirm).toHaveBeenCalledTimes(1);
+    expect(stripe.confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("does the same if it can't be sure that it was taken out", async () => {
+    await openForm();
+    page.parts.save.press();
+    declines();
+    await confirm();
+    replies = [lost];
+    page.parts.save.press(false);
+    await confirm();
+    expect(says()).toBe(UNSURE);
+    page.parts.save.press();
+    await confirm();
+    expect(says()).toBe(FIXED);
+    page.parts.save.press(false);
+    await confirm();
+    expect(stripe.confirm).toHaveBeenCalledTimes(2);
+    expect(noted()).toEqual(["session=cs_card&save=1", "session=cs_card&save=", "session=cs_card&save="]);
   });
 
   it("gives up on an answer that never comes", async () => {

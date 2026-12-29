@@ -26,7 +26,7 @@ const button = ({ owed = "", quiet = true, popup = true } = {}) => `${FORM}${pop
 const OWING = "Card changed, but a payment is still due.";
 const PARTLY = "Card changed and a payment made, but another is still due.";
 const REPLACED = "You've changed your card since then, so we left it as it is.";
-const AMOUNT_CHANGED = "What you owe has changed. Check it below, then change your card.";
+const AMOUNT_CHANGED = "What you owe has changed. Check it below, then choose your card again.";
 const NOTHING_OWED = "You don't owe anything now, so your card wasn't changed.";
 const NOT_CHANGED = "Your card wasn't changed. Try again in a minute.";
 const CHANGED = "Card changed.";
@@ -35,15 +35,15 @@ const DECLINED = "Card changed, but we couldn't charge it, so your payment is st
 const UNKNOWN = "We couldn't check if that went through. Check your card and plan in a minute, and try again if they're wrong.";
 const NOT_OPENED = "We couldn't open the card form. Try again in a minute.";
 /** What the highlighted area says after a failed payment, up to its buttons. */
-const failedFor = (amount: string) => `Premium We couldn't take your payment You owe ${amount} for your yearly plan. Change your card to pay it and keep Premium.`;
+const failedFor = (amount: string) => `Premium We couldn't take your payment You owe ${amount} for your yearly plan. Add a new card to pay it and keep Premium.`;
 const FAILED = failedFor("A$59");
 /** The same if there's no bill to pay, or it can't be read. */
-const FAILED_NO_BILL = "Premium We couldn't take your payment Change your card to keep Premium. You won't be charged when you change it.";
-const FAILED_UNREAD = "Premium We couldn't take your payment Change your card to keep Premium."
-  + " We can't check what you owe right now, so you won't be charged when you change it.";
+const FAILED_NO_BILL = "Premium We couldn't take your payment Add a new card to keep Premium. You won't be charged when you do.";
+const FAILED_UNREAD = "Premium We couldn't take your payment Add a new card to keep Premium."
+  + " We can't check what you owe right now, so you won't be charged when you do.";
 const CARRIES_ON = "Premium Yearly plan Your next payment is A$59 on 5 January 2028. Switch to monthly";
 /** What the page says the new card will be charged, for a member whose plan is paid up. */
-const owes = (amount: string) => `You owe ${amount}. Change your card to pay it.`;
+const owes = (amount: string) => `You owe ${amount}. Add a new card to pay it.`;
 const [CARD_CHANGED, CARD_PAID, CARD_DECLINED, CARD_UNKNOWN, CARD_NOT_OPENED, CARD_PARTLY, CARD_REPLACED, CARD_AMOUNT_CHANGED] =
   ["changed", "paid", "declined", "unknown", "not-opened", "partly-paid", "replaced", "amount-changed"].map((how) => `/account?change=card-${how}`);
 
@@ -837,7 +837,7 @@ describe("the Account page", () => {
     // On the page too, for people without JavaScript.
     const failed = status === "past_due" || status === "unpaid";
     const says = (what: string, amount: string, pay: string) => (!failed ? owes(amount) : `You owe ${amount} for ${what}`
-      + `${status === "unpaid" ? `, so Premium is off. Change your card to pay ${pay} and get Premium back.` : `. Change your card to pay ${pay} and keep Premium.`}`);
+      + `${status === "unpaid" ? `, so Premium is off. Add a new card to pay ${pay} and get Premium back.` : `. Add a new card to pay ${pay} and keep Premium.`}`);
     expect(text).toContain(says("your yearly plan", "A$59", "it"));
     expect(payButton(html)).toBe("Add this card and pay A$59");
     // Link pays it too.

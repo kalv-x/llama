@@ -185,7 +185,7 @@ describe("what a subscriber sees", () => {
     const page = await visit("/account");
     expect(page.text).toBe(" Account mia@example.com Sign out"
       + " Premium Monthly plan Your next payment is A$12 on 29 January. Switch to yearly Save A$85 a year"
-      + " Payment cards Visa ending in 4242 Expires 12/27 In use Add a new card"
+      + " Payment cards Visa ending in 4242 Expires 12/27 In use Add a new card The card you add will be the one in use."
       + " Receipts No receipts yet."
       + ` ${STAY} `);
     expect(page.main).toContain('<h2>Monthly plan</h2>');
@@ -235,14 +235,14 @@ describe("what a subscriber sees", () => {
     expect(await membership(back)).toBe("Premium Premium ends on 5 January You won't be charged again. Keep Premium");
     // So nothing on the page may wonder whether they owe something.
     expect((await visit(back)).part("account-card")).toBe("Payment cards We can't show your cards right now."
-      + " Add a new card You can still add a card, and you won't be charged when you do.");
+      + " Add a new card You can still add a card. It will be the one in use, and you won't be charged when you add it.");
   });
 
   it.each(["/account", "/account?change=cancelled"])("cancelled, with an older bill that they still owe (%s)", async (path) => {
     owesOlder(stripe, await subscriber({ cancel_at: IN_A_WEEK }));
     expect(await membership(path)).toBe("Premium Premium ends on 5 January Keep Premium");
     const page = await visit(path);
-    expect(page.part("account-card")).toContain("You owe A$59. Change your card to pay it.");
+    expect(page.part("account-card")).toContain("You owe A$59. Add a new card to pay it.");
     expect(page.text).not.toContain("won't be charged");
   });
 
@@ -359,7 +359,7 @@ describe("what a subscriber sees", () => {
 
     it.each<[string, Record<string, unknown>, string]>([
       ["cancelled", { cancel_at: IN_A_WEEK }, "Premium Premium ends on 5 January Keep Premium"],
-      ["with a failed payment", { status: "past_due" }, "Premium We couldn't take your payment Change your card to keep Premium."],
+      ["with a failed payment", { status: "past_due" }, "Premium We couldn't take your payment Add a new card to keep Premium."],
     ])("shows someone %s what was saved, after 5 seconds in all", async (_, o, expected) => {
       const { id } = await subscriber(o);
       const { opened, loading, arrive } = await openSlowly("/account");
@@ -443,21 +443,21 @@ describe("what a subscriber sees", () => {
     }
 
     it.each([
-      ["past_due", "You owe A$59 for your yearly plan. Change your card to pay it and keep Premium."],
-      ["unpaid", "You owe A$59 for your yearly plan, so Premium is off. Change your card to pay it and get Premium back."],
+      ["past_due", "You owe A$59 for your yearly plan. Add a new card to pay it and keep Premium."],
+      ["unpaid", "You owe A$59 for your yearly plan, so Premium is off. Add a new card to pay it and get Premium back."],
     ])("with one bill (%s)", async (status, expected) => {
       bill(await subscriber({ status }));
-      expect(await failed()).toBe(`Premium We couldn't take your payment ${expected} Add a new card Approve or pay this bill`);
+      expect(await failed()).toBe(`Premium We couldn't take your payment ${expected} The card you add will be the one in use. Add a new card Approve or pay this bill`);
     });
 
     it.each([
-      ["past_due", "You owe A$71.50 for 2 payments. Change your card to pay them and keep Premium."],
-      ["unpaid", "You owe A$71.50 for 2 payments, so Premium is off. Change your card to pay them and get Premium back."],
+      ["past_due", "You owe A$71.50 for 2 payments. Add a new card to pay them and keep Premium."],
+      ["unpaid", "You owe A$71.50 for 2 payments, so Premium is off. Add a new card to pay them and get Premium back."],
     ])("with several (%s)", async (status, expected) => {
       const subscription = await subscriber({ status });
       bill(subscription);
       bill(subscription, 1250);
-      expect(await failed()).toMatch(new RegExp(`^Premium We couldn't take your payments ${expected.replaceAll("$", "\\$")} Add a new card`
+      expect(await failed()).toMatch(new RegExp(`^Premium We couldn't take your payments ${expected.replaceAll("$", "\\$")} The card you add will be the one in use\\. Add a new card`
         + "( Approve or pay the A\\$(59|12\\.50) bill from 29 December){2}$"));
     });
 
@@ -465,29 +465,29 @@ describe("what a subscriber sees", () => {
       bill(await subscriber({ status: "past_due" }));
       await editBilling({ plan: null });
       stripe.fail("/v1/subscriptions", 500);
-      expect(await failed()).toContain("You owe A$59 for your plan. Change your card to pay it and keep Premium.");
+      expect(await failed()).toContain("You owe A$59 for your plan. Add a new card to pay it and keep Premium.");
     });
 
     it.each([
-      ["past_due", "Change your card to keep Premium. You won't be charged when you change it."],
+      ["past_due", "Add a new card to keep Premium. You won't be charged when you do."],
       ["unpaid", "Premium is off, and there's no bill to pay. To get it back, cancel Premium below, then subscribe again."],
     ])("with no bill to pay (%s)", async (status, expected) => {
       for (const cancel_at of [null, IN_A_WEEK]) {
         await resetDb();
         ({ user, cookie } = await signIn());
         await subscriber({ status, cancel_at });
-        expect(await failed()).toBe(`Premium We couldn't take your payment ${expected} Add a new card`);
+        expect(await failed()).toBe(`Premium We couldn't take your payment ${expected} The card you add will be the one in use. Add a new card`);
       }
     });
 
     it.each([
-      ["past_due", "Change your card to keep Premium. We can't check what you owe right now, so you won't be charged when you change it."],
+      ["past_due", "Add a new card to keep Premium. We can't check what you owe right now, so you won't be charged when you do."],
       // Nothing about a new card, because one that isn't charged doesn't bring it back.
       ["unpaid", "Premium is off. We can't check what you owe right now. Try again in a minute."],
     ])("when what they owe can't be read (%s)", async (status, expected) => {
       bill(await subscriber({ status }));
       stripe.fail("/v1/invoices", 500);
-      expect(await failed()).toBe(`Premium We couldn't take your payment ${expected} Add a new card`);
+      expect(await failed()).toBe(`Premium We couldn't take your payment ${expected} The card you add will be the one in use. Add a new card`);
     });
   });
 
@@ -649,7 +649,7 @@ describe("what a subscriber sees", () => {
       ["Stripe still calls it a trial", { status: "trialing" }, `Yearly plan ${due} You can switch plan once it goes through.`],
       ["it's cancelled since", { cancel_at_period_end: true }, `Premium ends on 5 January 2028 ${due} Keep Premium`],
       ["an earlier payment failed too", { status: "past_due" },
-        `We couldn't take your payment Change your card to keep Premium. ${due} Add a new card`],
+        `We couldn't take your payment Add a new card to keep Premium. ${due} The card you add will be the one in use. Add a new card`],
     ])("says that it's due now: %s", async (_, o, expected) => {
       stripe.addDraft(await subscriber(o), 5900);
       const page = await visit("/account");
@@ -685,7 +685,7 @@ describe("what a subscriber sees", () => {
     await subscriber({ status: "paused" });
     expect(await membership()).toBe("Premium Premium is paused Your yearly plan is on hold, so you can't use Premium features.");
     const page = await visit("/account");
-    expect(page.part("account-card")).toBe("Payment cards There's no card on your account. Add a new card");
+    expect(page.part("account-card")).toBe("Payment cards There's no card on your account. Add a new card The card you add will be the one in use.");
     expect(page.part("account-cancel")).toBe(STAY);
     expect(page.text).not.toMatch(/payment|charge|get it back|keep Premium/);
   });

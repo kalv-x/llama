@@ -17,10 +17,10 @@ export type Limit = <T>(ask: () => Promise<T>) => Promise<T>;
  * Starts the clock. Everything that's given the same limit shares its time, so a page can't add up several waits. An
  * answer that comes too late is ignored, even if it's an error.
  */
-export function startLimit(): Limit {
-  const ends = Date.now() + PATIENCE;
+export function startLimit(patience = PATIENCE): Limit {
+  const ends = Date.now() + patience;
   return async (ask) => {
-    const tooLong = () => new Error(`Stripe took over ${PATIENCE / 1000} seconds`), left = ends - Date.now();
+    const tooLong = () => new Error(`Stripe took over ${patience / 1000} second${patience === 1000 ? "" : "s"}`), left = ends - Date.now();
     if (left <= 0) throw tooLong();
     let timer: ReturnType<typeof setTimeout>;
     try {
@@ -464,7 +464,9 @@ async function readDetails(
     };
   });
   return {
-    card: method && describeCard(method), saved: savedAmong(cards, method), paymentsPaused, billDue: due.length > 0, owing: owingIn(invoices), dueNow, owed, receipts: receipts.sort((a, b) => b.date - a.date).slice(0, MOST_RECEIPTS),
+    card: method && describeCard(method), saved: savedAmong(cards, method),
+    paymentsPaused, billDue: due.length > 0, owing: owingIn(invoices), dueNow, owed,
+    receipts: receipts.sort((a, b) => b.date - a.date).slice(0, MOST_RECEIPTS),
     // Stripe only takes it off a draft once that is finished, so what will be left for the next bill isn't known yet.
     balance: drafts.some((invoice) => invoice.total > 0) ? null : balance,
   };

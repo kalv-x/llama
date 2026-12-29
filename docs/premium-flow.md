@@ -69,14 +69,14 @@ flowchart TD
 In code: `public/pay.js`. Stripe provides the card fields, and Llama provides the button and all the wording.
 
 - **Card comes first.** Link, Apple Pay and Google Pay are separate buttons below it, shown only where they work. Nobody's card is saved to Link unless they choose Link.
-- **Saved cards are listed first,** with the newest chosen, then "Use a new card". A saved card can be used before the card fields have loaded. If they fail to load, the pop-up still gives way to Stripe's own page, which lists saved cards itself.
+- **Saved cards are listed first,** with the newest chosen, then "Use a new card". A saved card can be used before the card fields have loaded, or if they never do. Only choosing "Use a new card" then leads to Stripe's own page.
 - **A new card is only saved if they tick the box.** It's never ticked for them, and says nothing about Link, Apple Pay or Google Pay.
 - **It opens in about 2 seconds** when buying and 1.3 when adding a card (it was nearly 3, and 2.3). Llama starts as soon as someone reaches the button.
 - **If the form has expired,** it says "This form has expired. Close it and start again." This happens if another tab opened a newer one, or it was left for a day.
 
 ```mermaid
 flowchart TD
-    O["Pop-up opens with the price<br/>and an outline of the form"] --> T{"Card fields loaded<br/>within 15 seconds?"}
+    O["Pop-up opens with the price<br/>and an outline of the form"] --> T{"Card fields loaded within 15 seconds,<br/>or a saved card chosen?"}
     T -- No --> H["Close it for good, then use<br/>Stripe's own payment page"]
     T -- Yes --> D["They enter a card, or keep<br/>a saved one chosen"]
     D --> CL{"Closed first?"}
@@ -285,7 +285,7 @@ flowchart TD
     T1 -- "The answer goes to Stripe<br/>with the payment" --> K["Stripe keeps the card and the answer"]
     AD["Account: Add a new card"] --> T2{"Box ticked?"}
     T2 -- Yes --> NT["Llama notes it with<br/>the session first"]
-    NT -- "Can't confirm it" --> ST["Nothing is sent. Try again,<br/>or untick the box"]
+    NT -- "Can't confirm it" --> ST["Nothing is sent. Try again with the<br/>same choice, or start over"]
     NT -- Noted --> K2["Stripe marks every card added<br/>here as one to offer again"]
     T2 -- No --> K2
     K2 --> FX["Llama takes that back unless the box was ticked:<br/>when they return, and from the webhook"]
@@ -345,7 +345,9 @@ The amount is Stripe's own figure for the next charge, so credit and a waiting s
 | Card added, then the browser is closed before coming back | The card isn't used, and Stripe's update stops it from being offered again unless they ticked the box | Built |
 | Removing the card in use, or a copy of it | Refused, because Stripe wouldn't | Built |
 | "Use this card" or "Remove" pressed twice | Charged once at most, and both say it worked | Built |
-| Saved cards can't be read when buying | The pop-up opens without them | Built |
+| Saved cards can't be read when buying | The pop-up waits a second for them at most, then opens without them | Built |
+| An old card link is opened while a saved card is being chosen | The saved card stays | Built |
+| A slow "save this card" arrives after they change their mind | It can't: once it's unsure, that form only takes the same answer | Built |
 | An older bill is still unpaid when they cancel | Premium ends today, so it can't be charged later. The page says so first | Built |
 | A bill's emailed link is opened after Premium has ended | The bill was voided, so it can't be paid. If someone paid just before that, the owner is told to refund them | Built |
 | The owner sets a later end date in Stripe | Account shows the next payment and the end date, and Cancel still works | Built |

@@ -17,6 +17,9 @@ const SESSIONS = "/v1/checkout/sessions", METHODS = "/v1/payment_methods", LIST 
 const USE = "/account/card/use", REMOVE = "/account/card/remove", AGREE = "/account/card/agree";
 const ADD_FORM = '<form method="post" action="/account/card"';
 const says = (how: string) => `/account?change=card-${how}`;
+/** What is said beside the button to add a card, for people who never see the pop-up. */
+const WILL_USE = "The card you add will be the one in use.";
+const ADD_UNREAD = "You can still add a card. It will be the one in use, and you won't be charged when you add it.";
 const UNCHANGED = "/account?change=unchanged";
 
 let stripe: FakeStripe;
@@ -129,7 +132,7 @@ describe("the Account page", () => {
     const saved = mastercard();
     const page = await visit();
     expect(page.part("account-card")).toBe("Payment cards Visa ending in 4242 Expires 12/27 In use"
-      + " Mastercard ending in 4444 Expires 12/30 Remove Mastercard ending in 4444 Use this card, Mastercard ending in 4444 Add a new card");
+      + " Mastercard ending in 4444 Expires 12/30 Remove Mastercard ending in 4444 Use this card, Mastercard ending in 4444 Add a new card " + WILL_USE);
     // Plain forms, which work without JavaScript.
     expect(page.main).toContain(`<form method="post" action="${REMOVE}"><input type="hidden" name="card" value="${saved.id}"/>`);
     expect(page.hidden(`<form method="post" action="${USE}"`)).toEqual({ card: saved.id, owed: "" });
@@ -140,14 +143,14 @@ describe("the Account page", () => {
     const { subscription } = await member();
     visa();
     const newest = visa();
-    expect(await cardPart()).toBe("Payment cards Visa ending in 4242 Expires 12/27 In use Add a new card");
+    expect(await cardPart()).toBe("Payment cards Visa ending in 4242 Expires 12/27 In use Add a new card " + WILL_USE);
     subscription.default_payment_method = newest.id;
-    expect(await cardPart()).toBe("Payment cards Visa ending in 4242 Expires 12/27 In use Add a new card");
+    expect(await cardPart()).toBe("Payment cards Visa ending in 4242 Expires 12/27 In use Add a new card " + WILL_USE);
   });
 
   it("no longer lists a card that wasn't saved, once another is used", async () => {
     const { inUse } = await member(), saved = mastercard();
-    expect(await cardPart(await use(saved))).toBe("Payment cards Mastercard ending in 4444 Expires 12/30 In use Add a new card");
+    expect(await cardPart(await use(saved))).toBe("Payment cards Mastercard ending in 4444 Expires 12/30 In use Add a new card " + WILL_USE);
     inUse.allow_redisplay = "always";
     expect(await cardPart()).toContain("Visa ending in 4242 Expires 12/27 Remove");
   });
@@ -166,8 +169,21 @@ describe("the Account page", () => {
     const page = await visit();
     expect(page.part("account-card")).toContain("Use this card and pay A$12, Mastercard ending in 4444");
     expect(page.hidden(`<form method="post" action="${USE}"`).owed).toBe(`${bill.id}.1200`);
+    // Beside the button to add one too, because without JavaScript nothing else says it.
+    const plan = status === "active" ? "" : " for your yearly plan";
+    expect(page.text).toContain(`You owe A$12${plan}${status === "unpaid" ? ", so Premium is off" : ""}. Add a new card or use a saved one to pay it`);
+    expect(page.text).toContain(WILL_USE);
     openBill(subscription, 5900);
     expect(await cardPart()).toContain("Use this card and pay A$71, ");
+  });
+
+  it("only speaks of using a saved card if there's one that can be", async () => {
+    const { subscription } = await member();
+    openBill(subscription);
+    mastercard({ card: { exp_month: 11, exp_year: 2026 } });
+    expect(await cardPart()).toContain(`You owe A$12. Add a new card to pay it. ${WILL_USE}`);
+    visa({ last4: "1881" });
+    expect(await cardPart()).toContain(`You owe A$12. Add a new card or use a saved one to pay it. ${WILL_USE}`);
   });
 
   it.each([{ status: "canceled" }, null])("still lists saved cards without a membership, only to remove them (%o)", async (o) => {
@@ -186,7 +202,7 @@ describe("the Account page", () => {
     stripe.fail(path === `${LIST}/sub` ? `${LIST}/${subscription.id}` : path, 500);
     const page = await visit();
     expect(page.part("account-card")).toBe("Payment cards We can't show your cards right now."
-      + " Add a new card You can still add a card, and you won't be charged when you do.");
+      + ` Add a new card ${ADD_UNREAD}`);
     expect(page.main).not.toMatch(/card\/(use|remove)/);
     expectLogged(customer().id, "StripeAPIError 500");
   });
@@ -351,8 +367,29 @@ describe("Use this card", () => {
     await member();
     const saved = mastercard(), left = await startAdding();
     vi.setSystemTime(NOW + 60_000);
-    expect(await use(saved)).toBe(says("changed"));
+    const closing = stripe.holdNextRequest(`POST ${SESSIONS}/${left.id}/expire`), pressed = use(saved);
+    await closing.sent;
+    // Nothing has changed yet, or says that its card would be ignored.
+    expect(writes()).toEqual([]);
+    closing.arrive();
+    expect(await pressed).toBe(says("changed"));
     expect(left.status).toBe("expired");
+  });
+
+  it.each(["can't be closed", "is finished at that moment"])("changes nothing if one %s, so that its card can still be used", async (how) => {
+    const { subscription, inUse } = await member(), saved = mastercard(), left = await startAdding();
+    const route = `POST ${SESSIONS}/${left.id}/expire`;
+    if (how === "can't be closed") stripe.fail(route, 500, 2);
+    const closing = stripe.holdNextRequest(route), pressed = use(saved);
+    await closing.sent;
+    const card = how === "can't be closed" ? null : stripe.enterCard(left, "5555");
+    closing.arrive();
+    expect(await pressed).toBe(says("not-changed"));
+    expect(subscription.default_payment_method).toBe(inUse.id);
+    expect(customer().metadata).toEqual({ user_id: user.id });
+    if (!card) stripe.enterCard(left, "5555");
+    expect(await comeBack(left)).toBe(says("changed"));
+    expect(subscription.default_payment_method).not.toBe(inUse.id);
   });
 });
 
@@ -387,6 +424,17 @@ describe("an old address of a finished card page", () => {
     const next = await startAdding(), card = stripe.enterCard(next, "6666");
     expect(await comeBack(next)).toBe(says("changed"));
     expect(subscription.default_payment_method).toBe(card.id);
+  });
+
+  it("doesn't bring its card back if a saved one is chosen while it's being finished", async () => {
+    const { subscription } = await member({ status: "past_due" }), saved = mastercard(), bill = openBill(subscription), session = await startAdding();
+    stripe.enterCard(session, "5555");
+    const synced = stripe.holdNextAnswer(`GET ${LIST}`), finishing = comeBack(session);
+    await synced.answered;
+    expect((await post(USE, { card: saved.id, owed: `${bill.id}.1200` }, { cookie })).headers.get("location")).toBe(says("paid"));
+    synced.arrive();
+    expect(await finishing).toBe(says("replaced"));
+    expect([subscription.default_payment_method, customer().invoice_settings.default_payment_method]).toEqual([saved.id, saved.id]);
   });
 
   it("changes nothing if it can't be told, or if that couldn't be noted beforehand", async () => {
@@ -461,6 +509,17 @@ describe("Remove", () => {
     await visit();
     subscription.default_payment_method = saved.id;
     expect(await remove(saved)).toBe(says("in-use"));
+  });
+
+  it("asks just before it removes one, in case it's being put to use meanwhile", async () => {
+    const { subscription } = await member(), saved = mastercard();
+    const listed = stripe.holdNextAnswer(`GET ${METHODS}`), removing = remove(saved);
+    await listed.answered;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    subscription.default_payment_method = saved.id;
+    listed.arrive();
+    expect(await removing).toBe(says("in-use"));
+    expect(saved.customer).toBe(customer().id);
   });
 
   it("works without a membership", async () => {
@@ -563,6 +622,28 @@ describe("agreeing to save a card that is being added", () => {
     const session = await startAdding();
     expect((await agree(session, "1", { env: breakIt() })).status).toBe(409);
     expectLogged(session.id);
+  });
+});
+
+describe("an answer about saving that Stripe is slow to take", () => {
+  it("is given up on after one try, long before the pop-up gives up on Llama", async () => {
+    await member();
+    const session = await startAdding(), route = `${SESSIONS}/${session.id}`;
+    stripe.calls.length = 0;
+    stripe.fail(`POST ${route}`, 500);
+    expect((await agree(session)).status).toBe(409);
+    expect(writes()).toHaveLength(1);
+
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: NOW });
+    for (const method of ["GET", "POST"]) {
+      const held = stripe.holdNextRequest(`${method} ${route}`);
+      let status: number | undefined;
+      const asking = agree(session).then((response) => void (status = response.status));
+      await held.sent;
+      await vi.advanceTimersByTimeAsync(4_000);
+      await asking;
+      expect(status).toBe(409);
+    }
   });
 });
 
@@ -717,20 +798,23 @@ describe("buying", () => {
     expectLogged(customer().id, "StripeAPIError 500");
   });
 
-  it("doesn't wait for them for more than 5 seconds", async () => {
+  it.each([[500, 1], [1_100, 0]])("waits a second at most for them once the page is ready (they take %s ms more)", async (wait, count) => {
     await visitor();
+    visa();
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: NOW });
     const slow = stripe.holdNextAnswer(`GET ${METHODS}`);
     let answer: Obj[] | undefined;
     const buying = cards().then((found) => void (answer = found));
     await slow.answered;
     await vi.waitFor(() => expect(stripe.calls.filter((c) => c.path === LIST)).toHaveLength(2));
-    await vi.advanceTimersByTimeAsync(4_000);
+    await vi.advanceTimersByTimeAsync(300);
     expect(answer).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(wait - 300);
+    if (count) slow.arrive();
     await buying;
-    expect(answer).toEqual([]);
+    expect(answer).toHaveLength(count);
     slow.arrive();
+    if (!count) expectLogged(customer().id);
   });
 
   it("asks for none on Stripe's own page, which shows them itself, or for someone who has never bought", async () => {
@@ -772,13 +856,14 @@ describe("the pop-ups", () => {
     const account = popupOf((await visit()).html);
     expect(account).not.toMatch(/data-pay-(pick|new|logo)/);
     expect(account).toContain('data-pay-agree="/account/card/agree"');
-    expect(account).toContain('data-pay-unsaved="We couldn\'t save that choice. Try again, or untick the box."');
-    expect(account).toContain('data-pay-still-saved="We couldn\'t save that choice. Try again, or close this and start over."');
+    expect(account).toContain('data-pay-unsure="We couldn\'t check if your choice about saving this card went through. Try again, or close this and start over."');
+    expect(account).toContain('data-pay-fixed="We can\'t change your choice about saving this card now. Close this and start over."');
   });
 });
 
 it("the privacy page says who keeps saved cards, and for how long", async () => {
   expect((await visit("/privacy")).text).toContain("If you save a card, Stripe keeps it, not Llama, until you remove it on your Account page.");
+  expect((await visit("/privacy")).text).toContain("A card you don't save stays with Stripe as part of your payment records, but Llama doesn't offer it again.");
 });
 
 describe("the fake Stripe", () => {

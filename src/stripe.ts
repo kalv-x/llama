@@ -21,10 +21,10 @@ export async function askTogether<T extends Promise<unknown>[]>(...asked: T): Pr
 const PATIENCE = 20_000;
 
 /** A new client for each request. Workers have no Node sockets, so it uses fetch. */
-export const stripeFor = (env: Env, maxRetries = 2) =>
+export const stripeFor = (env: Env, maxRetries = 2, timeout = PATIENCE) =>
   new Stripe(env.STRIPE_SECRET_KEY!, {
     apiVersion: STRIPE_API_VERSION, httpClient: Stripe.createFetchHttpClient(), maxNetworkRetries: maxRetries,
-    timeout: PATIENCE,
+    timeout,
   });
 
 /**

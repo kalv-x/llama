@@ -227,8 +227,9 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 
 /* The page behind the pop-up stays where it is. */
 .paying { overflow: hidden; }
-.pay { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 1.25rem; background: rgb(27 37 89 / 60%); }
-.pay-panel { width: 100%; max-width: 34rem; max-height: 100%; overflow: auto; overscroll-behavior: contain; padding: 0 1.5rem 1.5rem; border-radius: 3px; background: #fff; }
+/* Placed by its top, so that nothing moves when something is added at the end. */
+.pay { position: fixed; inset: 0; z-index: 10; display: grid; place-items: start center; padding: max(1.25rem, 8vh) 1.25rem 1.25rem; background: rgb(27 37 89 / 60%); }
+.pay-panel { width: 100%; max-width: 34rem; max-height: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 0 1.5rem 1.5rem; border-radius: 3px; background: #fff; }
 .pay-panel:focus { outline: none; }
 .pay-panel > * + * { margin-top: 1rem; }
 /* Stays in reach however far the form is scrolled. */

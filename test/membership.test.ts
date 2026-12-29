@@ -924,8 +924,8 @@ describe("the card and receipts", () => {
     expect((await membershipDetails(env, await row()))!.card).toEqual(expected && expect.objectContaining(expected));
     const { main, part } = await visit("/account");
     expect(part("account-card")).toBe(expected?.last4
-      ? `Payment cards ${expected.name} ending in ${expected.last4} Expires ${expected.expires} In use Add a new card`
-      : expected ? "Payment cards Link In use Add a new card" : "Payment cards There's no card on your account. Add a new card");
+      ? `Payment cards ${expected.name} ending in ${expected.last4} Expires ${expected.expires} In use Add a new card The card you add will be the one in use.`
+      : expected ? "Payment cards Link In use Add a new card The card you add will be the one in use." : "Payment cards There's no card on your account. Add a new card The card you add will be the one in use.");
     // The words beside the logo say which it is, so it isn't read out as well.
     expect(cardPart(main).match(/<svg class="card-logo"[^>]*>/)?.[0] ?? null).toEqual(expected && expect.stringContaining('aria-hidden="true"'));
     expect(main).not.toContain("pm_");
@@ -937,10 +937,10 @@ describe("the card and receipts", () => {
     const method = { id: "pm_new", type: "card", card: { brand: "unknown", last4: "1111", exp_month: 1, exp_year: 2031 } };
     stripe.paymentMethods.push(method);
     expect((await membershipDetails(env, await row()))!.card).toMatchObject({ brand: "unknown", name: "Card", last4: "1111", expires: "01/31" });
-    expect((await visit("/account")).part("account-card")).toBe("Payment cards Card ending in 1111 Expires 01/31 In use Add a new card");
+    expect((await visit("/account")).part("account-card")).toBe("Payment cards Card ending in 1111 Expires 01/31 In use Add a new card The card you add will be the one in use.");
     method.card.brand = "link";
     expect((await membershipDetails(env, await row()))!.card).toMatchObject(LINK_CARD);
-    expect((await visit("/account")).part("account-card")).toBe("Payment cards Link In use Add a new card");
+    expect((await visit("/account")).part("account-card")).toBe("Payment cards Link In use Add a new card The card you add will be the one in use.");
   });
 
   it("has a logo of its own for every brand it knows", async () => {
@@ -1059,7 +1059,7 @@ describe("the card and receipts", () => {
     expect(page.text).toContain("Yearly plan Your next payment is on 5 January 2028. Switch to monthly");
     expect(page.main).toContain(CANCEL_LINK);
     expect(page.part("account-card"))
-      .toBe(`Payment cards ${NO_CARD} Add a new card You can still add a card, and you won't be charged when you do.`);
+      .toBe(`Payment cards ${NO_CARD} Add a new card You can still add a card. It will be the one in use, and you won't be charged when you add it.`);
     expect(page.part("account-receipts")).toBe(`Receipts ${NO_RECEIPTS}`);
     expectLogged(customer().id, "StripeAPIError 500");
     // One quick retry.

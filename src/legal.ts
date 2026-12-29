@@ -70,7 +70,7 @@ export const LEGAL: Record<LegalName, LegalPage> = {
       },
       {
         heading: "If a payment fails",
-        text: "If you have Premium and a payment fails, you keep Premium while the payment is tried again. You can change your card on your Account page. If the payment never goes through, Premium ends.",
+        text: "If you have Premium and a payment fails, you keep Premium while the payment is tried again. You can add a new card or use a saved one on your Account page. If the payment never goes through, Premium ends.",
       },
       {
         heading: "Switching plan",
@@ -132,11 +132,11 @@ export const LEGAL: Record<LegalName, LegalPage> = {
       },
       {
         heading: "Your card",
-        text: "You enter your card details in a form that comes from Stripe, so the full number never reaches Llama. If you save a card, Stripe keeps it, not Llama, until you remove it on your Account page. Your Account page shows the cards you've saved and, if you have Premium, the one you pay with: the type of card, its last four digits and when it expires. It also shows your receipts. We ask Stripe for these when you open the page, and don't store them.",
+        text: "You enter your card details in a form that comes from Stripe, so the full number never reaches Llama. If you save a card, Stripe keeps it, not Llama, until you remove it on your Account page. A card you don't save stays with Stripe as part of your payment records, but Llama doesn't offer it again. Your Account page shows the cards you've saved and, if you have Premium, the one you pay with: the type of card, its last four digits and when it expires. It also shows your receipts. We ask Stripe for these when you open the page, and don't store them.",
       },
       {
         heading: "Stripe, for payments",
-        text: "When you start to buy Premium, we send Stripe your email address, your Llama account ID, and the plan and currency you choose. If you came from a trip, we also send that trip's ID, so you can go back to it after paying. Stripe keeps your card and its country, and your name or address if Apple Pay, Google Pay or Link supplies one. If you pay or change your card on Stripe's own page instead of ours, such as with JavaScript turned off, it also asks for the name on the card. On pages where you can pay or change your card, Stripe also collects information about your device and how you use the page, to help stop fraud.",
+        text: "When you start to buy Premium, we send Stripe your email address, your Llama account ID, and the plan and currency you choose. If you came from a trip, we also send that trip's ID, so you can go back to it after paying. Stripe keeps your card and its country, and your name or address if Apple Pay, Google Pay or Link supplies one. If you pay or add a card on Stripe's own page instead of ours, such as with JavaScript turned off, it also asks for the name on the card. On pages where you can pay or add a card, Stripe also collects information about your device and how you use the page, to help stop fraud.",
       },
       {
         heading: "Resend, for emails",
@@ -156,7 +156,7 @@ export const LEGAL: Record<LegalName, LegalPage> = {
       },
       {
         heading: "Cookies",
-        text: `Llama sets one cookie, called llama_session. It keeps you signed in for up to ${SESSION_LIFETIME / DAY} days, or until you sign out. Stripe may set its own cookies on pages where you can pay or change your card. Which ones, and how long they last: [To be decided].`,
+        text: `Llama sets one cookie, called llama_session. It keeps you signed in for up to ${SESSION_LIFETIME / DAY} days, or until you sign out. Stripe may set its own cookies on pages where you can pay or add a card. Which ones, and how long they last: [To be decided].`,
       },
       {
         heading: "Deleting your information",

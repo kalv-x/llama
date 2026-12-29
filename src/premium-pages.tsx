@@ -197,8 +197,9 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, b
     data-pay-expired="This form has expired. Close it and start again."
     // Stripe only takes the answer about saving a card itself when someone buys. Otherwise it's sent to Llama first.
     data-pay-agree={buying ? undefined : "/account/card/agree"}
-    data-pay-unsaved={buying ? undefined : "We couldn't save that choice. Try again, or untick the box."}
-    data-pay-still-saved={buying ? undefined : "We couldn't save that choice. Try again, or close this and start over."}
+    data-pay-unsure={buying ? undefined : "We couldn't check if your choice about saving this card went through. Try again, or close this and start over."}
+    // Once that has happened, only the same choice can be sent.
+    data-pay-fixed={buying ? undefined : "We can't change your choice about saving this card now. Close this and start over."}
   >
     <div class="pay-panel" role="dialog" aria-modal="true" aria-labelledby="pay-title" tabindex={-1}>
       <div class="pay-top">

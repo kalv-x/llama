@@ -457,7 +457,7 @@ app.post("/account/card/agree", whenMembers, signedIn, async (c) => {
 });
 
 app.post("/account/card/use", whenMembers, signedIn, async (c) => {
-  const result = await useCard(c.env, c.get("user")!, { card: await field(c, "card"), owed: await field(c, "owed"), later: afterwards(c) });
+  const result = await useCard(c.env, c.get("user")!, { card: await field(c, "card"), owed: await field(c, "owed") });
   return afterCard(c, result);
 });
 
