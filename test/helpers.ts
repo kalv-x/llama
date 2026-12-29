@@ -39,7 +39,7 @@ type Options = { cookie?: string; headers?: Record<string, string>; env?: Partia
 type Init = { method?: string; body?: BodyInit; headers?: Record<string, string> };
 
 /** Sends a request straight to the worker, so redirects come back unfollowed. */
-async function send(path: string, init: Init, o: Options): Promise<Response> {
+export async function send(path: string, init: Init, o: Options): Promise<Response> {
   const headers = new Headers(init.headers);
   if (o.cookie) headers.set("cookie", o.cookie);
   for (const [name, value] of Object.entries(o.headers ?? {})) headers.set(name, value);

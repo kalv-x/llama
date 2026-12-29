@@ -12,6 +12,7 @@ import {
 import { blankPlan, makePlan } from "./planner";
 import { hasPremium, isFeature, PREMIUM_FEATURES } from "./premium";
 import { addTrip, claimPlan, deleteTrip, getTrip, listTrips, plansLeft, plansReset, refundPlan, saveDay } from "./trips";
+import { handleWebhook } from "./webhook";
 
 type App = { Bindings: Env; Variables: { user: User | null } };
 type Ctx = Context<App>;
@@ -29,6 +30,8 @@ app.use(secureHeaders({
 }));
 
 app.use(async (c, next) => {
+  // Stripe sends this from its own servers with no session, and its signature is checked instead.
+  if (c.req.method === "POST" && c.req.path === "/stripe/webhook") return next();
   // Forms may only be sent from this site's own pages.
   if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("origin") !== new URL(c.req.url).origin) {
     return c.text("This form was sent from another site.", 403);
@@ -61,6 +64,8 @@ app.get("/premium", async (c) => {
   const trip = user && id ? await getTrip(c.env, user.id, id) : null;
   return page(c, <PremiumPage site={site(c)} trip={trip ?? undefined} feature={isFeature(feature) ? feature : undefined} />);
 });
+
+app.post("/stripe/webhook", async (c) => handleWebhook(c.env, await c.req.text(), c.req.header("stripe-signature")));
 
 app.get("/login", (c) => {
   const next = safeNext(c.req.query("next"));

@@ -75,13 +75,13 @@ export type Synced = { billing: Billing; startedAt: number | null };
  * Saves what Stripe says now about a customer's subscription, and returns what is saved.
  * Null means the customer isn't in our database. Throws if Stripe can't answer.
  */
-export async function syncCustomer(env: Env, customerId: string): Promise<Synced | null> {
+export async function syncCustomer(env: Env, customerId: string, maxRetries?: number): Promise<Synced | null> {
   // Noted before asking Stripe, so that of two overlapping syncs, the one that began last is the one kept.
   const began = Date.now();
   const stored = await byCustomer(env, customerId);
   if (!stored) return null;
 
-  const stripe = stripeFor(env);
+  const stripe = stripeFor(env, maxRetries);
   const { data: subscriptions } = await stripe.subscriptions.list({
     customer: customerId, status: "all", limit: 100, expand: ["data.schedule"],
   });

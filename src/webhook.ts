@@ -1,0 +1,70 @@
+import Stripe from "stripe";
+import { syncCustomer } from "./billing";
+import { COUNTRIES, type Env } from "./config";
+import { salesOn, stripeFor } from "./stripe";
+
+/** What the webhook in Stripe must send. */
+export const WEBHOOK_EVENTS: string[] = [
+  "checkout.session.completed",
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+  "customer.subscription.paused",
+  "customer.subscription.resumed",
+  "invoice.paid",
+  "invoice.payment_failed",
+  "subscription_schedule.created",
+  "subscription_schedule.updated",
+  "subscription_schedule.released",
+  "subscription_schedule.canceled",
+  "subscription_schedule.completed",
+  "subscription_schedule.aborted",
+];
+
+const reply = (status: 200 | 400 | 500 | 503, text: string) => new Response(text, { status });
+
+/**
+ * Takes an event from Stripe. Anyone can reach this address, so nothing is done unless the signature checks out.
+ * The event only says which customer to ask Stripe about.
+ */
+export async function handleWebhook(env: Env, body: string, signature: string | undefined): Promise<Response> {
+  if (!salesOn(env)) return reply(503, "Not available");
+
+  let event: Stripe.Event;
+  try {
+    event = await stripeFor(env).webhooks.constructEventAsync(
+      body, signature ?? "", env.STRIPE_WEBHOOK_SECRET!, undefined, Stripe.createSubtleCryptoProvider(),
+    );
+  } catch {
+    // The error holds the body and signature, so it isn't logged.
+    console.error("Webhook refused: the signature didn't check out");
+    return reply(400, "Bad request");
+  }
+  if (!WEBHOOK_EVENTS.includes(event.type)) return reply(200, "Ignored");
+
+  const object = event.data.object as { id: string; customer?: string | { id: string } | null };
+  const customerId = typeof object.customer === "string" ? object.customer : object.customer?.id;
+  if (event.type === "checkout.session.completed") noteCountry(event.data.object, customerId);
+  if (!customerId) {
+    console.error(`Webhook ${event.type} ${event.id} has no customer`);
+    return reply(200, "Ignored");
+  }
+
+  try {
+    // One quick retry only: if that fails too, Stripe sends the event again.
+    const synced = await syncCustomer(env, customerId, 1);
+    if (!synced) console.error(`Webhook ${event.type} ${event.id} is for customer ${customerId}, who isn't here`);
+  } catch (error) {
+    console.error(`Webhook ${event.type} ${event.id} failed for customer ${customerId}:`,
+      error instanceof Error ? error.message : error);
+    return reply(500, "Something went wrong");
+  }
+  return reply(200, "OK");
+}
+
+/** Tells the owner about a sale to someone outside the countries Premium is sold in. */
+function noteCountry(session: Stripe.Checkout.Session, customerId: string | undefined): void {
+  const country = session.customer_details?.address?.country;
+  if (!country || Object.hasOwn(COUNTRIES, country)) return;
+  console.warn(`Checkout ${session.id} by customer ${customerId} is from ${country}, outside the launch countries`);
+}
