@@ -873,6 +873,46 @@ Asked for by the owner on 30 December 2026. Only on a computer, like the others 
 
 ---
 
+### Task 20: Saved cards
+
+Approved by the owner on 30 December 2026, as drawn in `docs/design/saved-cards.html`. Start it once Task 19 and the final review's fixes are in.
+
+**Files:**
+- Create: `src/saved-cards.ts`
+- Modify: `src/card.ts`, `src/checkout.ts`, `src/membership.ts`, `src/webhook.ts`, `src/index.tsx`, `src/account-pages.tsx`, `src/premium-pages.tsx`, `src/legal-pages.tsx`, `public/pay.js`, `public/styles.css`, `test/fake-stripe.ts`, the spec, `docs/premium-flow.md`
+- Test: `test/saved-cards.test.ts`, and the existing card, checkout, webhook and page tests
+
+**Interfaces:**
+- Produces: `savedCards(stripe, customer): Promise<SavedCard[]>`, where `SavedCard = Card & { id: string; expired: boolean }`; `POST /account/card/use`, `POST /account/card/remove`, `POST /account/card/agree`
+
+**Rules**
+- A card is offered again only if its owner ticked "Save this card to my account, so I can use it again". The box is never ticked for them. It's under the card fields when buying and when adding a card. It says nothing about Link, Apple Pay or Google Pay.
+- Stripe keeps the answer, as the card's `allow_redisplay`: `always` if they ticked it, `limited` if not. Llama has no table of its own.
+- `savedCards` lists cards of type `card` with `always`, newest first. The same card entered twice (one `fingerprint`) is shown once. If one of them is in use, that's the one shown.
+- The card in use is always shown, ticked or not, and can't be removed. An unticked card leaves the list once another is used.
+- An expired card says "Expired". It can be removed, but not used.
+
+- [ ] **Step 1: Write the failing tests**
+  - **Buying in the pop-up:** the session has `saved_payment_method_options: { payment_method_save: "enabled", allow_redisplay_filters: ["always"] }`. The answer that gives `clientSecret` also gives `cards`, the usable saved ones. If they can't be read, `cards` is empty and buying still works. Reading them is asked for alongside what's asked already, so the pop-up isn't slower.
+  - **With saved cards** the pop-up lists them, the newest chosen, then "Use a new card". Choosing that shows the card fields and the box. Without any, it looks as it does today, plus the box.
+  - **Confirming:** a saved card is `confirm({ paymentMethod })`. A new one is `confirm({ savePaymentMethod: ticked })`. Link and wallets send neither. A declined saved card is explained in Llama's own problem line, because there's no card field to show it.
+  - **Adding a card:** `savePaymentMethod` can't be used on a `setup` session. If the box is ticked, the page first sends `/account/card/agree` the session's ID, which puts `save: "1"` in its metadata. If that fails, nothing is confirmed, and it says "We couldn't save that choice. Try again, or untick the box." If they untick it and try again, it's taken out. The session must be theirs, for a card, and open.
+  - **After adding a card:** Stripe marks every card from a `setup` page `always`, so Llama sets it to `limited` unless `save` is `"1"`. That's done when they return and again by the webhook for `checkout.session.completed`, because they may never return. It works on Stripe's own page too. A failure is logged, and makes the webhook be sent again.
+  - The bills in the session's metadata are still read right with `save` beside them. With no bills, nothing is paid.
+  - **Use this card:** `/account/card/use` takes the card's ID and `owed`, as the page showed it. It checks that the card is theirs, saved, and not expired, and that they owe what was shown. Then it does what adding a card does today, with the same messages. If something is owed, the button says so: "Use this card and pay A$12".
+  - An old `/account/card/done` address, opened after they've chosen another card, doesn't bring its card back.
+  - **Remove:** `/account/card/remove` checks with Stripe, then and there, that the card is theirs, saved, and not used by any live subscription. Stripe doesn't refuse to remove the card in use, so Llama must. It removes every copy of the same card. "Visa ending in 4242 removed." Pressing it twice says the same.
+  - **Without a membership**, Account still lists saved cards with Remove, and nothing else to do with them.
+  - If Stripe can't be read in time, Account says so as it does today, and offers no Use or Remove.
+  - Someone else's card, or an ID that isn't a card's, changes nothing. Forms from another site are refused. All of it works without JavaScript.
+  - The privacy page says that saved cards are kept by Stripe, not Llama, until they're removed.
+- [ ] **Step 2: Run** `npm test -- saved-cards`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Seen in the real sandbox: `confirm({ paymentMethod })` works while the card fields aren't on the page; `getSession().savedPaymentMethods` was empty, so the list has to come from Llama; `elementsOptions: { savedPaymentMethod: { enableSave: "never", enableRedisplay: "never" } }` hides Stripe's own box and list.
+- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [ ] **Step 5: Commit** as `feat: saved cards`.
+
+---
+
 ## Needed before launch, not started
 
 Recorded on 30 December 2026, from a separate pre-launch review. Don't start any of these until the owner says so.
