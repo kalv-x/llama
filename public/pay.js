@@ -100,7 +100,7 @@
 
     const stripe = await stripeLoaded;
     if (attempt.over) return;
-    await (popup.dataset.mode === "form" ? showForm : showWholePage)(attempt, stripe, clientSecret);
+    await showForm(attempt, stripe, clientSecret);
     if (attempt.over) return;
     clearTimeout(attempt.timer);
     loading.hidden = true;
@@ -121,14 +121,6 @@
       stripeForm.on("loaderror", ({ error }) => reject(new Error(error.message)));
       stripeForm.mount(place);
     });
-  }
-
-  /** Stripe's whole payment page in a frame. It takes the payment without needing anything from here. */
-  async function showWholePage(attempt, stripe, clientSecret) {
-    const page = await stripe.createEmbeddedCheckoutPage({ clientSecret });
-    if (attempt.over) return page.destroy();
-    attempt.stripeForm = page;
-    page.mount(place);
   }
 
   /**

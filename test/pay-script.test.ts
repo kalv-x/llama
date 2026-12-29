@@ -24,12 +24,12 @@ class El extends EventTarget {
 const settle = () => vi.advanceTimersByTimeAsync(0);
 const CLOSED = { opened: false, canPay: false };
 
-function makePage(mode: string, address: string) {
+function makePage(address: string) {
   const parts = Object.fromEntries(["close", "loading", "problem", "form"].map((name) => [name, new El()]));
   const popup = new El(), panel = new El(), button = new El(), header = new El(), main = new El();
   const summaries = ["yearly", "monthly"].map((plan) => Object.assign(new El(), { dataset: { payPlan: plan }, hidden: true }));
   popup.hidden = true;
-  popup.dataset = { key: "pk_test_fake", mode };
+  popup.dataset = { key: "pk_test_fake" };
   const form = Object.assign(new El(), {
     action: "https://llama.test/premium/checkout", elements: { plan: { value: "yearly" } },
     querySelector: () => button,
@@ -83,16 +83,11 @@ function makeStripe() {
     forms, secrets: [] as string[], options: [] as any[], confirm: vi.fn(),
     live: () => forms.filter((f) => f.mounted && !f.destroyed),
     loadActions: vi.fn(async (): Promise<any> => ({ type: "success", actions: { confirm: fake.confirm } })),
-    framed: vi.fn(async (): Promise<any> => element()),
     make: vi.fn((_key: string) => ({
       initCheckoutFormSdk: (o: any) => {
         fake.secrets.push(o.clientSecret);
         fake.options.push(o);
         return { loadActions: fake.loadActions, createForm: element };
-      },
-      createEmbeddedCheckoutPage: (o: any) => {
-        fake.secrets.push(o.clientSecret);
-        return fake.framed();
       },
     })),
   };
@@ -107,8 +102,8 @@ let errors: ReturnType<typeof vi.spyOn>;
 let listeners: Record<string, (event: any) => void>;
 
 /** Loads the page and its script. Stripe's script arrives too, unless told otherwise. */
-async function load({ mode = "form", address = "https://llama.test/premium", script = "loads" } = {}) {
-  page = makePage(mode, address);
+async function load({ address = "https://llama.test/premium", script = "loads" } = {}) {
+  page = makePage(address);
   for (const name of ["document", "location", "history"] as const) vi.stubGlobal(name, page[name]);
   vi.resetModules();
   const file = "../public/pay.js";
@@ -523,42 +518,4 @@ it("looks like Llama", async () => {
   });
   // Not supported by this form.
   expect(stripe.options[0].appearance).not.toHaveProperty("rules");
-});
-
-describe("with Stripe's whole page in the pop-up instead", () => {
-  it("shows it, and closes it", async () => {
-    await load({ mode: "embedded_page" });
-    page.press();
-    await settle();
-    expect(stripe.secrets).toEqual(["cs_1_secret"]);
-    expect(page.canPay()).toBe(true);
-    expect(page.parts.loading.hidden).toBe(true);
-    page.closing();
-    expect(page.state()).toEqual(CLOSED);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(page.form.submit).not.toHaveBeenCalled();
-  });
-
-  it("never shows it if it arrives after closing, or after going to Stripe's page", async () => {
-    for (const leave of [() => page.closing(), () => vi.advanceTimersByTimeAsync(15_000)]) {
-      await load({ mode: "embedded_page" });
-      const late = await stripe.framed();
-      let arrive = () => {};
-      stripe.framed.mockReturnValueOnce(new Promise((resolve) => void (arrive = () => resolve(late))));
-      page.press();
-      await settle();
-      await leave();
-      arrive();
-      await settle();
-      expect(late).toMatchObject({ mounted: false, destroyed: true });
-    }
-  });
-
-  it("uses Stripe's page if it can't be made", async () => {
-    stripe.framed.mockRejectedValue(new Error("No"));
-    await load({ mode: "embedded_page" });
-    page.press();
-    await settle();
-    await expectStripesPage();
-  });
 });

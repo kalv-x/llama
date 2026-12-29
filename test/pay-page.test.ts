@@ -2,7 +2,6 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
 import { ensureCustomer } from "../src/billing";
-import { POPUP_MODE } from "../src/checkout";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import { catchLogs, from, get, NOW, readPage, resetDb, signIn, stopClock, subscribe } from "./helpers";
 
@@ -56,7 +55,7 @@ describe("the pop-up", () => {
     const { html, main, popup } = await readPopup();
     expect(main).toContain(FORM);
     expect(html).toContain('<script src="/pay.js" defer=""></script>');
-    expect(popup).toContain(`data-key="pk_test_fake" data-mode="${POPUP_MODE}"`);
+    expect(popup).toContain('data-key="pk_test_fake"');
     expect(html).not.toMatch(/sk_test|whsec/);
   });
 

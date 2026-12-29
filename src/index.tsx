@@ -4,7 +4,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { AccountPage } from "./account-pages";
 import { checkCode, cleanEmail, endSession, sendCode, type User, userFromToken } from "./auth";
 import { getBilling, givesPremium } from "./billing";
-import { finishCheckout, latestBilling, openPortal, POPUP_MODE, startCheckout } from "./checkout";
+import { finishCheckout, latestBilling, openPortal, startCheckout } from "./checkout";
 import { DAY, type Env, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
@@ -44,13 +44,11 @@ const usualHeaders = headers();
 
 // Everything Stripe's security guide lists for its form and for Link: https://docs.stripe.com/security/guide
 const STRIPE_JS = ["https://js.stripe.com", "https://*.js.stripe.com"], LINK = ["https://link.com", "https://*.link.com"];
-// And for its whole page in a frame.
-const wholePage = POPUP_MODE === "embedded_page" ? ["https://checkout.stripe.com"] : [];
 const headersWithStripe = headers({
-  scriptSrc: ["'self'", ...STRIPE_JS, ...wholePage],
-  frameSrc: [...STRIPE_JS, "https://hooks.stripe.com", ...LINK, ...wholePage],
-  connectSrc: ["'self'", "https://api.stripe.com", ...LINK, ...wholePage],
-  imgSrc: ["'self'", "https://*.link.com", ...(POPUP_MODE === "embedded_page" ? ["https://*.stripe.com"] : [])],
+  scriptSrc: ["'self'", ...STRIPE_JS],
+  frameSrc: [...STRIPE_JS, "https://hooks.stripe.com", ...LINK],
+  connectSrc: ["'self'", "https://api.stripe.com", ...LINK],
+  imgSrc: ["'self'", "https://*.link.com"],
 });
 
 app.use(async (c, next) => {

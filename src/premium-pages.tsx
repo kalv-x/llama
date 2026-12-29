@@ -1,7 +1,7 @@
 import type { Child } from "hono/jsx";
 import { Band } from "./art";
 import type { Billing } from "./billing";
-import { offerTerms, POPUP_MODE } from "./checkout";
+import { offerTerms } from "./checkout";
 import { COUNTRIES, type CountryCode, DAY, type PlanName, TRIAL_DAYS } from "./config";
 import { money, PERIOD, perMonth, priceOf, saving } from "./countries";
 import { localDate } from "./dates";
@@ -125,7 +125,7 @@ const PaySummary = ({ plan, country, trial }: { plan: PlanName; country: Country
 
 /** Holds Stripe's form. It stays hidden without public/pay.js, which opens it for any form that has data-pay. */
 const PayPopup = ({ stripeKey, title, children }: { stripeKey: string; title: string; children?: Child }) => (
-  <div class="pay" data-pay-popup data-key={stripeKey} data-mode={POPUP_MODE} hidden>
+  <div class="pay" data-pay-popup data-key={stripeKey} hidden>
     <div class="pay-panel" role="dialog" aria-modal="true" aria-labelledby="pay-title" tabindex={-1}>
       <div class="pay-top">
         <h2 id="pay-title">{title}</h2>

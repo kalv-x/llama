@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../src/auth";
 import { ensureCustomer, getBilling, syncCustomer } from "../src/billing";
-import { offerTerms, POPUP_MODE } from "../src/checkout";
+import { offerTerms } from "../src/checkout";
 import { COUNTRIES, type CountryCode, type Env, type PlanName } from "../src/config";
 import { isCountry } from "../src/countries";
 import { blankPlan } from "../src/planner";
@@ -374,7 +374,7 @@ bothWays("two clicks at once", () => {
     const { locations, kept } = await atOnce({}, {}, newest, [inPage, !inPage]);
     expect(open()).toEqual([kept]);
     expect(locations).toEqual(newest === "first" ? [wayInto(kept), PROBLEM] : [PROBLEM, wayInto(kept)]);
-    expect(kept.ui_mode).toBe((newest === "first") === inPage ? POPUP_MODE : "hosted_page");
+    expect(kept.ui_mode).toBe((newest === "first") === inPage ? "form" : "hosted_page");
     expectLogged(kept.id);
   });
 

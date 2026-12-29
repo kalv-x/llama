@@ -9,12 +9,6 @@ import { errorForLog, findPrice, portalConfig, stripeFor } from "./stripe";
 const RETRIES = 1;
 
 /**
- * How Stripe's form is shown in the pop-up. "form" is made for this, but Stripe's own sources disagree on whether it
- * needs beta access. "embedded_page" is Stripe's whole payment page in a frame. public/pay.js can show either.
- */
-export const POPUP_MODE = "form" as "form" | "embedded_page";
-
-/**
  * - subscribed: they already have a subscription.
  * - changed: the page they came from showed a price or free trial that no longer applies.
  * - checking: an earlier payment page couldn't be closed, so it may have just been paid.
@@ -67,7 +61,7 @@ export async function startCheckout(
       return { problem: subscribed(await syncAfterDoubt()) ? "subscribed" : "checking" };
     }
 
-    const mode = o.inPage ? POPUP_MODE : "hosted_page";
+    const mode = o.inPage ? "form" : "hosted_page";
     // Stripe fills in the braces, so they must stay as they are.
     const welcome = `${o.origin}/premium/welcome?session_id={CHECKOUT_SESSION_ID}${o.tripId ? `&trip=${o.tripId}` : ""}`;
     const session = await stripe.checkout.sessions.create({
