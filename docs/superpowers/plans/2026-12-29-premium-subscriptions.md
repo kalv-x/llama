@@ -711,7 +711,7 @@ From the owner's notes at Stop 3.
 **Interfaces:**
 - Consumes: `syncCustomer`, `Synced`, `localDate`, `money`
 - Produces:
-  - `sendEmail(env: Env, email: { to: string; subject: string; text: string; key?: string }): Promise<boolean>` (`key` becomes Resend's `Idempotency-Key`; without a Resend key in development it prints the email and returns true)
+  - `sendEmail(env: Env, email: { to: string; subject: string; text: string; html?: string; key?: string }): Promise<boolean>` (`key` becomes Resend's `Idempotency-Key`; without a Resend key in development it prints the email and returns true)
   - `syncAndWelcome(env: Env, customerId: string): Promise<Billing | null>` replaces direct `syncCustomer` calls in the webhook and welcome page
   - `runEmailJob(env: Env, now: number): Promise<void>`
   - Default export of `index.tsx` becomes `{ fetch: app.fetch, scheduled }`
@@ -725,9 +725,12 @@ From the owner's notes at Stop 3.
   - The database says active but Stripe says cancelled or cancelling: nothing is sent.
   - One customer's Stripe error doesn't stop the others.
   - Sign-in codes are still emailed as before.
+  - The words in the spec's "Wording" table for emails, for monthly and yearly, each country's currency, and a trial or paying today. The HTML and plain text say the same things, and everything put into the HTML is escaped.
+  - They're sent while `PREMIUM_SALES` is closed. With `SITE_URL` missing, nothing is sent, it's logged once per job or webhook, and the webhook still gives 200.
+  - If account credit changes the next charge and Stripe says so, the timed emails give the real amount.
 
 - [ ] **Step 2: Run** `npm test -- emails`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Claim before sending: `UPDATE billing SET trial_email_for = ? WHERE user_id = ? AND trial_email_for IS NOT ?`, and send only if a row changed. If sending fails, put the old value back. The values are the subscription ID for the started email, and `<subscription ID>:<date in ms>` for the other two; use the same value in the idempotency key. The job selects candidates from the database, then syncs each before deciding. It does nothing when sales are off.
+- [ ] **Step 3: Implement.** Claim before sending: `UPDATE billing SET trial_email_for = ? WHERE user_id = ? AND trial_email_for IS NOT ?`, and send only if a row changed. If sending fails, put the old value back. The values are the subscription ID for the started email, and `<subscription ID>:<date in ms>` for the other two; use the same value in the idempotency key. The job selects candidates from the database, then syncs each before deciding. It does nothing when `membersOn` is false.
 - [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
 - [ ] **Step 5: Commit** as `feat: email people about their trial and renewals`.
 
