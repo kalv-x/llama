@@ -114,11 +114,12 @@ describe("the Stripe customer", () => {
   });
 
   it("is only one for two clicks at once", async () => {
+    stopClock(Date.UTC(2026, 11, 29, 9, 30));
     const [first, second] = await Promise.all([customerIn(), customerIn()]);
     expect(first).toBe(second);
     expect((await row()).stripeCustomerId).toBe(first);
     const keys = stripe.calls.filter((c) => c.path === "/v1/customers").map((c) => c.idempotencyKey);
-    expect(keys).toEqual([`llama-customer-${user.id}`, `llama-customer-${user.id}`]);
+    expect(keys).toEqual(Array(2).fill(`llama-customer-${user.id}-2026-12-29T09`));
   });
 
   it("is kept when they come back, and only the country changes", async () => {
@@ -132,20 +133,32 @@ describe("the Stripe customer", () => {
     expect(stripe.calls).toEqual([]);
   });
 
-  it("isn't replaced if another click stored one first", async () => {
-    // Stripe forgets idempotency keys in time, so two calls could be given different customers.
-    const real = globalThis.fetch;
-    vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
-      const response = await real(...args);
-      await env.DB.prepare("INSERT INTO billing (user_id, stripe_customer_id, country) VALUES (?, 'cus_first', 'AU')")
-        .bind(user.id).run();
-      return response;
-    });
-    expect(await customerIn("NZ")).toBe("cus_first");
-    expect(await row()).toMatchObject({ stripeCustomerId: "cus_first", country: "NZ" });
+  it("stays the first one stored if two were made", async () => {
+    // Either side of the hour, two clicks send different keys.
+    stopClock(Date.UTC(2026, 11, 29, 9, 59, 59));
+    const slow = holdNextAnswer("/v1/customers");
+    const slowClick = customerIn("NZ");
+    await slow.answered;
+    vi.setSystemTime(Date.UTC(2026, 11, 29, 10));
+    const first = await customerIn("AU");
+    slow.arrive();
+    expect(await slowClick).toBe(first);
+    expect(stripe.customers).toHaveLength(2);
+    expect((await row()).stripeCustomerId).toBe(first);
+  });
+
+  it("can be made an hour after Stripe failed, though Stripe repeats the failure until then", async () => {
+    stopClock(Date.UTC(2026, 11, 29, 9, 30));
+    stripe.fail("/v1/customers", 500, 1);
+    await expect(customerIn()).rejects.toThrow("told to fail");
+    vi.setSystemTime(Date.UTC(2026, 11, 29, 10, 30));
+    expect(await customerIn()).toBe(stripe.customers[0].id);
+    const keys = new Set(stripe.calls.map((c) => c.idempotencyKey));
+    expect([...keys]).toEqual([`llama-customer-${user.id}-2026-12-29T09`, `llama-customer-${user.id}-2026-12-29T10`]);
   });
 
   it("is the same one next time if saving it failed", async () => {
+    stopClock(Date.UTC(2026, 11, 29, 9, 30));
     const DB = {
       prepare: (sql: string) => {
         if (sql.includes("INSERT")) throw new Error("D1 is down");
@@ -328,7 +341,7 @@ describe("choosing between subscriptions", () => {
     expect((await syncCustomer(env, customer))!.billing).toMatchObject({ stripeSubscriptionId: "sub_current", status: "active" });
   });
 
-  it("keeps the stored one of two live subscriptions, and logs an error", async () => {
+  it("keeps the stored one of two that give Premium, and logs an error", async () => {
     const errors = loggedErrors();
     const customer = await customerIn();
     stripe.addSubscription({ customer, id: "sub_stored", created: T });
@@ -340,6 +353,28 @@ describe("choosing between subscriptions", () => {
     });
     expect(errors).toHaveBeenCalledOnce();
     expect(JSON.stringify(errors.mock.calls)).toMatch(/sub_stored.*sub_second|sub_second.*sub_stored/);
+  });
+
+  it.each([
+    ["unpaid", "newer", T + DAY], ["unpaid", "older", T - DAY], ["paused", "newer", T + DAY], ["paused", "older", T - DAY],
+  ] as const)("leaves a stored %s one for one that is %s and gives Premium", async (status, _, created) => {
+    const errors = loggedErrors();
+    const customer = await customerIn();
+    stripe.addSubscription({ customer, id: "sub_stored", status, created: T });
+    expect((await syncCustomer(env, customer))!.billing.stripeSubscriptionId).toBe("sub_stored");
+    stripe.addSubscription({ customer, id: "sub_paid", created });
+    expect((await syncCustomer(env, customer))!.billing).toMatchObject({ stripeSubscriptionId: "sub_paid", status: "active" });
+    expect(errors).toHaveBeenCalledOnce();
+    expect(await hasPremium(env, user)).toBe(true);
+  });
+
+  it("keeps the stored one of two live ones that don't give Premium", async () => {
+    loggedErrors();
+    const customer = await customerIn();
+    stripe.addSubscription({ customer, id: "sub_stored", status: "unpaid", created: T });
+    await syncCustomer(env, customer);
+    stripe.addSubscription({ customer, id: "sub_second", status: "paused", created: T + DAY });
+    expect((await syncCustomer(env, customer))!.billing.stripeSubscriptionId).toBe("sub_stored");
   });
 
   it("moves on once the stored one has ended", async () => {

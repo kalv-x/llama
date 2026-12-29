@@ -80,6 +80,7 @@ function catalogue() {
 export function fakeStripe(): FakeStripe {
   const failures: { path: string | RegExp; status: number; times: number }[] = [];
   const replies = new Map<string, { body: string; result: Obj }>();
+  const failedKeys = new Map<string, number>();
   const emailKeys = new Set<string>();
   let made = 0;
   const newId = (prefix: string) => `${prefix}_${String(++made).padStart(4, "0")}`;
@@ -273,9 +274,12 @@ export function fakeStripe(): FakeStripe {
 
     const failure = failures.find((f) => f.times > 0
       && (typeof f.path === "string" ? f.path === url.pathname : f.path.test(url.pathname)));
-    if (failure) {
-      failure.times--;
-      return Response.json({ error: { type: "api_error", message: "The fake was told to fail" } }, { status: failure.status });
+    // Stripe also repeats its own errors for a key it has seen.
+    const failed = (isStripe && key && failedKeys.get(key)) || failure?.status;
+    if (failed) {
+      if (failure) failure.times--;
+      if (isStripe && key && failed >= 500) failedKeys.set(key, failed);
+      return Response.json({ error: { type: "api_error", message: "The fake was told to fail" } }, { status: failed });
     }
 
     if (!isStripe) {

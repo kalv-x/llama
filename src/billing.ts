@@ -52,11 +52,13 @@ export async function ensureCustomer(env: Env, user: User, country: CountryCode)
     .bind(country, user.id).first<{ id: string }>();
   if (stored) return stored.id;
 
-  // With this key, Stripe gives the same customer to two clicks at once, or if saving it below fails. It refuses
-  // the key if anything else sent has changed, so the country isn't sent.
+  // With this key, Stripe gives the same customer to two clicks at once, or if saving it below fails. It repeats its
+  // own errors for a key too, so the key changes each hour. At worst that leaves an unused customer in Stripe.
+  // It refuses a key if anything else sent has changed, so the country isn't sent.
+  const hour = new Date().toISOString().slice(0, "YYYY-MM-DDTHH".length);
   const customer = await stripeFor(env).customers.create(
     { email: user.email, metadata: { user_id: user.id } },
-    { idempotencyKey: `llama-customer-${user.id}` },
+    { idempotencyKey: `llama-customer-${user.id}-${hour}` },
   );
   // If another request stored one first, that one is kept and returned.
   const saved = await env.DB.prepare(
@@ -111,7 +113,10 @@ const ms = (seconds: number) => seconds * 1000;
 
 const idOf = (value: string | { id: string }) => (typeof value === "string" ? value : value.id);
 
-/** The subscription to go by: the stored one while it's live, else the newest live one, else the newest. */
+/**
+ * The subscription to go by: one that gives Premium, else one that is live, taking the stored one if it's among
+ * them and the newest if not. If none is live, the newest.
+ */
 function choose(subscriptions: Stripe.Subscription[], stored: Billing): Stripe.Subscription | undefined {
   const newestFirst = subscriptions
     // Its first payment never went through, so it never began.
@@ -122,7 +127,8 @@ function choose(subscriptions: Stripe.Subscription[], stored: Billing): Stripe.S
     console.error(`Customer ${stored.stripeCustomerId} has ${live.length} live subscriptions and may be paying twice:`,
       live.map((s) => s.id).join(", "));
   }
-  return live.find((s) => s.id === stored.stripeSubscriptionId) ?? live[0] ?? newestFirst[0];
+  const storedOrNewest = (from: Stripe.Subscription[]) => from.find((s) => s.id === stored.stripeSubscriptionId) ?? from[0];
+  return storedOrNewest(live.filter((s) => givesPremium(s.status))) ?? storedOrNewest(live) ?? newestFirst[0];
 }
 
 /** The plan, price and dates of a subscription. */
