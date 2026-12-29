@@ -245,20 +245,6 @@ export async function cancelMembership(env: Env, user: User, shown: string): Pro
   return released ? "switch-removed" : "failed";
 }
 
-/** Ends whatever someone has straight away, with no questions. Only for testing on your own computer. */
-export async function endForTesting(env: Env, user: User): Promise<void> {
-  const billing = await getBilling(env, user.id);
-  if (!billing) return;
-  const stripe = stripeFor(env);
-  const { data } = await stripe.subscriptions.list({ customer: billing.stripeCustomerId, status: "all", limit: 100 });
-  for (const { id, status, schedule } of data) {
-    if (!isLive(status)) continue;
-    if (schedule) await release(stripe, id, typeof schedule === "string" ? schedule : schedule.id);
-    await stripe.subscriptions.cancel(id);
-  }
-  await syncCustomer(env, billing.stripeCustomerId);
-}
-
 /** Takes a schedule off its subscription. It's fine if something else has done so already. */
 export async function release(stripe: Stripe, subscription: string, schedule: string): Promise<void> {
   try {

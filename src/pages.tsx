@@ -14,8 +14,8 @@ export type Site = {
   user: User | null; testSite: boolean;
   /** Whether memberships work, so the site shows Premium and accounts. New sales may still be closed. */
   members: boolean;
-  /** Whether to offer switching to a new customer, to try buying Premium. Only ever on your own computer. */
-  newCustomer: boolean;
+  /** What the dark bar for testing offers. Null everywhere but on your own computer. */
+  testing: { /** Whether they're on a Stripe test clock that can be moved to their next payment. */ canSkip: boolean } | null;
 };
 export type TripInput = { to: string; start: string; end: string };
 
@@ -31,6 +31,27 @@ const AccountMenu = ({ user }: { user: User }) => (
     <summary>Account</summary>
     <div><a href="/account">Account</a><SignOut user={user} /></div>
   </details>
+);
+
+/** Shortcuts for testing, only ever on your own computer. */
+const TestingBar = ({ signedIn, canSkip }: { signedIn: boolean; canSkip: boolean }) => (
+  <form class="test-site testing" method="post" data-testing>
+    <p>Testing on your computer</p>
+    <div role="group" aria-labelledby="testing-become">
+      <strong id="testing-become">Become</strong>
+      <button class="link" formaction="/dev/new-customer">New customer</button>
+      <button class="link" formaction="/dev/past-member">Past member</button>
+      <button class="link" formaction="/dev/paying-member">Paying member</button>
+    </div>
+    {signedIn && (
+      <div role="group" aria-labelledby="testing-now">
+        <strong id="testing-now">Now</strong>
+        {canSkip && <button class="link" formaction="/dev/next-payment">Skip to the next payment (about 15 seconds)</button>}
+        <button class="link" formaction="/dev/end-subscription">End this subscription</button>
+      </div>
+    )}
+    <a href="/dev/emails">See the emails</a>
+  </form>
 );
 
 export function Layout({ site, title, children, wide, popup }: {
@@ -57,13 +78,7 @@ export function Layout({ site, title, children, wide, popup }: {
         {site.testSite && (
           <p class="test-site">This is a test site. Anyone can sign in as anyone, so don't save anything private.</p>
         )}
-        {site.newCustomer && (
-          <form class="test-site" method="post" action="/dev/new-customer">
-            Testing on your computer. <button class="link">Switch to a new customer</button>
-            {site.user && <button class="link" formaction="/dev/end-subscription">End this subscription</button>}
-            <a href="/dev/emails">See the emails</a>
-          </form>
-        )}
+        {site.testing && <TestingBar signedIn={site.user !== null} {...site.testing} />}
         <header class="top">
           <a class="logo" href="/"><Mark />Llama</a>
           <nav aria-label="Main">

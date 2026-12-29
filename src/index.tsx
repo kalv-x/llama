@@ -9,13 +9,14 @@ import { finishCheckout, startCheckout } from "./checkout";
 import { DAY, type Env, isDev, MAX_TRIP_DAYS, MINUTE, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
+import { canSkip, endForTesting, isProblem, type Made, makePastMember, makePayingMember, type Problem, PROBLEMS, skipToNextPayment } from "./dev";
 import { EmailsPage, forFrame, previewEmails } from "./dev-emails";
 import { runEmailJob } from "./emails";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
 import { LEGAL, type LegalName } from "./legal";
 import { LegalTextPage } from "./legal-pages";
 import {
-  cancelMembership, type ChangeResult, chargesAreOver, endForTesting, isChangeResult, keepMembership, latestBilling, membershipDetails,
+  cancelMembership, type ChangeResult, chargesAreOver, isChangeResult, keepMembership, latestBilling, membershipDetails,
   previewCancel, refreshBilling, sayChange, startLimit,
 } from "./membership";
 import {
@@ -32,7 +33,13 @@ import { handleWebhook } from "./webhook";
 
 type App = {
   Bindings: Env;
-  Variables: { user: User | null; /** What the answer is, if it needs other headers than usual. */ shows?: "stripe-form" | "email" };
+  Variables: {
+    user: User | null;
+    /** What the answer is, if it needs other headers than usual. */
+    shows?: "stripe-form" | "email";
+    /** Only on your own computer: whether to offer the skip to their next payment. */
+    canSkip?: boolean;
+  };
 };
 type Ctx = Context<App>;
 
@@ -87,13 +94,16 @@ app.use(async (c, next) => {
   if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("origin") !== new URL(c.req.url).origin) {
     return c.text("This form was sent from another site.", 403);
   }
-  c.set("user", await userFromToken(c.env, getCookie(c, COOKIE)));
+  const user = await userFromToken(c.env, getCookie(c, COOKIE));
+  c.set("user", user);
+  if (user && isDev(c.env)) c.set("canSkip", await canSkip(c.env, user));
   c.header("Cache-Control", "private, no-store");
   await next();
 });
 
 const site = (c: Ctx): Site => ({
-  user: c.get("user") ?? null, testSite: showsCodes(c.env), members: membersOn(c.env), newCustomer: isDev(c.env) && membersOn(c.env),
+  user: c.get("user") ?? null, testSite: showsCodes(c.env), members: membersOn(c.env),
+  testing: isDev(c.env) && membersOn(c.env) ? { canSkip: c.get("canSkip") ?? false } : null,
 });
 // Yesterday in UTC, so that "today" is accepted in every time zone.
 const earliest = () => isoDate(Date.now() - DAY);
@@ -225,13 +235,47 @@ app.post("/dev/new-customer", async (c) => {
   return c.redirect("/premium", 303);
 });
 
+/** Where a shortcut leads: to a page, or to what went wrong. */
+const afterShortcut = (c: Ctx, problem: Problem | null, path: string) => c.redirect(problem ? `/dev/problem?why=${problem}` : path, 303);
+
+/** Signs in as someone a shortcut has made. If it made nobody, whoever is here stays signed in. */
+async function becomeThem(c: Ctx, { token, problem }: Made, path: string) {
+  if (token) {
+    await endSession(c.env, getCookie(c, COOKIE));
+    keepSession(c, token);
+  }
+  return afterShortcut(c, problem, token ? path : "/premium");
+}
+
+// Only on your own computer: becomes someone whose free trial is over, to try paying straight away.
+app.post("/dev/past-member", async (c) => (isDev(c.env) ? becomeThem(c, await makePastMember(c.env), "/premium") : c.notFound()));
+
+// Only on your own computer: becomes someone who has paid once, on a clock that can be moved.
+app.post("/dev/paying-member", async (c) => (isDev(c.env) ? becomeThem(c, await makePayingMember(c.env), "/account") : c.notFound()));
+
+// Only on your own computer: moves that person's clock on, to see one payment after another.
+app.post("/dev/next-payment", async (c) => {
+  if (!isDev(c.env)) return c.notFound();
+  const user = c.get("user");
+  return afterShortcut(c, user && await skipToNextPayment(c.env, user), membersOn(c.env) ? "/account" : "/premium");
+});
+
 // Only on your own computer: ends the current subscription, to try coming back as the same person.
 app.post("/dev/end-subscription", async (c) => {
   if (!isDev(c.env)) return c.notFound();
   const user = c.get("user");
-  // Members are never on here with a live key, so this can't end a real subscription.
-  if (user && membersOn(c.env)) await endForTesting(c.env, user);
-  return c.redirect("/premium", 303);
+  return afterShortcut(c, user && await endForTesting(c.env, user), "/premium");
+});
+
+app.get("/dev/problem", (c) => {
+  const why = c.req.query("why");
+  if (!isDev(c.env) || !isProblem(why)) return c.notFound();
+  const { title, text } = PROBLEMS[why];
+  return page(c, (
+    <MessagePage site={site(c)} title={title}>
+      {text}{why === "slow" && <> <a href="/account?updated=1">Open your account</a></>}
+    </MessagePage>
+  ));
 });
 
 /** Only on your own computer, and never beside a live key: every email Llama sends, without sending any. */

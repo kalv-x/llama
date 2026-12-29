@@ -156,7 +156,23 @@ A **sandbox** is a practice copy of Stripe. Cards are pretend and no money moves
 
    **Try it:** open [localhost:8787/premium](http://localhost:8787/premium) and start a trial with card `4242 4242 4242 4242`, any future date and any security code. You should land on **You're on Premium**, and see lines with `[200]` in the second window. If they say `[400]`, the signing secret in `.dev.vars` isn't the one that window shows.
 
-   Now that Stripe is connected, a dark bar at the top of Llama has two shortcuts: **Switch to a new customer** and **End this subscription**. Two more cards to try: `4000 0025 0000 3155` asks for the bank's approval, and `4000 0000 0000 9995` is declined.
+   Two more cards to try: `4000 0025 0000 3155` asks for the bank's approval, and `4000 0000 0000 9995` is declined.
+
+   **Use the shortcuts.** Now that Stripe is connected, a dark bar at the top of Llama lets you become different people, without waiting for a trial or a month to pass. It isn't on the live site.
+
+   | Press | What happens |
+   |---|---|
+   | **New customer** | You're someone who has never had Premium |
+   | **Past member** | You're someone whose free trial is over. Premium has no trial for them, so they pay today |
+   | **Paying member** | You're on the monthly plan, and your first payment has been taken. This takes about 15 seconds |
+   | **Skip to the next payment** | Stripe jumps ahead to just after the next payment. Press it again for the one after. Only a paying member made with this bar has it |
+   | **End this subscription** | It ends straight away, so you can come back as the same person |
+
+   **To see one payment after another,** press **Paying member**, then **Skip to the next payment** a few times. Each one adds a receipt to the Account page.
+
+   **To see a failed payment,** press **Paying member**. On the Account page, click **Change card** and enter `4000 0000 0000 0341`, any future date and any security code. That card saves, but can't be charged. Then press **Skip to the next payment**. The Account page says what's owed.
+
+   Only Stripe's time moves, not Llama's. If you'd like to try switching plan as a paying member, do it before the first skip. After one, Llama asks you to check the details again each time, and doesn't switch. Stripe deletes these paying members after 30 days.
 
 7. **Choose Stripe's settings.** Do these in the sandbox now. Your real account has its own copy, and part 5 brings you back here. Save on each page that has a save button.
 
@@ -214,7 +230,7 @@ Resend is the service that sends Llama's emails. Until you add a web address you
 
 7. Start a trial on [the Premium page](http://localhost:8787/premium). You should get **Your free trial of Llama Premium has started**.
 
-**While the key is there, no other address can sign in,** because codes go by email. **Switch to a new customer** still works. Those customers have made-up addresses ending in `@example.com`, so their emails about Premium are printed in Llama's Terminal window. To go back to signing in without email, delete the key from `.dev.vars` and restart Llama.
+**While the key is there, no other address can sign in,** because codes go by email. **New customer**, **Past member** and **Paying member** in the dark bar still work. Those people have made-up addresses ending in `@example.com`, so their emails about Premium are printed in Llama's Terminal window. To go back to signing in without email, delete the key from `.dev.vars` and restart Llama.
 
 ### Send them to anyone
 
