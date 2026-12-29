@@ -23,7 +23,7 @@ You don't need to do all of this now. Find where you are in the table, and stop 
 cd ~/Career/*/llama
 ```
 
-Keep the quote marks, because the folder's name has spaces. If it worked, nothing is printed and the line you type on now says `llama`. If you see `no such file or directory`, part of the command is missing, so copy the whole line again.
+The `*` stands for whichever folder inside `Career` holds `llama`. If it worked, nothing is printed and the line you type on now says `llama`. If you see `no matches found` or `no such file or directory`, copy the whole line again. If that doesn't help, type `cd` and a space, drag the `llama` folder from Finder into Terminal, and press Return.
 
 **A key is a long password that lets Llama use another service.** Only ever paste one in two places: the file `.dev.vars`, or Terminal when `npx wrangler secret put` asks for it. Never put one in a chat, an email or any other file.
 
