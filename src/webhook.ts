@@ -2,7 +2,7 @@ import Stripe from "stripe";
 import { type Billing, idOf, isLive, sayPaidTooLate } from "./billing";
 import { COUNTRIES, type Env } from "./config";
 import { syncAndWelcome } from "./emails";
-import { membersOn, RETRIES, salesProblem, stripeFor } from "./stripe";
+import { errorForLog, membersOn, RETRIES, salesProblem, stripeFor } from "./stripe";
 
 /** What the webhook in Stripe must send. */
 export const WEBHOOK_EVENTS: string[] = [
@@ -68,7 +68,7 @@ export async function handleWebhook(
     else if (event.type === "invoice.paid") await notePaidTooLate(env, event.data.object, billing);
   } catch (error) {
     console.error(`Webhook ${event.type} ${event.id} failed for customer ${customerId}:`,
-      error instanceof Error ? error.message : error);
+      errorForLog(error));
     return reply(500, "Something went wrong");
   }
   return reply(200, "OK");

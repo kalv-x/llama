@@ -691,6 +691,15 @@ describe("when Stripe fails", () => {
     expect(await row()).toMatchObject({ status: before.status, cancelAt: before.cancelAt });
   });
 
+  it.each(both)("%s doesn't say that nothing has changed if Stripe never answered, because it still might", async (name, button, o) => {
+    const { id } = await subscriber(o), shown = await shownFor(button), faked = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo, init?: RequestInit) => {
+      if (init?.method === "POST" && String(input).endsWith(id)) throw new TypeError("The connection was lost");
+      return faked(input, init);
+    });
+    expect(await button(shown)).toBe(`/account?change=${name}-unknown`);
+  });
+
   it("believes a sync over an error, since the change may have gone through", async () => {
     const subscription = await subscriber();
     const shown = await shownNow(), asked = stripe.holdNextAnswer(`GET ${LIST}`);

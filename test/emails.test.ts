@@ -546,6 +546,12 @@ describe("the email before a yearly renewal", () => {
     expect(stripe.emails).toHaveLength(1);
   });
 
+  it("isn't held up by a draft that Stripe won't charge, as on the Account page", async () => {
+    stripe.addDraft(await member({ periodEnd: RENEWS }), 5900).auto_advance = false;
+    await send(14);
+    expect(stripe.emails).toHaveLength(1);
+  });
+
   it("isn't sent again after it has renewed", async () => {
     const subscription = await member({ periodEnd: RENEWS });
     Object.assign(subscription.items.data[0], { current_period_end: Date.UTC(2028, 11, 29) / 1000 });

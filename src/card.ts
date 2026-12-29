@@ -1,7 +1,7 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { getBilling, idOf, isDue, isLive, syncCustomer } from "./billing";
-import { expireAll, findSession, isTheirs, openSessions, SESSION_ID } from "./checkout";
+import { getBilling, idOf, isLive, isOwed, syncCustomer } from "./billing";
+import { expireAll, findSession, isTheirs, openSessions, SESSION_ID, waysToPay } from "./checkout";
 import type { Env } from "./config";
 import { billsShown, isStripeLink, logFor, syncAfter } from "./membership";
 import { askTogether, errorForLog, RETRIES, stripeFor } from "./stripe";
@@ -48,7 +48,7 @@ export async function startCardChange(
       ...(bills.length > 0 && { metadata: Object.fromEntries(bills.map((b) => [b.id, b.amount])) }),
       // The same choices as when they subscribed.
       billing_address_collection: "auto", customer_update: { address: "auto", name: "auto" },
-      allowed_payment_method_types: ["card", "link"],
+      ...waysToPay(o.inPage),
       ...(o.inPage ? { ui_mode: "elements", return_url: done }
         : { ui_mode: "hosted_page", success_url: done, cancel_url: `${o.origin}/account` }),
     });
@@ -66,7 +66,7 @@ export async function startCardChange(
 
 /** What can be paid now for a subscription, newest first. */
 async function openBills(stripe: Stripe, subscription: string): Promise<Stripe.Invoice[]> {
-  return (await stripe.invoices.list({ subscription, status: "open", limit: 100 })).data.filter(isDue);
+  return (await stripe.invoices.list({ subscription, status: "open", limit: 100 })).data.filter(isOwed);
 }
 
 /**
@@ -193,7 +193,7 @@ async function payBill(
     return null;
   });
   if (now?.status === "paid") return "paid";
-  if (now && !isDue(now)) return "gone";
+  if (now && !isOwed(now)) return "gone";
   if (refusal === "approve") {
     const url = (now ?? bill).hosted_invoice_url;
     if (isStripeLink(url)) return { approve: url };

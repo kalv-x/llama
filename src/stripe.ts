@@ -14,11 +14,21 @@ export async function askTogether<T extends Promise<unknown>[]>(...asked: T): Pr
   return asked;
 }
 
+/**
+ * How long Stripe gets to answer each try, in milliseconds. It may still do what it was asked after that, so a try that
+ * runs out counts as a lost answer, not as a refusal: see noAnswer.
+ */
+const PATIENCE = 20_000;
+
 /** A new client for each request. Workers have no Node sockets, so it uses fetch. */
 export const stripeFor = (env: Env, maxRetries = 2) =>
   new Stripe(env.STRIPE_SECRET_KEY!, {
     apiVersion: STRIPE_API_VERSION, httpClient: Stripe.createFetchHttpClient(), maxNetworkRetries: maxRetries,
+    timeout: PATIENCE,
   });
+
+/** Whether Stripe never answered, so that what it was asked for may have happened, or still might. */
+export const noAnswer = (error: unknown): boolean => !(error as Partial<Stripe.errors.StripeError>).statusCode;
 
 /** What went wrong, for the log. Stripe's own words are left out, because they can repeat an email address or part of a key. */
 export function errorForLog(error: unknown): string {
@@ -75,6 +85,11 @@ function salesClosed(env: Env): boolean {
   if (setting !== "closed") console.warn('PREMIUM_SALES should be "open" or "closed", so new sales are closed.');
   return true;
 }
+
+export const SANDBOX_ONLINE = "This site uses Stripe's sandbox keys, so a test card gives anyone's account Premium. Only use them on your own computer.";
+
+/** Whether to warn of that. An online site can work with sandbox keys, but nobody pays. */
+export const sandboxOnline = (env: Env): boolean => membersOn(env) && !isLive(env) && !isDev(env);
 
 /** Whether memberships work: looking after them, and hearing from Stripe about them. */
 export const membersOn = (env: Env): boolean => hasSecrets(env) && unsafeKey(env) === null;

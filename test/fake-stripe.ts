@@ -399,7 +399,7 @@ export function fakeStripe(): FakeStripe {
       if (p.mode === "setup") {
         // Those tried in the sandbox. Anything about paying is refused.
         const known = ["mode", "customer", "client_reference_id", "currency", "metadata", "ui_mode", "return_url", "success_url", "cancel_url",
-          "allowed_payment_method_types", "billing_address_collection", "customer_update"];
+          "allowed_payment_method_types", "billing_address_collection", "customer_update", "wallet_options"];
         const unknown = Object.keys(p).filter((name) => !known.includes(name));
         if (unknown.length) refuse(`You can't use ${unknown} in setup mode.`);
       }

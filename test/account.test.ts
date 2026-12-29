@@ -246,6 +246,29 @@ describe("what a subscriber sees", () => {
     expect(page.text).not.toContain("won't be charged");
   });
 
+  describe("while the owner has paused their payments in Stripe", () => {
+    const pause_collection = { behavior: "void", resumes_at: null }, PAUSED = "Your payments are paused for now.";
+
+    it.each<[string, Record<string, unknown>, string]>([
+      ["active", {}, `Yearly plan ${PAUSED} Switch to monthly`],
+      ["on trial", { status: "trialing", periodEnd: IN_A_WEEK }, `Yearly plan, free trial Your trial ends on 5 January. ${PAUSED} Switch to monthly`],
+      ["set to end later", { cancel_at: NEXT_YEAR + 9 * 86_400 }, `Yearly plan ${PAUSED} Premium ends on 14 January 2028.`],
+    ])("isn't promised a next payment (%s)", async (_, o, expected) => {
+      await subscriber({ ...o, pause_collection });
+      expect(await membership()).toBe(`Premium ${expected}`);
+    });
+
+    it("is still told of a switch that is waiting, and its price", async () => {
+      switching(stripe, await subscriber({ pause_collection }), "monthly", NEXT_YEAR);
+      expect(await membership("/account?updated=1")).toBe(`Premium Yearly plan You'll move to the monthly plan on 5 January 2028, for A$12 a month. ${PAUSED} Keep yearly`);
+    });
+
+    it("is still told of a bill from before that is about to be charged", async () => {
+      stripe.addDraft(await subscriber({ pause_collection }), 5900);
+      expect(await membership()).toContain("Your next payment of A$59 is due now.");
+    });
+  });
+
   const ENDING = { cancel_at_period_end: true };
   it.each<[string, Record<string, unknown>, "a bill" | "a paid bill" | "an older bill" | "no bill", boolean]>([
     ["unpaid", {}, "no bill", false], ["paused", {}, "no bill", false], ["paused", ENDING, "no bill", true], ["canceled", {}, "no bill", true],
@@ -366,7 +389,8 @@ describe("what a subscriber sees", () => {
     it("keeps waiting after a change, because only Stripe can say how it went", async () => {
       await subscriber({ cancel_at: IN_A_WEEK });
       const { opened, loading, arrive } = await openSlowly("/account?change=cancelled");
-      await vi.advanceTimersByTimeAsync(20_000);
+      // Each try at asking Stripe has 20.
+      await vi.advanceTimersByTimeAsync(19_000);
       expect(opened.page).toBeUndefined();
       arrive();
       await loading;

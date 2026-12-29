@@ -36,7 +36,7 @@ const COLUMNS = `user_id AS userId, stripe_customer_id AS stripeCustomerId, stri
 export const getBilling = (env: Env, userId: string): Promise<Billing | null> =>
   env.DB.prepare(`SELECT ${COLUMNS} FROM billing WHERE user_id = ?`).bind(userId).first<Billing>();
 
-const byCustomer = (env: Env, customerId: string): Promise<Billing | null> =>
+export const byCustomer = (env: Env, customerId: string): Promise<Billing | null> =>
   env.DB.prepare(`SELECT ${COLUMNS} FROM billing WHERE stripe_customer_id = ?`).bind(customerId).first<Billing>();
 
 /** Whether the subscription still exists, so the person must not be sold another. */
@@ -208,15 +208,19 @@ function forChanging(subscription: Stripe.Subscription): LiveSubscription {
     plan: planOf(item.price),
     until: ms(Math.min(item.current_period_end, subscription.cancel_at ?? Infinity)),
     // The list was asked to expand it, so only an ID means something is wrong. A trial's own bill is for nothing.
-    billDue: typeof bill === "string" ? null : bill !== null && isDue(bill),
+    billDue: typeof bill === "string" ? null : bill !== null && isOwed(bill),
     latestBill: billOf(bill),
     paymentsPaused: subscription.pause_collection !== null,
   };
 }
 
-/** Whether an invoice is still to be paid. One that has just been made is a draft for about an hour. */
-export const isDue = ({ status, amount_due: amount }: Stripe.Invoice): boolean =>
-  (status === "draft" || status === "open") && amount > 0;
+/**
+ * Whether an invoice is still to be paid. Every page and email goes by this. One that has just been made is a draft for about
+ * an hour, and then it's charged. Stripe leaves some drafts alone, such as those it makes while a subscription is unpaid, so
+ * those are never charged.
+ */
+export const isOwed = ({ status, amount_due: amount, auto_advance: charges }: Stripe.Invoice): boolean =>
+  (status === "open" || (status === "draft" && charges === true)) && amount > 0;
 
 /** Null if there is none, or if Stripe wasn't asked for all of it. */
 export const billOf = (invoice: string | Stripe.Invoice | null): Bill | null =>

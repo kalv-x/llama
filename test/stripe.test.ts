@@ -1,10 +1,10 @@
 import { env } from "cloudflare:workers";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { keyProblem, setUpStripe, testClockCheckout } from "../scripts/stripe-catalog";
 import { COUNTRIES, type Currency, type PlanName } from "../src/config";
-import { findPrice, membersOn, publishableKey, salesOn, salesProblem, siteUrl, stripeFor } from "../src/stripe";
+import { findPrice, membersOn, publishableKey, SANDBOX_ONLINE, salesOn, salesProblem, siteUrl, stripeFor } from "../src/stripe";
 import { fakeStripe } from "./fake-stripe";
-import { changeLegal } from "./helpers";
+import { changeLegal, get } from "./helpers";
 
 const live = { ...env, STRIPE_SECRET_KEY: "sk_live_x", STRIPE_PUBLISHABLE_KEY: "pk_live_x" };
 
@@ -111,6 +111,44 @@ describe("whether sales are on", () => {
       expect(siteUrl({ ...env, SITE_URL, DEV_MODE: "true" })).toBe("http://localhost:8787");
     }
     expect(() => siteUrl({ ...env, SITE_URL: undefined })).toThrow("SITE_URL");
+  });
+});
+
+describe("waiting for Stripe", () => {
+  it("stops after 20 seconds a try, as a lost answer and not a refusal", async () => {
+    const stripe = fakeStripe(), held = stripe.holdNextRequest("GET /v1/prices");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    let error: unknown;
+    const asked = findPrice(stripeFor(env, 0), "yearly", "aud").catch((e) => (error = e));
+    await held.sent;
+    await vi.advanceTimersByTimeAsync(19_900);
+    expect(error).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(200);
+    await asked;
+    expect(error).toMatchObject({ type: "StripeConnectionError", statusCode: undefined });
+  });
+});
+
+describe("sandbox keys on a site that is online", () => {
+  const warnings = async (path: string, changes: Partial<typeof env>) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    fakeStripe();
+    await get(path, { env: changes });
+    const { calls } = warn.mock;
+    warn.mockRestore();
+    return calls.filter(([text]) => text === SANDBOX_ONLINE).length;
+  };
+
+  it.each(["/", "/premium", "/account"])("are warned of once for %s", async (path) => {
+    expect(await warnings(path, {})).toBe(1);
+    expect(await warnings(path, { STRIPE_SECRET_KEY: "rk_test_x", SHOW_CODES: "true" })).toBe(1);
+  });
+
+  it.each<[string, Partial<typeof env>]>([
+    ["on your own computer", { DEV_MODE: "true" }], ["with live keys", { STRIPE_SECRET_KEY: "sk_live_x" }], ["without keys", { STRIPE_SECRET_KEY: "" }],
+  ])("aren't %s", async (_, changes) => {
+    expect(await warnings("/premium", changes)).toBe(0);
   });
 });
 

@@ -136,8 +136,9 @@ describe("starting", () => {
     expect(Object.fromEntries(created.params)).toEqual({
       mode: "setup", customer: customer().id, client_reference_id: user.id, currency: "nzd",
       billing_address_collection: "auto", "customer_update[address]": "auto", "customer_update[name]": "auto",
-      "allowed_payment_method_types[0]": "card", "allowed_payment_method_types[1]": "link",
-      ...(inPage ? { ui_mode: "elements", return_url: done } : { ui_mode: "hosted_page", success_url: done, cancel_url: `${ORIGIN}/account` }),
+      "allowed_payment_method_types[0]": "card",
+      ...(inPage ? { "allowed_payment_method_types[1]": "link", ui_mode: "elements", return_url: done }
+        : { "wallet_options[link][display]": "never", ui_mode: "hosted_page", success_url: done, cancel_url: `${ORIGIN}/account` }),
     });
     expect(logs.text()).toBe("");
   });

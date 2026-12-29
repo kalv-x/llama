@@ -129,12 +129,15 @@ bothWays("starting checkout", () => {
       "metadata[plan]": "yearly",
       "line_items[0][price]": "price_yearly", "line_items[0][quantity]": "1",
       billing_address_collection: "auto", payment_method_collection: "always",
-      "allowed_payment_method_types[0]": "card", "allowed_payment_method_types[1]": "link",
+      "allowed_payment_method_types[0]": "card",
       "adaptive_pricing[enabled]": "false", "subscription_data[trial_period_days]": "7",
       "subscription_data[billing_mode][type]": "flexible", "subscription_data[metadata][user_id]": user.id,
       "customer_update[address]": "auto", "customer_update[name]": "auto",
-      ...(inPage ? { ui_mode: "elements", return_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}` } : {
-        ui_mode: "hosted_page", success_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}`,
+      ...(inPage ? {
+        "allowed_payment_method_types[1]": "link", ui_mode: "elements", return_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}`,
+      } : {
+        // Stripe's own page would offer to save the card with Link, already ticked.
+        "wallet_options[link][display]": "never", ui_mode: "hosted_page", success_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${ORIGIN}/premium?country=AU&plan=yearly`,
       }),
     });
@@ -1104,12 +1107,27 @@ bothWays("coming back from Stripe", () => {
     expect((await row()).status).toBeNull();
   });
 
-  it.each([true, false])("gives 404 for another person's session (has their own row: %s)", async (hasRow) => {
-    const path = await buy();
+  it.each([true, false])("says that another person's payment isn't theirs, but not whose it is (has their own row: %s)", async (hasRow) => {
+    const path = await buy(), paidFor = stripe.sessions[0];
     const ana = await signIn("ana@example.com");
     if (hasRow) await ensureCustomer(env, ana.user, "AU");
-    expect((await get(path, { cookie: ana.cookie })).status).toBe(404);
+    const response = await get(path, { cookie: ana.cookie }), html = await response.text();
+    expect(response.status).toBe(403);
+    expect(html).toContain("<h1>This payment belongs to another account</h1>");
+    expect(html).toContain("ana@example.com");
+    expect(html.match(/<main.*<\/main>/s)![0]).toMatch(/<form method="post" action="\/logout"><button[^>]*>Sign out<\/button><\/form>/);
+    for (const theirs of [user.email, user.id, paidFor.customer, paidFor.id]) expect(html).not.toContain(theirs);
     expect(synced()).toBe(false);
+    expect(await getBilling(env, ana.user.id)).toEqual(hasRow ? expect.objectContaining({ status: null }) : null);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["isn't paid", { status: "open" }], ["is only for a card", { mode: "setup" }], ["is for nobody here", { client_reference_id: null }],
+    ["has no customer", { customer: null }], ["is for a customer who isn't here", { customer: "cus_other" }],
+  ])("gives 404 for another person's session that %s", async (_, o) => {
+    const path = await buy();
+    Object.assign(stripe.sessions[0], o);
+    expect((await get(path, { cookie: (await signIn("ana@example.com")).cookie })).status).toBe(404);
   });
 
   it("gives 404 for an ID Stripe doesn't know", async () => {

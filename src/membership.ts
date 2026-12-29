@@ -1,10 +1,10 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { type Billing, getBilling, givesPremium, idOf, isDue, isEnding, isLive, type LiveSubscription, ms, subscriptionOf, type Synced, syncCustomer } from "./billing";
+import { type Billing, getBilling, givesPremium, isEnding, isLive, isOwed, type LiveSubscription, ms, subscriptionOf, type Synced, syncCustomer } from "./billing";
 import { DAY, type Env, type PlanName } from "./config";
 import { PLAN_NAMES } from "./countries";
 import { type PremiumState, premiumState } from "./premium";
-import { errorForLog, RETRIES, stripeFor } from "./stripe";
+import { errorForLog, noAnswer, RETRIES, stripeFor } from "./stripe";
 
 /** How long the Account page waits for Stripe, in milliseconds. */
 const PATIENCE = 5_000;
@@ -58,12 +58,6 @@ export const latestBilling = async (env: Env, user: User): Promise<Billing | nul
 /** Every invoice of a customer, newest first. It's one question to Stripe for each hundred, so nearly always one. */
 const invoicesOf = (stripe: Stripe, customer: string): Promise<Stripe.Invoice[]> =>
   stripe.invoices.list({ customer, limit: 100 }).autoPagingToArray({ limit: 10_000 });
-
-/**
- * Whether an invoice is still to be paid, now or within the hour. Stripe leaves some drafts alone, such as those it makes
- * while a subscription is unpaid, so those are never charged.
- */
-const isOwed = (invoice: Stripe.Invoice): boolean => isDue(invoice) && (invoice.status === "open" || invoice.auto_advance === true);
 
 /** A bill to be paid. `soon` is for one that Stripe is about to charge, which nobody can pay until then. */
 type OwedBill = { id: string; amount: number; soon: boolean };
@@ -162,7 +156,7 @@ export async function previewCancel(env: Env, user: User): Promise<{ billing: Bi
  * - done: it's as they asked.
  * - nothing: it no longer applies, such as when the subscription has ended.
  * - failed: nothing has changed.
- * - unknown: something failed, and Stripe couldn't then be asked what they have.
+ * - unknown: something failed, and it can't be told what that did. Stripe never answered, or couldn't then be asked.
  */
 export type Changed = "done" | "nothing" | "failed" | "unknown";
 
@@ -214,7 +208,7 @@ export async function cancelMembership(env: Env, user: User, shown: string): Pro
   if (shown !== cancellingShown(cancelling)) return "different";
 
   const stripe = stripeFor(env, RETRIES);
-  let failures = 0;
+  let failures = 0, unanswered = false;
   for (const { id, ends, scheduleId } of endings) {
     try {
       // Stripe refuses to end one with the period while a schedule is attached.
@@ -225,6 +219,7 @@ export async function cancelMembership(env: Env, user: User, shown: string): Pro
       // Another click may have done it first, or only Stripe's answer was lost. The sync below tells.
       logFor(customer, `Subscription ${id} couldn't be cancelled`, error);
       failures++;
+      unanswered ||= noAnswer(error);
     }
   }
 
@@ -238,7 +233,7 @@ export async function cancelMembership(env: Env, user: User, shown: string): Pro
   if (left.length < endings.length) return "partly";
   const released = endings.some(({ id, scheduleId }) =>
     scheduleId && after.subscriptions.some((s) => s.id === id && s.scheduleId === null));
-  return released ? "switch-removed" : "failed";
+  return released ? "switch-removed" : unanswered ? "unknown" : "failed";
 }
 
 /** Ends whatever someone has straight away, with no questions. Only for testing on your own computer. */
@@ -271,7 +266,7 @@ export async function keepMembership(env: Env, user: User): Promise<Changed> {
   const { stripeCustomerId: customer, stripeSubscriptionId: id, status } = before.billing;
   if (!id || !isLive(status) || !isEnding(before.billing)) return "nothing";
 
-  let worked = true;
+  let failure: { error: unknown } | null = null;
   try {
     const stripe = stripeFor(env, RETRIES);
     // Stripe has two ways to say when one ends, and refuses to be sent both.
@@ -280,13 +275,14 @@ export async function keepMembership(env: Env, user: User): Promise<Changed> {
     else if (at !== null) await stripe.subscriptions.update(id, { cancel_at: "" });
   } catch (error) {
     logFor(customer, `Subscription ${id} couldn't be kept`, error);
-    worked = false;
+    failure = { error };
   }
   const after = await syncAfter(env, customer);
-  if (worked) return "done";
+  if (!failure) return "done";
   if (!after) return "unknown";
   if (!isLive(after.billing.status)) return "nothing";
-  return isEnding(after.billing) ? "failed" : "done";
+  if (!isEnding(after.billing)) return "done";
+  return noAnswer(failure.error) ? "unknown" : "failed";
 }
 
 /** Whether they are on this plan, or will be once a switch that is waiting happens. */
@@ -411,6 +407,8 @@ export type MembershipDetails = {
   dueNow: { amount: number; currency: string } | null;
   /** Whether a payment for their subscription hasn't gone through yet. */
   billDue: boolean;
+  /** Whether the owner has paused its payments in Stripe. It carries on, but nothing new is charged. */
+  paymentsPaused: boolean;
   /** Which of all their subscriptions that's so for. */
   owing: Owing;
   /** What they owe for it on bills that can be paid now, newest first. Null if nothing. */
@@ -439,9 +437,9 @@ export async function membershipDetails(env: Env, billing: Billing, limit: Limit
 async function readDetails(
   stripe: Stripe, { stripeCustomerId: customer, stripeSubscriptionId: subscription, status, currency }: Billing,
 ): Promise<MembershipDetails> {
-  const [{ card, balance }, invoices] = await Promise.all([
+  const [{ card, balance, paymentsPaused }, invoices] = await Promise.all([
     // Without a subscription, no card is going to be charged.
-    subscription && isLive(status) ? readPayment(stripe, subscription, currency) : { card: null, balance: null },
+    subscription && isLive(status) ? readPayment(stripe, subscription, currency) : { card: null, balance: null, paymentsPaused: false },
     // By customer, so that people who have left keep theirs. All of them, because any could still be unpaid.
     invoicesOf(stripe, customer),
   ]);
@@ -467,7 +465,7 @@ async function readDetails(
     };
   });
   return {
-    card, billDue: due.length > 0, owing: owingIn(invoices), dueNow, owed, receipts: receipts.sort((a, b) => b.date - a.date).slice(0, MOST_RECEIPTS),
+    card, paymentsPaused, billDue: due.length > 0, owing: owingIn(invoices), dueNow, owed, receipts: receipts.sort((a, b) => b.date - a.date).slice(0, MOST_RECEIPTS),
     // Stripe only takes it off a draft once that is finished, so what will be left for the next bill isn't known yet.
     balance: drafts.some((invoice) => invoice.total > 0) ? null : balance,
   };
@@ -495,15 +493,18 @@ const BRANDS: Record<string, string> = {
   eftpos_au: "eftpos", jcb: "JCB", mastercard: "Mastercard", unionpay: "UnionPay", visa: "Visa",
 };
 
-/** What a subscription is paid with, which is its own card or else the customer's, and the customer's balance in its currency. */
-async function readPayment(stripe: Stripe, id: string, currency: string | null): Promise<Pick<MembershipDetails, "card" | "balance">> {
-  const { default_payment_method: own, customer } = await stripe.subscriptions.retrieve(id, {
+/** What a subscription is paid with, which is its own card or else the customer's, the customer's balance in its currency, and whether it's paused. */
+async function readPayment(
+  stripe: Stripe, id: string, currency: string | null,
+): Promise<Pick<MembershipDetails, "card" | "balance" | "paymentsPaused">> {
+  const { default_payment_method: own, customer, pause_collection: paused } = await stripe.subscriptions.retrieve(id, {
     expand: ["default_payment_method", "customer.invoice_settings.default_payment_method"],
   });
   const known = typeof customer === "string" || customer.deleted ? null : customer;
   return {
     card: describeCard(own ?? known?.invoice_settings.default_payment_method ?? null),
     balance: known && known.currency === currency ? known.balance : null,
+    paymentsPaused: paused !== null,
   };
 }
 

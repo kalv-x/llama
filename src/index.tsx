@@ -24,8 +24,8 @@ import {
 } from "./pages";
 import { blankPlan, makePlan } from "./planner";
 import { hasPremium, isFeature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
-import { PremiumPage, SoonPage, WelcomePage } from "./premium-pages";
-import { errorForLog, isLive, membersOn, publishableKey, salesOn, salesProblem } from "./stripe";
+import { OtherAccountPage, PremiumPage, SoonPage, WelcomePage } from "./premium-pages";
+import { errorForLog, isLive, membersOn, publishableKey, SANDBOX_ONLINE, sandboxOnline, salesOn, salesProblem } from "./stripe";
 import { keepPlan, quoteSwitch, switchPlan } from "./switching";
 import { addTrip, claimPlan, deleteTrip, getTrip, isTripId, listTrips, plansLeft, plansReset, refundPlan, saveDay, type Trip } from "./trips";
 import { handleWebhook } from "./webhook";
@@ -74,6 +74,7 @@ const headersForEmail = secureHeaders({
 });
 
 app.use(async (c, next) => {
+  if (sandboxOnline(c.env)) console.warn(SANDBOX_ONLINE);
   await next();
   // Chosen now, because only the page itself knows what it shows.
   const shows = c.get("shows");
@@ -118,7 +119,7 @@ async function field(c: Ctx, name: string): Promise<string> {
   return typeof value === "string" ? value : "";
 }
 
-const page = (c: Ctx, content: unknown, status: 200 | 400 | 404 | 422 | 429 | 500 = 200) =>
+const page = (c: Ctx, content: unknown, status: 200 | 400 | 403 | 404 | 422 | 429 | 500 = 200) =>
   c.html(`<!DOCTYPE html>${content}`, status);
 
 app.get("/", (c) => page(c, <LandingPage site={site(c)} today={earliest()} selling={salesOn(c.env)} />));
@@ -429,6 +430,7 @@ app.get("/premium/welcome", whenMembers, signedIn, async (c) => {
   const user = c.get("user")!;
   const result = await finishCheckout(c.env, user, c.req.query("session_id") ?? "", afterwards(c));
   if (result === "unknown") return c.notFound();
+  if (result === "other") return page(c, <OtherAccountPage site={site(c)} user={user} />, 403);
   if (result === "open") return c.redirect("/premium", 303);
   const billing = result === "done" ? await ifReadable(getBilling(c.env, user.id)) : null;
   if (!billing) {

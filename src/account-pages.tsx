@@ -463,21 +463,24 @@ function nextUp(billing: Billing, details: MembershipDetails | null | undefined)
   const { status, plan, amount, currency, currentPeriodEnd, nextPlan, nextAmount, nextChangeAt } = billing;
   const first = status === "trialing", due = dueNow(details), on = (ms: number | null) => (ms === null ? null : `on ${dayOf(billing)(ms)}`);
   const part = maybePart(billing), forPlan = part ? null : toPay(plan, amount, currency, details), when = on(currentPeriodEnd);
+  // Nothing new is charged until the owner starts them again in Stripe, and when that will be isn't known.
+  const paused = !details?.paymentsPaused ? null
+    : [first && when && `Your trial ends ${when}.`, "Your payments are paused for now."].filter(Boolean).join(" ");
   if (premiumState(billing).kind !== "switching") {
     // An older bill that hasn't been paid holds up a switch too.
     const holdUp = details?.owed ? OWING : due && "You can switch plan once it goes through.";
-    return [due ?? nextPayment(first, forPlan, when), plan && billing.cancelAt === null && holdUp].filter(Boolean).join(" ");
+    return [due ?? paused ?? nextPayment(first, forPlan, when), plan && billing.cancelAt === null && holdUp].filter(Boolean).join(" ");
   }
 
   // The switch usually comes with the next payment, which is then for the new plan. If it comes later, it's for this one.
   const order = nextChangeAt === null || currentPeriodEnd === null ? null : nextChangeAt - currentPeriodEnd;
-  const pay = order === null || part ? null : order > 0 ? forPlan : toPay(nextPlan, nextAmount, currency, details);
+  const pay = order === null || part || paused ? null : order > 0 ? forPlan : toPay(nextPlan, nextAmount, currency, details);
   // The new price is left out where the payment has it, so that nothing is said twice.
   const price = !due && pay && "amount" in pay && order !== null && order <= 0 ? null : priceOf(nextPlan, nextAmount, currency);
   const what = !nextPlan ? "Your plan will change"
     : nextChangeAt === null ? `You're set to move to the ${nextPlan} plan` : `You'll move to the ${nextPlan} plan`;
   const move = `${[what, on(nextChangeAt)].filter(Boolean).join(" ")}${price ? `, for ${price}` : ""}.`;
-  const payment = due ?? nextPayment(first, pay, order === 0 ? "that day" : when);
+  const payment = due ?? paused ?? nextPayment(first, pay, order === 0 ? "that day" : when);
   return due || (order !== null && order > 0) ? `${payment} ${move}` : `${move} ${payment}`;
 }
 

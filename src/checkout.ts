@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { type Billing, findCustomer, getBilling, idOf, isLive, type Synced, syncCustomer } from "./billing";
+import { type Billing, byCustomer, findCustomer, getBilling, idOf, isLive, type Synced, syncCustomer } from "./billing";
 import { COUNTRIES, type CountryCode, type Env, LOOKUP_KEYS, type PlanName, TRIAL_DAYS } from "./config";
 import { syncAndWelcome } from "./emails";
 import { premiumPath } from "./premium";
@@ -88,7 +88,7 @@ export async function startCheckout(
       billing_address_collection: "auto", payment_method_collection: "always",
       // Otherwise Stripe keeps what they enter with this session only. Bills and watching tax thresholds need it.
       customer_update: { address: "auto", name: "auto" },
-      allowed_payment_method_types: ["card", "link"], adaptive_pricing: { enabled: false },
+      ...waysToPay(o.inPage), adaptive_pricing: { enabled: false },
       subscription_data: {
         billing_mode: { type: "flexible" }, metadata: { user_id: user.id },
         ...(trial && { trial_period_days: TRIAL_DAYS }),
@@ -203,9 +203,22 @@ export async function findSession(stripe: Stripe, id: string, expand?: string[])
   }
 }
 
+/**
+ * What a page at Stripe takes. In the pop-up, Link is a button of its own. Stripe's whole page would also offer to save a
+ * card with Link, already ticked, so there it's left out. Cards include Apple Pay and Google Pay.
+ */
+export const waysToPay = (inPage: boolean) => (inPage ? { allowed_payment_method_types: ["card" as const, "link" as const] }
+  : { allowed_payment_method_types: ["card" as const], wallet_options: { link: { display: "never" as const } } });
+
 /** Whether a session was made for this person and their own customer. */
 export const isTheirs = (session: Stripe.Checkout.Session, user: User, stored: Billing): boolean =>
   session.client_reference_id === user.id && session.customer !== null && idOf(session.customer) === stored.stripeCustomerId;
+
+/** Whether another person here has paid on this page, such as when someone has since signed in with another address. */
+async function isSomeoneElses(env: Env, user: User, { mode, status, customer, client_reference_id: whose }: Stripe.Checkout.Session): Promise<boolean> {
+  if (mode !== "subscription" || status !== "complete" || !customer || !whose || whose === user.id) return false;
+  return (await byCustomer(env, idOf(customer)))?.userId === whose;
+}
 
 export const SESSION_ID = /^cs_\w{1,250}$/;
 
@@ -215,17 +228,18 @@ export const SESSION_ID = /^cs_\w{1,250}$/;
  * - done: they paid, and it's saved.
  * - later: something failed, so we can't tell yet. The webhook will save it if they paid.
  * - open: the page wasn't paid.
- * - unknown: it isn't a payment page of theirs.
+ * - other: someone else here paid on it.
+ * - unknown: it isn't a payment page that anyone here has used.
  */
 export async function finishCheckout(
   env: Env, user: User, sessionId: string, later?: (work: Promise<void>) => void,
-): Promise<"done" | "later" | "open" | "unknown"> {
+): Promise<"done" | "later" | "open" | "other" | "unknown"> {
   if (!SESSION_ID.test(sessionId)) return "unknown";
   try {
     const session = await findSession(stripeFor(env, RETRIES), sessionId);
     if (!session) return "unknown";
     const stored = await getBilling(env, user.id);
-    if (!stored || !isTheirs(session, user, stored)) return "unknown";
+    if (!stored || !isTheirs(session, user, stored)) return (await isSomeoneElses(env, user, session)) ? "other" : "unknown";
     if (session.status !== "complete") return "open";
 
     const billing = await syncAndWelcome(env, stored.stripeCustomerId, later);

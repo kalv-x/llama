@@ -46,7 +46,14 @@ export const STRIPE_API_VERSION = "2026-12-16.endive";
 /** How the site finds each price in Stripe, so no price IDs are written down here. */
 export const LOOKUP_KEYS: Record<PlanName, string> = { monthly: "premium_monthly", yearly: "premium_yearly" };
 
-/** Where Premium is sold. Prices are in cents and include tax. */
+/**
+ * Where Premium is sold. Prices are in cents and include tax.
+ *
+ * Never remove a country that has members, or change its currency. Their Account page and emails look up its time zone and
+ * currency symbol here, so they'd stop working while Stripe kept charging. To stop selling in one, keep it here, and add a
+ * list of the countries that are still on sale. Use that list in isCountry and visitorCountry (src/countries.ts), for the
+ * choices on the Premium page (src/premium-pages.tsx), and for the names in the terms (src/legal.ts).
+ */
 export const COUNTRIES: Record<CountryCode, {
   name: string; currency: Currency; symbol: string; monthly: number; yearly: number; timeZone: string;
 }> = {

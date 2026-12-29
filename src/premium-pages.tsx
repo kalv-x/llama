@@ -1,5 +1,6 @@
 import type { Child } from "hono/jsx";
 import { Band, Mark } from "./art";
+import type { User } from "./auth";
 import type { Billing } from "./billing";
 import { offerTerms } from "./checkout";
 import {
@@ -8,7 +9,7 @@ import {
 import { money, PLAN_NAMES, priceOf, saving } from "./countries";
 import { localDate } from "./dates";
 import { MapPin, NewPlan, Phone, Route } from "./icons";
-import { FeaturePitch, FreePlan, Layout, PremiumList, Problem, type Site } from "./pages";
+import { FeaturePitch, FreePlan, Layout, PremiumList, Problem, SignOut, type Site } from "./pages";
 import { type Feature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
 import type { Trip } from "./trips";
 
@@ -302,6 +303,15 @@ export const WelcomePage = ({ site, billing }: { site: Site; billing: Billing })
     </Layout>
   );
 };
+
+/** For someone who comes back from paying while signed in as somebody else. It doesn't say whose payment it is. */
+export const OtherAccountPage = ({ site, user }: { site: Site; user: User }) => (
+  <Layout site={site} title="Another account's payment | Llama">
+    <h1>This payment belongs to another account</h1>
+    <p>You're signed in as {user.email}. If you made this payment, sign out, then sign in with the email address you used for it. You won't need to pay again.</p>
+    <SignOut user={user} />
+  </Layout>
+);
 
 /** The features that aren't built yet, and what each will do. */
 const SOON = {

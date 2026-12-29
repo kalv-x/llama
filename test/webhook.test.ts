@@ -166,6 +166,12 @@ describe("when it can't be handled", () => {
     for (const secret of ["@", "whsec", signature, body]) expect(logs.text()).not.toContain(secret);
   });
 
+  it("logs none of Stripe's own words, which can repeat an address or part of a key", async () => {
+    stripe.fail("/v1/subscriptions", 500);
+    expect((await deliverSigned(eventBody("invoice.paid"))).status).toBe(500);
+    expect(logs.text()).toBe(`Webhook invoice.paid evt_1 failed for customer ${customer}: StripeAPIError 500`);
+  });
+
   it.each([
     ["without a webhook secret", { STRIPE_WEBHOOK_SECRET: "" }, null],
     ["without a Stripe key", { STRIPE_SECRET_KEY: "" }, null],

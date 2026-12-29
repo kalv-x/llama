@@ -6,6 +6,7 @@ import { findCustomer, syncCustomer } from "../src/billing";
 import { type CountryCode, type Env, SESSION_LIFETIME } from "../src/config";
 import worker from "../src/index";
 import { LEGAL, LEGAL_NAMES, type LegalName } from "../src/legal";
+import { SANDBOX_ONLINE } from "../src/stripe";
 import type { FakeStripe } from "./fake-stripe";
 
 export const ORIGIN = "https://llama.test";
@@ -134,11 +135,12 @@ export function stopClock(at: number) {
   onTestFinished(() => void vi.useRealTimers());
 }
 
-/** Keeps what is logged out of the test output, to be read by the test. */
+/** Keeps what is logged out of the test output, to be read by the test. Leaves out what every request here warns of. */
 export function catchLogs() {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  onTestFinished(() => (error.mockRestore(), warn.mockRestore()));
+  const warn = vi.fn<typeof console.warn>();
+  const spy = vi.spyOn(console, "warn").mockImplementation((...args) => void (args[0] === SANDBOX_ONLINE || warn(...args)));
+  onTestFinished(() => (error.mockRestore(), spy.mockRestore()));
   return { error, warn, text: () => [...error.mock.calls, ...warn.mock.calls].map((call) => call.join(" ")).join("\n") };
 }
 
