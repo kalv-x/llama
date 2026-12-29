@@ -169,7 +169,8 @@ describe("when it can't be handled", () => {
   it.each([
     ["without a webhook secret", { STRIPE_WEBHOOK_SECRET: "" }, null],
     ["without a Stripe key", { STRIPE_SECRET_KEY: "" }, null],
-    ["with a problem, which is logged", { SITE_URL: "" }, "SITE_URL isn't set, so emails couldn't link back to the site."],
+    ["with a live key where anyone can sign in, which is logged", { STRIPE_SECRET_KEY: "sk_live_x", SHOW_CODES: "true" },
+      "A live Stripe key can't be used while SHOW_CODES"],
   ])("gets a 503 while sales are off (%s), whatever its signature", async (_, off, problem) => {
     const body = eventBody("invoice.paid");
     for (const signature of [await sign(body), undefined]) {

@@ -14,7 +14,7 @@ export default defineConfig({
       TEST_MIGRATIONS: await readD1Migrations(path.join(import.meta.dirname, "migrations")),
       STRIPE_SECRET_KEY: "sk_test_fake", STRIPE_WEBHOOK_SECRET: "whsec_fake",
       STRIPE_PUBLISHABLE_KEY: "pk_test_fake", SITE_URL: "https://llama.test",
-      RESEND_API_KEY: "re_fake", ANTHROPIC_API_KEY: "", SHOW_CODES: "false", DEV_MODE: "",
+      RESEND_API_KEY: "re_fake", ANTHROPIC_API_KEY: "", SHOW_CODES: "false", DEV_MODE: "", PREMIUM_SALES: "open",
       ANTHROPIC_BASE_URL: "https://anthropic.invalid", PLAN_MODEL: "test-model", EMAIL_FROM: "Llama <hello@llama.test>",
       },
     },

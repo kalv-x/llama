@@ -12,8 +12,8 @@ import type { Trip } from "./trips";
 
 export type Site = {
   user: User | null; testSite: boolean;
-  /** Whether Premium can be bought. */
-  selling: boolean;
+  /** Whether memberships work, so the site shows Premium and accounts. New sales may still be closed. */
+  members: boolean;
   /** Whether to offer switching to a new customer, to try buying Premium. Only ever on your own computer. */
   newCustomer: boolean;
 };
@@ -66,11 +66,11 @@ export function Layout({ site, title, children, wide, popup }: {
         <header class="top">
           <a class="logo" href="/"><Mark />Llama</a>
           <nav aria-label="Main">
-            {site.selling ? <a href="/premium">Premium</a> : <a href="/pricing">Pricing</a>}
+            {site.members ? <a href="/premium">Premium</a> : <a href="/pricing">Pricing</a>}
             {site.user ? (
               <>
                 <a href="/trips">My trips</a>
-                {site.selling ? <AccountMenu user={site.user} /> : <SignOut user={site.user} />}
+                {site.members ? <AccountMenu user={site.user} /> : <SignOut user={site.user} />}
               </>
             ) : <a href="/login">Sign in</a>}
           </nav>
@@ -147,7 +147,11 @@ const Locked = ({ feature, trip }: { feature: Feature; trip: Trip }) => (
   </a>
 );
 
-export const LandingPage = ({ site, today }: { site: Site; today: string }) => (
+export const LandingPage = ({ site, today, selling }: {
+  site: Site; today: string;
+  /** Whether someone new can buy Premium. */
+  selling: boolean;
+}) => (
   <Layout site={site} title="Llama: day-by-day trip plans" wide>
     <section class="hero">
       <div class="wrap">
@@ -164,8 +168,10 @@ export const LandingPage = ({ site, today }: { site: Site; today: string }) => (
     <section class="closing">
       <div class="wrap">
         <h2>Plan as many trips as you like, free</h2>
-        <p>Premium is for when you're on the road: better routes, Google Maps and your trip offline.{!site.selling && " It's coming soon."}</p>
-        <p>{site.selling ? <a href="/premium">Get Llama Premium</a> : <a href="/pricing">See pricing</a>}</p>
+        <p>Premium is for when you're on the road: better routes, Google Maps and your trip offline.{!site.members && " It's coming soon."}</p>
+        <p>{site.members
+          ? <a href="/premium">{selling ? "Get Llama Premium" : "About Premium"}</a>
+          : <a href="/pricing">See pricing</a>}</p>
       </div>
     </section>
   </Layout>

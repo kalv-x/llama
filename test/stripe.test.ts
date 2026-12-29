@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { keyProblem, setUpStripe, testClockCheckout } from "../scripts/stripe-catalog";
 import { COUNTRIES, type Currency, type PlanName } from "../src/config";
 import { LEGAL } from "../src/legal";
-import { findPrice, portalConfig, salesOn, salesProblem, siteUrl, stripeFor } from "../src/stripe";
+import { findPrice, membersOn, portalConfig, salesOn, salesProblem, siteUrl, stripeFor } from "../src/stripe";
 import { fakeStripe } from "./fake-stripe";
 
 const live = { ...env, STRIPE_SECRET_KEY: "sk_live_x", STRIPE_PUBLISHABLE_KEY: "pk_live_x" };
@@ -44,6 +44,25 @@ describe("whether sales are on", () => {
   it("doesn't need a publishable key", () => {
     for (const key of [undefined, ""]) expect(salesOn({ ...env, STRIPE_PUBLISHABLE_KEY: key })).toBe(true);
     expect(salesProblem(live)).toContain("terms");
+  });
+  it("keeps members on where only new sales have a problem", () => {
+    const closed = [
+      { ...env, PREMIUM_SALES: "closed" }, { ...env, SITE_URL: undefined },
+      { ...env, STRIPE_PUBLISHABLE_KEY: "sk_test_x" }, live,
+    ];
+    for (const settings of closed) expect([membersOn(settings), salesOn(settings)]).toEqual([true, false]);
+  });
+  it("turns members off without both secrets, or with a live key that isn't safe", () => {
+    expect(membersOn({ ...env, STRIPE_SECRET_KEY: undefined })).toBe(false);
+    expect(membersOn({ ...env, STRIPE_WEBHOOK_SECRET: undefined })).toBe(false);
+    for (const key of ["sk_live_x", "rk_live_x"]) {
+      expect(membersOn({ ...live, STRIPE_SECRET_KEY: key, SHOW_CODES: "true" })).toBe(false);
+      expect(membersOn({ ...live, STRIPE_SECRET_KEY: key, DEV_MODE: "true" })).toBe(false);
+    }
+    expect(membersOn({ ...env, SHOW_CODES: "true", DEV_MODE: "true" })).toBe(true);
+  });
+  it("gives the reason members are off ahead of any other", () => {
+    expect(salesProblem({ ...live, SHOW_CODES: "true", STRIPE_PUBLISHABLE_KEY: "pk_test_x" })).toContain("SHOW_CODES");
   });
   it("knows the site's address", () => {
     expect(siteUrl(env)).toBe("https://llama.test");

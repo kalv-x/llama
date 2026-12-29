@@ -224,7 +224,7 @@ describe("when the portal can't be opened", () => {
   it.each([
     ["without a webhook secret", { STRIPE_WEBHOOK_SECRET: "" }],
     ["without a Stripe key", { STRIPE_SECRET_KEY: "" }],
-    ["with a problem", { SITE_URL: "" }],
+    ["with a live key where anyone can sign in", { STRIPE_SECRET_KEY: "sk_live_x", SHOW_CODES: "true" }],
   ])("isn't there while sales are off (%s), signed in or not", async (_, off) => {
     for (const who of [cookie, undefined]) {
       const response = await post("/premium/manage", { cancel: "1" }, { cookie: who, env: off });
@@ -267,7 +267,7 @@ describe("coming back from the portal", () => {
   it("asks Stripe nothing for someone signed out or with no customer, or while sales are off", async () => {
     await back();
     await subscriber();
-    const others = [{ cookie: undefined }, { env: { STRIPE_SECRET_KEY: "" } }, { env: { SITE_URL: "" } }];
+    const others = [{ cookie: undefined }, { env: { STRIPE_SECRET_KEY: "" } }, { env: { STRIPE_SECRET_KEY: "sk_live_x", SHOW_CODES: "true" } }];
     const statuses = await Promise.all(others.map(async (o) => (await get("/account?updated=1", { cookie, ...o })).status));
     expect(statuses).toEqual([303, 404, 404]);
     expect(stripe.calls).toEqual([]);

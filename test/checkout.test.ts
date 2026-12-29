@@ -737,7 +737,7 @@ describe("asking from the page", () => {
   });
 
   it("is refused while sales are off", async () => {
-    for (const off of [{ STRIPE_SECRET_KEY: "" }, { STRIPE_PUBLISHABLE_KEY: "pk_live_x" }]) {
+    for (const off of [{ STRIPE_SECRET_KEY: "" }, { STRIPE_SECRET_KEY: "sk_live_x", SHOW_CODES: "true" }]) {
       expect((await ask({ env: off })).status).toBe(404);
     }
     expect(stripe.calls).toEqual([]);
@@ -819,7 +819,7 @@ describe("who can use these pages", () => {
   it.each([
     ["without a webhook secret", { STRIPE_WEBHOOK_SECRET: "" }],
     ["without a Stripe key", { STRIPE_SECRET_KEY: "" }],
-    ["with a problem", { SITE_URL: "" }],
+    ["with a live key where anyone can sign in", { STRIPE_SECRET_KEY: "sk_live_x", SHOW_CODES: "true" }],
   ])("shows none of them while sales are off (%s), signed in or not", async (_, off) => {
     for (const who of [cookie, undefined]) {
       const o = { cookie: who, env: off };

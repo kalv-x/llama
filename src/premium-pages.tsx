@@ -17,16 +17,19 @@ const Hidden = ({ fields }: { fields: Record<string, string | undefined> }) => (
 );
 
 /** The one page that sells Premium. Someone who has a subscription is shown the way to their account instead. */
-export const PremiumPage = ({ site, billing, trip, problem, country, choices, popupKey }: {
+export const PremiumPage = ({ site, billing, trip, problem, country, choices, popupKey, closed }: {
   site: Site; billing: Billing | null; trip?: Trip; problem?: string;
   /** Null where Premium isn't sold. */
   country: CountryCode | null; choices: Choices;
   /** Stripe's publishable key, if they can pay in a pop-up on this page. */
   popupKey?: string;
+  /** New sales are closed, so there's no offer to make. */
+  closed?: boolean;
 }) => {
   const state = premiumState(billing);
-  const selling = state.kind === "offer" && country;
-  const title = state.kind === "offer" ? "Get Llama Premium" : "Llama Premium";
+  const offering = state.kind === "offer" && !closed;
+  const selling = offering && country;
+  const title = offering ? "Get Llama Premium" : "Llama Premium";
   return (
     <Layout site={site} title={`${title} | Llama`} popup={popupKey && state.kind === "offer" && country && (
       <PayPopup stripeKey={popupKey} title={state.trial ? "Start your free trial" : "Subscribe"}>
@@ -39,7 +42,7 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
         {selling && <ChangeCountry country={selling} choices={choices} />}
       </div>
       {/* Only with the offer: someone who has a subscription now has nothing to try again. */}
-      {state.kind === "offer" && (
+      {offering && (
         <>
           {problem === "checkout" && <Problem>We couldn't open the payment page. Try again in a minute.</Problem>}
           {problem === "changed" && <Problem>The price or free trial has changed since you opened this page. Check it below, then try again.</Problem>}
@@ -52,6 +55,7 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
         <section class="plan-premium">
           <h2>Premium</h2>
           {state.kind !== "offer" ? <Member failed={state.kind === "failed"} />
+            : closed ? <Closed />
             : country ? <Offer signedIn={site.user !== null} trial={state.trial} country={country} choices={choices} popup={Boolean(popupKey)} />
             : <NotSoldHere choices={choices} />}
         </section>
@@ -80,6 +84,13 @@ const Member = ({ failed }: { failed: boolean }) => (
     <p class="lead">{failed ? "There's a problem with your payment." : "You're on Premium."}</p>
     <PremiumList />
     <a class="button" href="/account">{failed ? "Fix it in your account" : "Go to your account"}</a>
+  </>
+);
+
+const Closed = () => (
+  <>
+    <p class="lead">Premium isn't open to new members right now.</p>
+    <PremiumList />
   </>
 );
 

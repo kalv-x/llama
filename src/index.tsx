@@ -20,7 +20,7 @@ import {
 import { blankPlan, makePlan } from "./planner";
 import { hasPremium, isFeature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
 import { PremiumPage, WelcomePage } from "./premium-pages";
-import { errorForLog, salesOn } from "./stripe";
+import { errorForLog, membersOn, salesOn, salesProblem } from "./stripe";
 import { keepPlan, quoteSwitch, switchPlan } from "./switching";
 import { addTrip, claimPlan, deleteTrip, getTrip, isTripId, listTrips, plansLeft, plansReset, refundPlan, saveDay, type Trip } from "./trips";
 import { handleWebhook } from "./webhook";
@@ -75,7 +75,7 @@ app.use(async (c, next) => {
 });
 
 const site = (c: Ctx): Site => ({
-  user: c.get("user") ?? null, testSite: showsCodes(c.env), selling: salesOn(c.env), newCustomer: isDev(c.env) && salesOn(c.env),
+  user: c.get("user") ?? null, testSite: showsCodes(c.env), members: membersOn(c.env), newCustomer: isDev(c.env) && membersOn(c.env),
 });
 // Yesterday in UTC, so that "today" is accepted in every time zone.
 const earliest = () => isoDate(Date.now() - DAY);
@@ -100,13 +100,13 @@ async function field(c: Ctx, name: string): Promise<string> {
 const page = (c: Ctx, content: unknown, status: 200 | 400 | 404 | 422 | 429 | 500 = 200) =>
   c.html(`<!DOCTYPE html>${content}`, status);
 
-app.get("/", (c) => page(c, <LandingPage site={site(c)} today={earliest()} />));
+app.get("/", (c) => page(c, <LandingPage site={site(c)} today={earliest()} selling={salesOn(c.env)} />));
 
 /** The country to show prices for, or null where Premium isn't sold. */
 const countryFor = (c: Ctx) => visitorCountry(c.req.query("country"), c.req.header("cf-ipcountry"));
 
-// Once Premium is sold, one page has the prices and the way to buy it.
-app.get("/pricing", (c) => (salesOn(c.env)
+// Once Premium is sold, one page is about it, with the prices while it can be bought.
+app.get("/pricing", (c) => (membersOn(c.env)
   ? c.redirect(`/premium${new URL(c.req.url).search}`)
   : page(c, <PricingPage site={site(c)} />)));
 
@@ -123,21 +123,28 @@ function chosen(c: Ctx) {
 app.get("/premium", async (c) => {
   const user = c.get("user"), choices = chosen(c);
   const trip = (user && choices.trip ? await getTrip(c.env, user.id, choices.trip) : null) ?? undefined;
-  if (!salesOn(c.env)) return page(c, <ComingSoonPage site={site(c)} trip={trip} feature={choices.feature} />);
+  if (!membersOn(c.env)) return page(c, <ComingSoonPage site={site(c)} trip={trip} feature={choices.feature} />);
 
   const problem = c.req.query("problem");
   // If this can't be read the page fails, because a subscriber mustn't be shown an offer. An earlier payment that was
   // still being checked may have gone through by now, so then Stripe is asked.
   const billing = user && await (problem === "checking" ? latestBilling(c.env, user) : getBilling(c.env, user.id));
   const country = countryFor(c);
+  // Members see their usual page whether or not anyone new can buy.
+  const offer = premiumState(billing).kind === "offer";
+  const closed = offer && !salesOn(c.env);
+  if (closed) {
+    const why = salesProblem(c.env);
+    if (why) console.error(`New sales are closed: ${why}`);
+  }
   // Only someone who can pay here is shown the pop-up, and only then may Stripe's form be on the page.
-  const canPay = user && country && premiumState(billing).kind === "offer";
+  const canPay = user && country && offer && !closed;
   const popupKey = (canPay && c.env.STRIPE_PUBLISHABLE_KEY) || undefined;
   if (popupKey) c.set("showsStripe", true);
   else if (canPay) console.warn("STRIPE_PUBLISHABLE_KEY isn't set, so people pay on Stripe's page instead of in a pop-up.");
   return page(c, (
     <PremiumPage
-      site={site(c)} billing={billing} trip={trip} problem={problem} country={country} popupKey={popupKey}
+      site={site(c)} billing={billing} trip={trip} problem={problem} country={country} popupKey={popupKey} closed={closed}
       choices={user ? { ...choices, trip: trip?.id } : choices}
     />
   ));
@@ -192,8 +199,8 @@ app.post("/dev/new-customer", async (c) => {
 app.post("/dev/end-subscription", async (c) => {
   if (!isDev(c.env)) return c.notFound();
   const user = c.get("user");
-  // Sales are never on here with a live key, so this can't end a real subscription.
-  if (user && salesOn(c.env)) await endForTesting(c.env, user);
+  // Members are never on here with a live key, so this can't end a real subscription.
+  if (user && membersOn(c.env)) await endForTesting(c.env, user);
   return c.redirect("/premium", 303);
 });
 
@@ -217,8 +224,14 @@ app.use("/new", signedIn);
 app.use("/trips", signedIn);
 app.use("/trips/*", signedIn);
 
-/** Hides the pages for paying while Premium isn't sold. */
-const whenSelling = async (c: Ctx, next: () => Promise<void>) => (salesOn(c.env) ? next() : c.notFound());
+/** Hides the pages about memberships where there can't be any. */
+const whenMembers = async (c: Ctx, next: () => Promise<void>) => (membersOn(c.env) ? next() : c.notFound());
+
+/** For the ways to start paying. While new sales are closed, they lead to the page that says so. */
+const whenSelling = async (c: Ctx, next: () => Promise<void>) => {
+  if (!membersOn(c.env)) return c.notFound();
+  return salesOn(c.env) ? next() : goTo(c, "/premium");
+};
 
 /** The button for someone signed out: they sign in, then come back to what they chose. */
 app.get("/premium/start", whenSelling, (c) => {
@@ -227,7 +240,7 @@ app.get("/premium/start", whenSelling, (c) => {
   return c.redirect(`/login?next=${encodeURIComponent(next)}`);
 });
 
-app.get("/account", whenSelling, signedIn, async (c) => {
+app.get("/account", whenMembers, signedIn, async (c) => {
   const user = c.get("user")!, { change, updated, problem } = c.req.query();
   // They may have just changed something, here or in Stripe's portal. If this can't be read the page fails, because a
   // subscriber mustn't be told that they have nothing.
@@ -245,14 +258,14 @@ app.get("/account", whenSelling, signedIn, async (c) => {
 
 const afterChange = (c: Ctx, result: ChangeResult) => c.redirect(`/account?change=${result}`, 303);
 
-app.get("/account/cancel", whenSelling, signedIn, async (c) => {
+app.get("/account/cancel", whenMembers, signedIn, async (c) => {
   const preview = await previewCancel(c.env, c.get("user")!);
   if (preview === "failed") return afterChange(c, "not-cancelled");
   if (preview === "nothing") return c.redirect("/account", 303);
   return page(c, <CancelPage site={site(c)} {...preview} changed={c.req.query("changed") === "1"} />);
 });
 
-app.post("/account/cancel", whenSelling, signedIn, async (c) => {
+app.post("/account/cancel", whenMembers, signedIn, async (c) => {
   const result = await cancelMembership(c.env, c.get("user")!, await field(c, "shown"));
   if (result === "different") return c.redirect("/account/cancel?changed=1", 303);
   return afterChange(c, ({
@@ -261,12 +274,12 @@ app.post("/account/cancel", whenSelling, signedIn, async (c) => {
   } as const)[result]);
 });
 
-app.post("/account/keep", whenSelling, signedIn, async (c) => {
+app.post("/account/keep", whenMembers, signedIn, async (c) => {
   const result = await keepMembership(c.env, c.get("user")!);
   return afterChange(c, ({ done: "kept", nothing: "unchanged", failed: "not-kept", unknown: "keep-unknown" } as const)[result]);
 });
 
-app.get("/account/switch", whenSelling, signedIn, async (c) => {
+app.get("/account/switch", whenMembers, signedIn, async (c) => {
   const to = c.req.query("to");
   if (!isPlan(to)) return c.redirect("/account", 303);
   const found = await quoteSwitch(c.env, c.get("user")!, to);
@@ -276,7 +289,7 @@ app.get("/account/switch", whenSelling, signedIn, async (c) => {
   return page(c, <SwitchPage site={site(c)} {...found} changed={c.req.query("changed") === "1"} />);
 });
 
-app.post("/account/switch", whenSelling, signedIn, async (c) => {
+app.post("/account/switch", whenMembers, signedIn, async (c) => {
   const to = await field(c, "to");
   if (!isPlan(to)) return c.redirect("/account", 303);
   // Nothing at all must not count as 0, which is a real amount here.
@@ -293,7 +306,7 @@ app.post("/account/switch", whenSelling, signedIn, async (c) => {
   } as const)[result]);
 });
 
-app.post("/account/keep-yearly", whenSelling, signedIn, async (c) => {
+app.post("/account/keep-yearly", whenMembers, signedIn, async (c) => {
   const result = await keepPlan(c.env, c.get("user")!);
   return afterChange(c, ({ done: "kept-plan", nothing: "unchanged", failed: "not-kept-plan", unknown: "keep-plan-unknown" } as const)[result]);
 });
@@ -324,7 +337,7 @@ app.post("/premium/checkout", whenSelling, signedIn, async (c) => {
   return goTo(c, premiumPath({ country, plan, trip: trip?.id, problem }));
 });
 
-app.post("/premium/manage", whenSelling, signedIn, async (c) => {
+app.post("/premium/manage", whenMembers, signedIn, async (c) => {
   const cancel = (await field(c, "cancel")) === "1";
   try {
     const url = await openPortal(c.env, c.get("user")!, { origin: new URL(c.req.url).origin, cancel });
@@ -334,7 +347,7 @@ app.post("/premium/manage", whenSelling, signedIn, async (c) => {
   }
 });
 
-app.get("/premium/welcome", whenSelling, signedIn, async (c) => {
+app.get("/premium/welcome", whenMembers, signedIn, async (c) => {
   const user = c.get("user")!;
   const result = await finishCheckout(c.env, user, c.req.query("session_id") ?? "");
   if (result === "unknown") return c.notFound();

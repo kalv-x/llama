@@ -16,6 +16,9 @@
     "EMAIL_FROM": "Llama <onboarding@resend.dev>",
     // Test sites only. "true" shows sign-in codes on screen instead of emailing them,
     // which means anyone can sign in as anyone.
-    "SHOW_CODES": "false"
+    "SHOW_CODES": "false",
+    // "closed" stops new people buying Premium, for when something goes wrong. Members carry on as before.
+    // Don't remove the Stripe secrets for that: it would lock members out while Stripe kept charging them.
+    "PREMIUM_SALES": "open"
   }
 }

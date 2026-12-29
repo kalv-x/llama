@@ -17,10 +17,23 @@ export function errorForLog(error: unknown): string {
   return [error.type, error.statusCode, error.code, error.param, error.requestId].filter(Boolean).join(" ");
 }
 
+const hasSecrets = (env: Env) => Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
+const isLive = (env: Env) => /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY ?? "");
+
+/** Why the Stripe key mustn't be used here at all, even for members. Null if it may. */
+function unsafeKey(env: Env): string | null {
+  if (!isLive(env)) return null;
+  if (env.SHOW_CODES === "true") return "A live Stripe key can't be used while SHOW_CODES is \"true\": anyone can sign in as anyone.";
+  if (isDev(env)) return "A live Stripe key can't be used on your own computer. Use a sandbox key.";
+  return null;
+}
+
 /** Why Premium must not be sold although Stripe is set up. Null if nothing is wrong, or it isn't set up. */
 export function salesProblem(env: Env): string | null {
-  if (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET) return null;
-  const live = /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY);
+  if (!hasSecrets(env)) return null;
+  const unsafe = unsafeKey(env);
+  if (unsafe) return unsafe;
+  const live = isLive(env);
   // Without one, people pay on Stripe's own page instead. This also stops a secret key being sent to browsers by mistake.
   if (env.STRIPE_PUBLISHABLE_KEY) {
     if (!env.STRIPE_PUBLISHABLE_KEY.startsWith("pk_")) return "STRIPE_PUBLISHABLE_KEY isn't a publishable key. Those start with pk_.";
@@ -28,19 +41,27 @@ export function salesProblem(env: Env): string | null {
       return "STRIPE_PUBLISHABLE_KEY and STRIPE_SECRET_KEY must both be sandbox keys or both be live keys.";
     }
   }
-  if (live) {
-    if (env.SHOW_CODES === "true") return "A live Stripe key can't be used while SHOW_CODES is \"true\": anyone can sign in as anyone.";
-    if (isDev(env)) return "A live Stripe key can't be used on your own computer. Use a sandbox key.";
-    if (Object.values(LEGAL).some((page) => !page.text?.trim())) {
-      return "A live Stripe key can't be used until the terms, privacy and refund pages are written.";
-    }
+  if (live && Object.values(LEGAL).some((page) => !page.text?.trim())) {
+    return "A live Stripe key can't be used until the terms, privacy and refund pages are written.";
   }
   if (!env.SITE_URL && !isDev(env)) return "SITE_URL isn't set, so emails couldn't link back to the site.";
   return null;
 }
 
-export const salesOn = (env: Env): boolean =>
-  Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET) && salesProblem(env) === null;
+/** The owner's switch for new sales. Anything but "open" or nothing closes them, so a typo made in a hurry fails safe. */
+function salesClosed(env: Env): boolean {
+  const setting = (env.PREMIUM_SALES ?? "").trim().toLowerCase();
+  if (setting === "" || setting === "open") return false;
+  // The value isn't repeated, in case something secret was pasted here.
+  if (setting !== "closed") console.warn('PREMIUM_SALES should be "open" or "closed", so new sales are closed.');
+  return true;
+}
+
+/** Whether memberships work: looking after them, and hearing from Stripe about them. */
+export const membersOn = (env: Env): boolean => hasSecrets(env) && unsafeKey(env) === null;
+
+/** Whether someone new may pay. */
+export const salesOn = (env: Env): boolean => membersOn(env) && salesProblem(env) === null && !salesClosed(env);
 
 /** The site's address without a trailing slash, for links in emails. */
 export function siteUrl(env: Env): string {

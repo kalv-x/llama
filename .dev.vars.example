@@ -7,3 +7,5 @@ STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 # Starts with pk_test_. Without it, the button to pay leads to Stripe's own page instead of opening a pop-up.
 STRIPE_PUBLISHABLE_KEY=
+# Uncomment to see the site with new sales closed, as PREMIUM_SALES in wrangler.jsonc does.
+# PREMIUM_SALES=closed

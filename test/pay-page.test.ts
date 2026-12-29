@@ -121,7 +121,7 @@ describe("where there's nothing to pay here", () => {
   it("sells nothing if the key is wrong", async () => {
     for (const key of ["sk_test_fake", "pk_live_x"]) {
       const html = await expectNoPopup("/premium", { cookie, env: { STRIPE_PUBLISHABLE_KEY: key } });
-      expect(html).toContain("Premium is coming soon");
+      expect(html).toContain("Premium isn&#39;t open to new members right now.");
       expect(html).not.toContain(key);
     }
   });
