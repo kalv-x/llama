@@ -324,6 +324,7 @@ app.post("/account/keep-yearly", whenMembers, signedIn, async (c) => {
 app.post("/account/card", whenMembers, signedIn, async (c) => {
   const started = await startCardChange(c.env, c.get("user")!, {
     origin: new URL(c.req.url).origin, inPage: fromScript(c), owed: await field(c, "owed"),
+    later: (work) => c.executionCtx.waitUntil(work),
   });
   if ("clientSecret" in started) return c.json(started);
   if ("url" in started) return c.redirect(started.url, 303);

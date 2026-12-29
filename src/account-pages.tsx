@@ -78,7 +78,7 @@ const cardUse = (details: MembershipDetails | null | undefined): string => {
     : "You aren't charged for changing your card. We'll use the new one for any payments from now on.";
 };
 
-/** public/pay.js opens Stripe's form for it in the pop-up, if there is one. If not, it leads to Stripe's own page. */
+/** public/pay.js opens the pop-up for it, if there is one. If not, it leads to Stripe's own page. */
 const ChangeCard = ({ popup, details, loud }: { popup: boolean; details: MembershipDetails | null | undefined; loud?: boolean }) => (
   <form method="post" action="/account/card" data-pay={popup || undefined}>
     <input type="hidden" name="owed" value={billsShown(details ? details.owed?.bills ?? [] : null)} />
@@ -124,12 +124,12 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
   return (
     <Layout site={site} title="Account | Llama" popup={popupKey && (
       <PayPopup
-        stripeKey={popupKey} title="Change card" loading="Loading the card form…"
+        stripeKey={popupKey} title="Change card"
+        // The total of the bills that the form sends, because those are all that may be charged.
+        button={owed ? `Save card and pay ${money(owed.amount, owed.currency)}` : "Save card"}
         problem="Something went wrong while saving your card, so try again, or close this and start over."
-        // Stripe's form always says "Total due" and nothing, because it only saves the card.
-        below={owed && <p>When you save, we'll charge this card the {money(owed.amount, owed.currency)} you owe.</p>}
       >
-        <p>{cardUse(details)}</p>
+        {!details && <p>We can't check what you owe right now, so only your card will change.</p>}
       </PayPopup>
     )}>
       <h1>Account</h1>

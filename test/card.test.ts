@@ -1,9 +1,11 @@
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../src/auth";
 import { ensureCustomer, getBilling } from "../src/billing";
 import { startCardChange } from "../src/card";
 import type { CountryCode, Env } from "../src/config";
+import worker from "../src/index";
 import { stripeFor } from "../src/stripe";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import {
@@ -12,6 +14,9 @@ import {
 
 const SESSIONS = "/v1/checkout/sessions", LIST = "/v1/subscriptions";
 const FORM = '<form method="post" action="/account/card"';
+const popupOf = (html: string) => html.slice(html.indexOf("</footer>")).split("</body>")[0];
+/** The words on Llama's own button in the pop-up. */
+const payButton = (html: string) => popupOf(html).match(/<button type="button" class="button" data-pay-confirm="true">([^<]*)<\/button>/)?.[1];
 /** The button, and what its form says was shown. It only stands out when a payment has failed. */
 const button = ({ owed = "", quiet = true, popup = true } = {}) => `${FORM}${popup ? ' data-pay="true"' : ""}><input type="hidden" name="owed" value="${owed}"/>`
   + `<button class="${quiet ? "button quiet" : "button"}">Change card</button></form>`;
@@ -21,7 +26,6 @@ const REPLACED = "You've changed your card since then, so nothing has changed.";
 const AMOUNT_CHANGED = "The amount you owe has changed. Check it below, then change your card again.";
 const NOTHING_OWED = "You don't owe anything now, so your card hasn't been changed.";
 const NOT_CHANGED = "Your card hasn't been changed. Try again in a minute.";
-const NO_CHARGE = "You aren't charged for changing your card.";
 const ONLY_CARD = "We can't check whether you owe anything right now. Only your card will change, and nothing is charged when you save it.";
 const CHANGED = "Your card has been changed.";
 const PAID = "Your card has been changed, and your payment went through.";
@@ -120,14 +124,14 @@ describe("starting", () => {
       mode: "setup", customer: customer().id, client_reference_id: user.id, currency: "nzd",
       billing_address_collection: "auto", "customer_update[address]": "auto", "customer_update[name]": "auto",
       "allowed_payment_method_types[0]": "card", "allowed_payment_method_types[1]": "link",
-      ...(inPage ? { ui_mode: "form", return_url: done } : { ui_mode: "hosted_page", success_url: done, cancel_url: `${ORIGIN}/account` }),
+      ...(inPage ? { ui_mode: "elements", return_url: done } : { ui_mode: "hosted_page", success_url: done, cancel_url: `${ORIGIN}/account` }),
     });
     expect(logs.text()).toBe("");
   });
 
   it.each(["trialing", "active", "past_due", "unpaid", "paused"])("works while %s", async (status) => {
     await member({ status });
-    expect(await startCardChange(env, user, { origin: ORIGIN, inPage: true, owed: "" })).toHaveProperty("clientSecret");
+    expect(await startCardChange(env, user, { origin: ORIGIN, inPage: true, owed: "", later: () => {} })).toHaveProperty("clientSecret");
   });
 
   it("makes no session without a live membership", async () => {
@@ -150,6 +154,55 @@ describe("starting", () => {
     expect(back).toBe(CARD_NOT_OPENED);
     expect((await visit(back)).main).toContain(`<p class="problem" role="alert">${NOT_OPENED}</p>`);
     expectLogged(id, "StripeAPIError 500");
+  });
+
+  it("asks for the membership and the bills at the same time", async () => {
+    await failedMember();
+    const form = await shown();
+    const held = [`GET ${LIST}`, "GET /v1/invoices"].map((route) => stripe.holdNextAnswer(route));
+    const asking = askFromPage(form);
+    await Promise.all(held.map((h) => h.answered));
+    expect(stripe.sessions).toEqual([]);
+    for (const h of held) h.arrive();
+    expect(await (await asking).json()).toHaveProperty("clientSecret");
+  });
+
+  it("goes by the bills of the subscription they have now, if that isn't the one that was saved", async () => {
+    const old = await member();
+    openBill(old, { amount_due: 1200 });
+    Object.assign(old, { status: "canceled", ended_at: NOW / 1000 });
+    const now = stripe.addSubscription({ customer: old.customer, status: "past_due" }), bill = openBill(now);
+    expect((await row()).stripeSubscriptionId).toBe(old.id);
+    await start({ owed: `${bill.id}.5900` });
+    expect(stripe.sessions[0].metadata).toEqual({ [bill.id]: "5900" });
+  });
+
+  it("closes earlier card pages once it has answered, not before", async () => {
+    await member();
+    const first = await start(), form = await shown();
+    vi.setSystemTime(NOW + 60_000);
+    const list = stripe.holdNextAnswer(`GET ${SESSIONS}`), ctx = createExecutionContext();
+    const request = new Request<unknown, IncomingRequestCfProperties>(`${ORIGIN}/account/card`, {
+      method: "POST", body: new URLSearchParams(form), headers: { origin: ORIGIN, cookie, ...IN_PAGE.headers },
+    });
+    // Stripe hasn't said yet which pages are open, but the answer is here.
+    const response = await worker.fetch!(request, env as Env, ctx);
+    expect(await response.json()).toEqual({ clientSecret: stripe.sessions[1].client_secret });
+    expect(first.status).toBe("open");
+    list.arrive();
+    await waitOnExecutionContext(ctx);
+    expect(stripe.sessions.map((s) => s.status)).toEqual(["expired", "open"]);
+  });
+
+  it("can still be finished, or closed, on a page from before Llama had its own form", async () => {
+    const subscription = await member(), old = Object.assign(await start(), { ui_mode: "form" });
+    const { card, path } = { card: stripe.enterCard(old), path: finishPath(old) };
+    expect(await finish(path)).toBe(CARD_CHANGED);
+    expect(cardsInUse(subscription)).toEqual([card.id, card.id]);
+    const left = Object.assign(await start(), { ui_mode: "form" });
+    vi.setSystemTime(NOW + 60_000);
+    await start();
+    expect(left.status).toBe("expired");
   });
 
   it("ignores what the form says about whose it is", async () => {
@@ -359,7 +412,8 @@ describe("what the page showed is all that is paid", () => {
 
   it("charges nothing for a bill that failed while they entered their card", async () => {
     const subscription = await member(), page = await visit("/account");
-    expect(page.html).toContain(NO_CHARGE);
+    expect(page.hidden(FORM)).toEqual({ owed: "" });
+    expect(payButton(page.html)).toBe("Save card");
     const { card, path } = await enter();
     subscription.status = "past_due";
     const bill = openBill(subscription);
@@ -456,8 +510,9 @@ describe("what the page showed is all that is paid", () => {
     stripe.fail("GET /v1/invoices", 500, 2);
     const page = await visit("/account");
     expect(page.main).toContain(ONLY_CARD);
-    expect(page.html.slice(page.html.indexOf("</footer>"))).toContain(ONLY_CARD);
-    expect(page.html).not.toMatch(/you owe\.|we'll charge/);
+    expect(popupOf(page.html)).toContain("<p>We can't check what you owe right now, so only your card will change.</p>");
+    expect(payButton(page.html)).toBe("Save card");
+    expect(page.hidden(FORM)).toEqual({ owed: "unknown" });
     const session = await start(page.hidden(FORM));
     expect(session.metadata).toEqual({});
     const card = stripe.enterCard(session);
@@ -745,28 +800,32 @@ describe("the Account page", () => {
   it("has a pop-up that is about a card, not buying", async () => {
     await member();
     const { html } = await visit("/account");
-    const popup = html.slice(html.indexOf("</footer>")).split("</body>")[0];
+    const popup = popupOf(html);
     expect(popup).toMatch(/^<\/footer><div class="pay" data-pay-popup="true" data-key="pk_test_fake" hidden="">/);
     expect(popup).toContain('<h2 id="pay-title">Change card</h2>');
-    expect(popup).toContain(NO_CHARGE);
-    expect(popup).not.toMatch(/you owe|When you save/);
-    expect(popup).toContain("Loading the card form…");
+    expect(payButton(html)).toBe("Save card");
+    // The title and the button say it all.
+    expect(popup.split('<p class="unseen"')[0]).not.toContain("<p");
+    expect(popup).not.toMatch(/owe|charge/);
     expect(popup).toMatch(/data-pay-problem="true" hidden="">Something went wrong while saving your card/);
-    expect(popup).not.toMatch(/trial|Subscribe|data-pay-plan|Due today|with your payment/);
+    expect(popup).not.toMatch(/trial|Subscribe|data-pay-plan|with your payment/);
     expect(html).not.toMatch(/ style="|sk_test|whsec/);
   });
 
-  it.each(["active", "trialing", "past_due", "unpaid"])("says beforehand what will be paid, on the page and by Stripe's button (%s)", async (status) => {
+  it.each(["active", "trialing", "past_due", "unpaid"])("says beforehand what will be paid, on the page and on Llama's button (%s)", async (status) => {
     const subscription = await member({ status }), bill = openBill(subscription);
-    const { main, html } = await visit("/account"), popup = html.slice(html.indexOf("</footer>"));
-    const says = "We'll use your new card to pay the A$59 you owe";
-    for (const part of [main, popup]) expect(part).toContain(says);
-    // Stripe's form says "Total due A$0.00", and that can't be changed.
-    expect(popup).toContain('<div data-pay-form="true"></div><p>When you save, we\'ll charge this card the A$59 you owe.</p>');
-    expect(html).not.toContain(NO_CHARGE);
+    const { main, html } = await visit("/account");
+    // On the page too, for people without JavaScript.
+    expect(main).toContain("We'll use your new card to pay the A$59 you owe");
+    expect(payButton(html)).toBe("Save card and pay A$59");
+    expect(popupOf(html)).not.toMatch(/owe/);
     expect(main).toContain(button({ owed: `${bill.id}.5900`, quiet: status !== "past_due" && status !== "unpaid" }));
     openBill(subscription, { amount_due: 1250 });
-    expect((await visit("/account")).main).toContain("to pay the A$71.50 you owe");
+    const page = await visit("/account");
+    expect(page.main).toContain("to pay the A$71.50 you owe");
+    // The same as the bills that the form sends, which are all that may be charged.
+    const sent = page.hidden(FORM).owed.split(",").reduce((sum, each) => sum + Number(each.split(".")[1]), 0);
+    expect([payButton(page.html), sent]).toEqual(["Save card and pay A$71.50", 7150]);
   });
 
   it.each(["active", "past_due"])("leads to every bill that is due, to approve or pay it (%s)", async (status) => {

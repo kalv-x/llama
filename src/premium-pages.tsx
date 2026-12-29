@@ -33,11 +33,11 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
   return (
     <Layout site={site} title={`${title} | Llama`} popup={popupKey && state.kind === "offer" && country && (
       <PayPopup
-        stripeKey={popupKey} title={state.trial ? "Start your free trial" : "Subscribe"} loading="Loading the payment form…"
+        stripeKey={popupKey} title={state.trial ? "Start your free trial" : "Subscribe"}
+        button={state.trial ? "Start free trial" : payNow(choices.plan ?? "yearly", country)}
         problem="Something went wrong with your payment, so try again, or close this and start over."
       >
         {PLANS.map((plan) => <PaySummary plan={plan} country={country} trial={state.trial} />)}
-        <p>Cancel any time in your account.</p>
       </PayPopup>
     )}>
       <div class="heading-row">
@@ -118,36 +118,50 @@ const NotSoldHere = ({ choices }: { choices: Choices }) => {
 
 const PLANS: PlanName[] = ["yearly", "monthly"];
 
-/** What a plan costs and when it's charged, in words, for the options on the page and the summary in the pop-up. */
+/** What a plan costs and when it's charged, in words. */
 function planTerms(plan: PlanName, country: CountryCode, trial: boolean) {
   const { currency, timeZone, [plan]: amount } = COUNTRIES[country];
-  const price = priceOf(plan, amount, currency), cost = money(amount, currency), then = `then every ${PERIOD[plan]}`;
-  if (!trial) return { price, terms: `${cost} today, ${then}`, dueToday: cost, firstCharge: `${cost} today, ${then}` };
-  const ends = localDate(Date.now() + TRIAL_DAYS * DAY, timeZone);
-  return {
-    price, terms: `Free until ${ends}, then ${price}`, dueToday: money(0, currency), firstCharge: `${cost} on ${ends}, ${then}`,
-  };
+  const price = priceOf(plan, amount, currency);
+  if (!trial) return { price, terms: `${money(amount, currency)} today, then every ${PERIOD[plan]}` };
+  return { price, terms: `Free until ${localDate(Date.now() + TRIAL_DAYS * DAY, timeZone)}, then ${price}` };
 }
 
-/** What someone is about to agree to. Hidden until public/pay.js shows the one for the plan they chose. */
+const NAMES: Record<PlanName, string> = { yearly: "Yearly", monthly: "Monthly" };
+
+/** The words on the button for someone who is charged today. */
+const payNow = (plan: PlanName, country: CountryCode) => `Pay ${money(COUNTRIES[country][plan], COUNTRIES[country].currency)}`;
+
+/**
+ * What someone is about to agree to. Hidden until public/pay.js shows the one for the plan they chose, and puts its words
+ * on the button.
+ */
 const PaySummary = ({ plan, country, trial }: { plan: PlanName; country: CountryCode; trial: boolean }) => {
-  const { dueToday, firstCharge } = planTerms(plan, country, trial);
+  const { price, terms } = planTerms(plan, country, trial);
   return (
-    <dl class="pay-summary" data-pay-plan={plan} hidden>
-      <dt>Plan</dt><dd>Llama Premium, {plan}</dd>
-      <dt>Due today</dt><dd>{dueToday}</dd>
-      <dt>First charge</dt><dd>{firstCharge}</dd>
-    </dl>
+    <p data-pay-plan={plan} data-pay-button={trial ? undefined : payNow(plan, country)} hidden>
+      {trial ? `${terms}.` : `${NAMES[plan]} plan, ${price}.`}
+    </p>
   );
 };
 
-/** Holds Stripe's form. It stays hidden without public/pay.js, which opens it for any form that has data-pay. */
-export const PayPopup = ({ stripeKey, title, loading, problem, below, children }: {
-  stripeKey: string; title: string; loading: string;
-  /** For when Stripe's form doesn't say itself what went wrong. */
-  problem: string;
-  /** Goes right under Stripe's form, and so beside its button. */
-  below?: Child; children?: Child;
+/** The shape of the card fields and the button, while they load. */
+const PayOutline = () => (
+  <div class="pay-outline" data-pay-outline aria-hidden="true">
+    {["wide", "", "", "wide"].map((width) => <div class={width || undefined}><i></i><b></b></div>)}
+    <div class="wide"><b></b></div>
+  </div>
+);
+
+/**
+ * Llama's payment form, around the card fields and other buttons that Stripe puts in it. It stays hidden without
+ * public/pay.js, which opens it for any form that has data-pay.
+ */
+export const PayPopup = ({ stripeKey, title, button, problem, children }: {
+  stripeKey: string; title: string;
+  /** The words on Llama's button. What is said about a plan can have its own, in data-pay-button. */
+  button: string;
+  /** For when Stripe doesn't say what went wrong. */
+  problem: string; children?: Child;
 }) => (
   <div class="pay" data-pay-popup data-key={stripeKey} hidden>
     <div class="pay-panel" role="dialog" aria-modal="true" aria-labelledby="pay-title" tabindex={-1}>
@@ -156,10 +170,19 @@ export const PayPopup = ({ stripeKey, title, loading, problem, below, children }
         <button type="button" class="link" data-pay-close>Close</button>
       </div>
       {children}
-      <p data-pay-loading role="status">{loading}</p>
-      <div data-pay-form></div>
-      {below}
-      <p class="problem" role="alert" data-pay-problem hidden>{problem}</p>
+      <p class="unseen" role="status" data-pay-loading>Loading</p>
+      <div class="pay-body">
+        <PayOutline />
+        <div class="pay-form pay-waiting" data-pay-form>
+          <div data-pay-card></div>
+          <p class="problem" role="alert" data-pay-problem hidden>{problem}</p>
+          <button type="button" class="button" data-pay-confirm>{button}</button>
+          <div class="pay-others pay-waiting" data-pay-others>
+            <p class="pay-or">or</p>
+            <div data-pay-express></div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 );
@@ -173,7 +196,7 @@ const Offer = ({ signedIn, trial, country, choices, popup }: {
     const { price, terms } = planTerms(plan, country, trial);
     return (
       <span>
-        <strong>{plan === "yearly" ? "Yearly" : "Monthly"}</strong>
+        <strong>{NAMES[plan]}</strong>
         {" "}{price}{plan === "yearly" && <>, about {perMonth(country)} a month <span class="tag">Save {saving(country)}%</span></>}
         {" "}<span class="terms">{terms}</span>
       </span>

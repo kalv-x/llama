@@ -3,7 +3,7 @@ import type { User } from "./auth";
 import { type Billing, ensureCustomer, getBilling, idOf, isLive, type Synced, syncCustomer } from "./billing";
 import { COUNTRIES, type CountryCode, type Env, LOOKUP_KEYS, type PlanName, TRIAL_DAYS } from "./config";
 import { premiumPath } from "./premium";
-import { errorForLog, findPrice, RETRIES, stripeFor } from "./stripe";
+import { askTogether, errorForLog, findPrice, RETRIES, stripeFor } from "./stripe";
 
 /**
  * - subscribed: they already have a subscription.
@@ -36,12 +36,20 @@ export async function startCheckout(
     const id = customer = await ensureCustomer(env, user, o.country, RETRIES);
     const sync = () => syncCustomer(env, id, RETRIES);
 
-    const before = await sync();
+    // Each answer takes a while, so all are asked for now. Nothing is made or closed until they've been read in this order.
+    const [syncing, pricing, listing] = await askTogether(sync(), findPrice(stripe, o.plan, currency), openSessions(stripe, id));
+    const before = await syncing.catch(async (error) => {
+      // An earlier page that can't be closed may have just been paid, so then it's being checked, not a failure.
+      if (await expireAll(stripe, await listing)) throw error;
+      console.error(`Customer ${id} couldn't be synced, and has a session that couldn't be expired:`, errorForLog(error));
+      return "checking" as const;
+    });
+    if (before === "checking") return { problem: before };
     if (subscribed(before)) return { problem: "subscribed" };
     const trial = before?.billing.trialUsedAt == null;
     if (o.terms !== offerTerms(o.country, trial)) return { problem: "changed" };
 
-    const price = await findPrice(stripe, o.plan, currency);
+    const price = await pricing;
     if (price?.amount !== shown) {
       console.error(price
         ? `Checkout refused: ${price.id} is ${price.amount} ${currency} in Stripe, but the site shows ${shown}`
@@ -54,11 +62,11 @@ export async function startCheckout(
       console.error(`Customer ${id} couldn't be synced after a session couldn't be expired:`, errorForLog(error));
       return null;
     });
-    if (!(await expireAll(stripe, await openSessions(stripe, id)))) {
+    if (!(await expireAll(stripe, await listing))) {
       return { problem: subscribed(await syncAfterDoubt()) ? "subscribed" : "checking" };
     }
 
-    const mode = o.inPage ? "form" : "hosted_page";
+    const mode = o.inPage ? "elements" : "hosted_page";
     // Stripe fills in the braces, so they must stay as they are.
     const welcome = `${o.origin}/premium/welcome?session_id={CHECKOUT_SESSION_ID}${o.tripId ? `&trip=${o.tripId}` : ""}`;
     const session = await stripe.checkout.sessions.create({
@@ -82,11 +90,13 @@ export async function startCheckout(
       }),
     });
 
+    const [listingAgain, syncingAgain] = await askTogether(openSessions(stripe, id), sync());
     // Another click may have made one too. Both keep the newest, so they agree.
-    const [kept, ...others] = await openSessions(stripe, id);
+    const [kept, ...others] = await listingAgain;
     const expired = await expireAll(stripe, others);
-    // Asked last, because any page but the kept one could have been paid until now.
-    const after = await (expired ? sync() : syncAfterDoubt());
+    // Usually there are no others, and then the check made with the list is enough: every earlier page was closed or paid
+    // before this one was made, so that check knows. Any others could have been paid until now, so then it's made again.
+    const after = await (others.length === 0 ? syncingAgain : expired ? sync() : syncAfterDoubt());
     if (subscribed(after)) {
       if (kept) await expireAll(stripe, [kept]);
       return { problem: "subscribed" };
@@ -103,7 +113,9 @@ export async function startCheckout(
     }
     if (!o.inPage && kept?.url) return { url: kept.url };
     if (o.inPage && kept) {
-      const { client_secret: clientSecret } = kept.client_secret ? kept : await stripe.checkout.sessions.retrieve(kept.id);
+      // Stripe's list may leave the secret out. The answer to making this one had it.
+      const known = kept.client_secret ? kept : kept.id === session.id ? session : null;
+      const { client_secret: clientSecret } = known ?? await stripe.checkout.sessions.retrieve(kept.id);
       if (clientSecret) return { clientSecret };
     }
     console.error(`Checkout ${session.id} for customer ${id} has no page to send them to`);

@@ -105,7 +105,7 @@ bothWays("starting checkout", () => {
       "adaptive_pricing[enabled]": "false", "subscription_data[trial_period_days]": "7",
       "subscription_data[billing_mode][type]": "flexible", "subscription_data[metadata][user_id]": user.id,
       "customer_update[address]": "auto", "customer_update[name]": "auto",
-      ...(inPage ? { ui_mode: "form", return_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}` } : {
+      ...(inPage ? { ui_mode: "elements", return_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}` } : {
         ui_mode: "hosted_page", success_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${ORIGIN}/premium?country=AU&plan=yearly`,
       }),
@@ -213,11 +213,9 @@ bothWays("someone who already has a subscription", () => {
 
 bothWays("when the page showed something that no longer applies", () => {
   const CHANGED = back("changed");
-  /** Sent back to look again, and nothing was made that could be paid. */
-  const expectNothingSold = () => {
-    expect(created()).toEqual([]);
-    expect(requests("GET", "/v1/prices")).toEqual([]);
-  };
+  /** Sent back to look again, and no page was made or closed. */
+  const expectNothingSold = () =>
+    expect(stripe.calls.filter((c) => c.method === "POST" && c.path.startsWith(SESSIONS))).toEqual([]);
 
   it("sells nothing if the trial has been used since, even if only Stripe knows", async () => {
     const customer = await ensureCustomer(env, user, "AU");
@@ -305,14 +303,105 @@ bothWays("when checkout can't start", () => {
   });
 
   it("because the new session has no way in", async () => {
-    const slow = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    const { sessions } = stripe, add = sessions.push;
+    sessions.push = (session) => add.call(sessions, Object.assign(session, { url: null, client_secret: null }));
+    expect(await choose()).toBe(PROBLEM);
+    expectLogged(sessions[0].id);
+  });
+});
+
+bothWays("asking Stripe several things at once", () => {
+  const ASKED = ["GET /v1/subscriptions", "GET /v1/prices", `GET ${SESSIONS}`];
+  const subscriptionChecks = () => requests("GET", "/v1/subscriptions").length;
+  /** Holds the next answer to each, and gives a way to wait until Stripe has been asked all of them. */
+  function holdAll(routes: string[]) {
+    const held = routes.map((route) => stripe.holdNextAnswer(route));
+    return { allAnswered: Promise.all(held.map((h) => h.answered)), arrive: () => held.forEach((h) => h.arrive()) };
+  }
+
+  it("needs none of the answers to ask for the others, before making the session and after", async () => {
+    const before = holdAll(ASKED), making = stripe.holdNextAnswer(`POST ${SESSIONS}`);
     const click = choose();
-    await slow.answered;
-    const [session] = stripe.sessions;
-    session.url = session.client_secret = null;
-    slow.arrive();
-    expect(await click).toBe(PROBLEM);
-    expectLogged(session.id);
+    await before.allAnswered;
+    expect(created()).toEqual([]);
+    before.arrive();
+    await making.answered;
+    const after = holdAll([ASKED[0], ASKED[2]]);
+    making.arrive();
+    await after.allAnswered;
+    after.arrive();
+    expect(await click).toBe(wayInto(open()[0]));
+    expect(subscriptionChecks()).toBe(2);
+    expect(stripe.calls.map((c) => `${c.method} ${c.path}`).sort())
+      .toEqual(["POST /v1/customers", `POST ${SESSIONS}`, ...ASKED, ASKED[0], ASKED[2]].sort());
+  });
+
+  it("asks once more about subscriptions if another page turned up, after closing it", async () => {
+    const making = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    const click = choose();
+    await making.answered;
+    const [own] = stripe.sessions, other: Record<string, any> = { ...own, id: "cs_test_other", created: own.created - 10 };
+    stripe.sessions.push(other);
+    stripe.calls.length = 0;
+    making.arrive();
+    expect(await click).toBe(wayInto(own));
+    expect(other.status).toBe("expired");
+    expect(subscriptionChecks()).toBe(2);
+    const last = stripe.calls.at(-1)!;
+    expect([last.method, last.path]).toEqual(["GET", "/v1/subscriptions"]);
+  });
+
+  it("makes and closes nothing for someone subscribed, even if the price and pages can't be read", async () => {
+    const customer = await ensureCustomer(env, user, "AU");
+    stripe.addSubscription({ customer });
+    const page: Record<string, any> = { id: "cs_test_open", status: "open", customer, created: 1, mode: "subscription", ui_mode: "elements" };
+    stripe.sessions.push(page);
+    for (const fails of [false, true]) {
+      if (fails) for (const path of ["/v1/prices", SESSIONS]) stripe.fail(path, 500);
+      expect(await choose()).toBe("/account");
+    }
+    expect(created()).toEqual([]);
+    expect(page.status).toBe("open");
+  });
+
+  it.each([[true, PROBLEM], [false, CHECKING]])(
+    "says what applies if it can't be told whether they've subscribed, and an earlier page can be closed (%s)", async (closes, expected) => {
+      await choose();
+      stripe.fail("/v1/subscriptions", 500);
+      if (!closes) stripe.fail(/\/expire$/, 500);
+      expect(await choose()).toBe(expected);
+      expect(created()).toHaveLength(1);
+      expectLogged(stripe.customers[0].id);
+    });
+
+  it("leaves an earlier page as it is if the price is wrong", async () => {
+    await choose();
+    stripe.prices.length = 0;
+    expect(await choose()).toBe(PROBLEM);
+    expect(stripe.sessions.map((s) => s.status)).toEqual(["open"]);
+  });
+});
+
+describe("a page from before Llama had its own payment form", () => {
+  /** What that page had opened: Stripe's pre-built form. */
+  async function oldForm() {
+    await choose({}, {}, true);
+    return Object.assign(stripe.sessions[0], { ui_mode: "form" });
+  }
+
+  it.each([true, false])("gives way to a new one (in the pop-up: %s)", async (popup) => {
+    const old = await oldForm();
+    expect(await choose({}, {}, popup)).toBe(wayInto(open()[0]));
+    expect(old.status).toBe("expired");
+    expect(open()).toHaveLength(1);
+  });
+
+  it("can still be paid and come back from", async () => {
+    const old = await oldForm();
+    pay(old);
+    const response = await get(returnPath(old), { cookie });
+    expect(response.status).toBe(200);
+    expect((await row()).status).toBe("trialing");
   });
 });
 
@@ -374,7 +463,7 @@ bothWays("two clicks at once", () => {
     const { locations, kept } = await atOnce({}, {}, newest, [inPage, !inPage]);
     expect(open()).toEqual([kept]);
     expect(locations).toEqual(newest === "first" ? [wayInto(kept), PROBLEM] : [PROBLEM, wayInto(kept)]);
-    expect(kept.ui_mode).toBe((newest === "first") === inPage ? "form" : "hosted_page");
+    expect(kept.ui_mode).toBe((newest === "first") === inPage ? "elements" : "hosted_page");
     expectLogged(kept.id);
   });
 

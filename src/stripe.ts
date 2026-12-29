@@ -5,6 +5,15 @@ import { LEGAL } from "./legal";
 /** For when someone is waiting for the page, so Stripe gets one quick retry. */
 export const RETRIES = 1;
 
+/**
+ * Waits for things asked at the same time, so that nothing is left running, and gives them back to be read one by one.
+ * One that failed only throws when it's read.
+ */
+export async function askTogether<T extends Promise<unknown>[]>(...asked: T): Promise<T> {
+  await Promise.allSettled(asked);
+  return asked;
+}
+
 /** A new client for each request. Workers have no Node sockets, so it uses fetch. */
 export const stripeFor = (env: Env, maxRetries = 2) =>
   new Stripe(env.STRIPE_SECRET_KEY!, {

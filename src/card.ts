@@ -3,8 +3,8 @@ import type { User } from "./auth";
 import { getBilling, idOf, isDue, isLive, syncCustomer } from "./billing";
 import { expireAll, findSession, isTheirs, openSessions, SESSION_ID } from "./checkout";
 import type { Env } from "./config";
-import { billsShown, isStripeLink, logFor, syncAfter, syncBefore } from "./membership";
-import { errorForLog, RETRIES, stripeFor } from "./stripe";
+import { billsShown, isStripeLink, logFor, syncAfter } from "./membership";
+import { askTogether, errorForLog, RETRIES, stripeFor } from "./stripe";
 import { refusalOf } from "./switching";
 
 /**
@@ -16,22 +16,32 @@ type Started = { url: string } | { clientSecret: string } | { problem: "changed"
 /**
  * Makes a page that collects a card and charges nothing. Gives its secret, to open it in the pop-up, or its address at
  * Stripe. Nothing changes until they come back from it. `owed` is what the page said the card would pay, as billsShown
- * writes it. Those bills are kept with the session, because they're all that may be paid when it's finished.
+ * writes it. Those bills are kept with the session, because they're all that may be paid when it's finished. `later` is
+ * given what can be done after they've been answered.
  */
 export async function startCardChange(
-  env: Env, user: User, o: { origin: string; inPage: boolean; owed: string },
+  env: Env, user: User, o: { origin: string; inPage: boolean; owed: string; later: (work: Promise<void>) => void },
 ): Promise<Started> {
-  const synced = await syncBefore(env, user);
-  // Without a membership, there's nothing for a card to pay for.
-  if (typeof synced === "string" || !isLive(synced.billing.status)) return { problem: "failed" };
-  const { stripeCustomerId: customer, stripeSubscriptionId: subscription, currency } = synced.billing;
   // Stripe fills in the braces, so they must stay as they are.
   const done = `${o.origin}/account/card/done?session_id={CHECKOUT_SESSION_ID}`;
+  let customer: string | undefined;
   try {
+    const stored = await getBilling(env, user.id);
+    if (!stored) return { problem: "failed" };
+    customer = stored.stripeCustomerId;
     const stripe = stripeFor(env, RETRIES);
     // A page that couldn't tell what they owe said that nothing would be charged, so then no bill goes with it.
-    const bills = o.owed === billsShown(null) ? [] : (await openBills(stripe, subscription!)).map((b) => ({ id: b.id, amount: b.amount_due }));
-    if (o.owed !== billsShown(null) && o.owed !== billsShown(bills)) return { problem: "changed" };
+    const unread = o.owed === billsShown(null);
+    const billsOf = async (subscription: string | null) => (unread || !subscription ? [] : openBills(stripe, subscription));
+    const [syncing, listing] = await askTogether(syncCustomer(env, customer, RETRIES), billsOf(stored.stripeSubscriptionId));
+    const synced = await syncing;
+    // Without a membership, there's nothing for a card to pay for.
+    if (!synced || !isLive(synced.billing.status)) return { problem: "failed" };
+    const { stripeSubscriptionId: subscription, currency } = synced.billing;
+    // Stripe may have just named another subscription than the one that was saved.
+    const open = await (subscription === stored.stripeSubscriptionId ? listing : billsOf(subscription));
+    const bills = open.map((b) => ({ id: b.id, amount: b.amount_due }));
+    if (!unread && o.owed !== billsShown(bills)) return { problem: "changed" };
 
     const session = await stripe.checkout.sessions.create({
       mode: "setup", customer, client_reference_id: user.id, currency: currency ?? undefined,
@@ -39,10 +49,11 @@ export async function startCardChange(
       // The same choices as when they subscribed.
       billing_address_collection: "auto", customer_update: { address: "auto", name: "auto" },
       allowed_payment_method_types: ["card", "link"],
-      ...(o.inPage ? { ui_mode: "form", return_url: done }
+      ...(o.inPage ? { ui_mode: "elements", return_url: done }
         : { ui_mode: "hosted_page", success_url: done, cancel_url: `${o.origin}/account` }),
     });
-    await closeOlder(stripe, customer, session);
+    // This page works whether or not that does, so nobody waits for it.
+    o.later(closeOlder(stripe, customer, session));
     const { url, client_secret: clientSecret } = session;
     if (o.inPage && clientSecret) return { clientSecret };
     if (!o.inPage && url) return { url };

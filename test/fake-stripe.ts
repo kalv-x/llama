@@ -339,6 +339,7 @@ export function fakeStripe(): FakeStripe {
 
     if (route === "POST checkout/sessions") {
       const id = newId("cs_test"), uiMode = p.ui_mode ?? "hosted_page", hosted = uiMode === "hosted_page";
+      if (!["hosted_page", "embedded_page", "form", "elements"].includes(uiMode)) refuse(`Invalid ui_mode: ${uiMode}`);
       for (const name of hosted ? ["return_url"] : ["success_url", "cancel_url"]) {
         if (p[name]) throw new StripeFailure(400, `${name} can't be used with ui_mode ${uiMode}`);
       }

@@ -25,13 +25,16 @@ beforeEach(async () => {
 const policyOf = (response: Response) => Object.fromEntries(response.headers.get("content-security-policy")!
   .split("; ").map((directive) => [directive.split(" ")[0], directive.split(" ").slice(1)]));
 
-/** The pop-up's HTML, and the words of its summary for each plan. */
+/** The pop-up's HTML, and for each plan, what it says and the words on Llama's button. */
 async function readPopup(path = "/premium") {
   const { html, main } = await readPage(path, { cookie });
   const popup = html.slice(html.indexOf("</footer>")).split("</body>")[0];
-  const words = (part: string) => part.replace(/<\/d[td]>/g, " ").replace(/<[^>]+>/g, "").trim().replace(/ +/g, " ");
-  const summary = (plan: string) => words(popup.match(new RegExp(`<dl[^>]*data-pay-plan="${plan}".*?</dl>`, "s"))![0]);
-  return { html, main, popup, summary };
+  const usual = popup.match(/data-pay-confirm="true">([^<]*)<\/button>/)![1];
+  const says = (plan: string) => {
+    const [, own, text] = popup.match(new RegExp(`<p data-pay-plan="${plan}"(?: data-pay-button="([^"]*)")? hidden="">([^<]*)</p>`))!;
+    return [text, own ?? usual];
+  };
+  return { html, main, popup, says };
 }
 
 describe("the pop-up", () => {
@@ -42,8 +45,6 @@ describe("the pop-up", () => {
     expect(popup).toContain('<h2 id="pay-title">Start your free trial</h2>');
     expect(popup).toMatch(/<button type="button" [^>]*data-pay-close="true">Close<\/button>/);
     expect(popup).toMatch(/<p class="problem" role="alert" data-pay-problem="true" hidden="">[^<]+<\/p>/);
-    expect(popup).toContain('<div data-pay-form="true"></div>');
-    expect(popup).toContain("Cancel any time in your account.");
     // <dialog> would cover the bank's approval step.
     expect(popup).not.toContain("<dialog");
     // Beside the page's own parts, so that they can be shut off while it's open.
@@ -59,26 +60,45 @@ describe("the pop-up", () => {
     expect(html).not.toMatch(/sk_test|whsec/);
   });
 
-  it("shows each plan, what is due today and the first charge during a trial", async () => {
-    const { summary, popup } = await readPopup();
-    expect(summary("yearly")).toBe("Plan Llama Premium, yearly Due today A$0 First charge A$59 on 5 January, then every year");
-    expect(summary("monthly")).toBe("Plan Llama Premium, monthly Due today A$0 First charge A$12 on 5 January, then every month");
-    expect(popup.match(/<dl[^>]*hidden=""/g)).toHaveLength(2);
+  it("has the card fields first, then Llama's button, then the other ways to pay", async () => {
+    const { popup } = await readPopup();
+    const order = ["data-pay-card", "data-pay-problem", "data-pay-confirm", "data-pay-others", ">or<", "data-pay-express"];
+    const places = order.map((part) => popup.indexOf(part));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    // Neither can be seen until pay.js says that it's ready.
+    expect(popup).toContain('<div class="pay-form pay-waiting" data-pay-form="true">');
+    expect(popup).toContain('<div class="pay-others pay-waiting" data-pay-others="true">');
   });
 
-  it("shows the price as due today to someone who has subscribed before", async () => {
+  it("shows an outline while it loads, which screen readers hear as Loading", async () => {
+    const { popup } = await readPopup();
+    expect(popup).toContain('<p class="unseen" role="status" data-pay-loading="true">Loading</p>');
+    expect(popup).toMatch(/<div class="pay-outline" data-pay-outline="true" aria-hidden="true">/);
+  });
+
+  it("says once when a trial ends and what it costs then", async () => {
+    const { says, popup } = await readPopup();
+    expect(says("yearly")).toEqual(["Free until 5 January, then A$59 a year.", "Start free trial"]);
+    expect(says("monthly")).toEqual(["Free until 5 January, then A$12 a month.", "Start free trial"]);
+    expect(popup).not.toMatch(/due today|first charge|cancel any time/i);
+  });
+
+  it("has the price on the button for someone who has subscribed before", async () => {
     await subscribe(stripe, user, { status: "canceled", trial_start: 1_790_000_000 });
-    const { summary, popup } = await readPopup();
-    expect(summary("yearly")).toBe("Plan Llama Premium, yearly Due today A$59 First charge A$59 today, then every year");
+    const { says, popup } = await readPopup();
+    expect(says("yearly")).toEqual(["Yearly plan, A$59 a year.", "Pay A$59"]);
+    expect(says("monthly")).toEqual(["Monthly plan, A$12 a month.", "Pay A$12"]);
     expect(popup).toContain('<h2 id="pay-title">Subscribe</h2>');
     expect(popup).not.toMatch(/trial/);
   });
 
   it("uses the currency and date of the country chosen", async () => {
     stopClock(Date.UTC(2026, 11, 29, 14));
-    expect((await readPopup("/premium?country=NZ")).summary("monthly"))
-      .toBe("Plan Llama Premium, monthly Due today NZ$0 First charge NZ$15 on 6 January, then every month");
-    expect((await readPopup("/premium?country=SG")).summary("yearly")).toContain("S$50 on 5 January");
+    expect((await readPopup("/premium?country=NZ")).says("monthly")[0]).toBe("Free until 6 January, then NZ$15 a month.");
+    expect((await readPopup("/premium?country=SG")).says("yearly")[0]).toBe("Free until 5 January, then S$50 a year.");
+    await subscribe(stripe, user, { status: "canceled", trial_start: 1_790_000_000 });
+    expect((await readPopup("/premium?country=NZ")).says("monthly")).toEqual(["Monthly plan, NZ$15 a month.", "Pay NZ$15"]);
   });
 });
 

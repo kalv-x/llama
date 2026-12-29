@@ -38,7 +38,8 @@ a:hover { color: var(--red); }
 .lead { font-size: 1.25rem; line-height: 1.45; max-width: 52ch; }
 .narrow { max-width: 27rem; }
 
-.skip { position: absolute; left: -999rem; }
+/* Off the screen, but still there for screen readers. */
+.skip, .unseen { position: absolute; left: -999rem; }
 .skip:focus { left: 1rem; top: 1rem; z-index: 1; background: #fff; padding: 0.5rem 1rem; }
 .test-site { max-width: none; padding: 0.5rem var(--edge); background: var(--ink); color: #fff; font-size: 0.95rem; }
 .test-site .link { margin-right: 1rem; }
@@ -155,9 +156,22 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 /* Stays in reach however far the form is scrolled. */
 .pay-top { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-inline: -1.5rem; padding: 1rem 1.5rem; border-bottom: 1px solid var(--line); background: #fff; }
 .pay-top .link:disabled { opacity: 0.6; cursor: default; }
-.pay-summary { display: grid; grid-template-columns: auto 1fr; gap: 0.35rem 1.25rem; }
-.pay-summary dt { color: #4d5785; }
-.pay-summary dd { font-weight: 650; }
+/* The outline and the form share one place, so that little moves when one takes over from the other. */
+.pay-body { display: grid; }
+.pay-body > * { grid-area: 1 / 1; min-width: 0; }
+.pay-form > * + *, .pay-others > * + * { margin-top: 1rem; }
+.pay-form .button { width: 100%; white-space: normal; }
+/* Stripe's frames need their real width while they load. */
+.pay-waiting { visibility: hidden; }
+.pay-others.pay-waiting { height: 0; margin: 0; overflow: hidden; }
+.pay-or { display: flex; align-items: center; gap: 1rem; max-width: none; color: #4d5785; }
+.pay-or::before, .pay-or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.pay-outline { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-content: start; }
+.pay-outline .wide { grid-column: 1 / -1; }
+.pay-outline :is(i, b) { display: block; border-radius: 3px; background: linear-gradient(100deg, #e4e9f4 30%, #f3f6fb 50%, #e4e9f4 70%) 0 / 200% 100%; animation: outline 1.3s linear infinite; }
+.pay-outline i { width: 7rem; max-width: 100%; height: 0.9rem; margin-bottom: 0.4rem; }
+.pay-outline b { height: 3rem; }
+@keyframes outline { to { background-position: -200% 0; } }
 
 .soon-page { padding-bottom: 1rem; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.5rem; }
@@ -201,7 +215,7 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
   .pay-panel { max-width: none; height: 100%; border-radius: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .walk svg { animation: none; }
+  .walk svg, .pay-outline :is(i, b) { animation: none; }
 }
 @media print {
   .top, .foot, .test-site, .heading-row form, .tools, .day-actions { display: none; }
