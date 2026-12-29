@@ -1,12 +1,10 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { type Billing, ensureCustomer, getBilling, isLive, type Synced, syncCustomer } from "./billing";
+import { ensureCustomer, getBilling, isLive, type Synced, syncCustomer } from "./billing";
 import { COUNTRIES, type CountryCode, type Env, LOOKUP_KEYS, type PlanName, TRIAL_DAYS } from "./config";
+import { latestBilling } from "./membership";
 import { premiumPath } from "./premium";
-import { errorForLog, findPrice, portalConfig, stripeFor } from "./stripe";
-
-/** Someone is waiting for the page, so Stripe gets one quick retry. */
-const RETRIES = 1;
+import { errorForLog, findPrice, portalConfig, RETRIES, stripeFor } from "./stripe";
 
 /**
  * - subscribed: they already have a subscription.
@@ -183,20 +181,6 @@ export async function finishCheckout(
   } catch (error) {
     console.error(`Checkout ${sessionId} couldn't be finished:`, errorForLog(error));
     return "later";
-  }
-}
-
-/**
- * Their row, brought up to date if Stripe can be asked and as it was saved if not. Null if they have no customer.
- */
-export async function latestBilling(env: Env, user: User): Promise<Billing | null> {
-  const stored = await getBilling(env, user.id);
-  if (!stored) return null;
-  try {
-    return (await syncCustomer(env, stored.stripeCustomerId, RETRIES))?.billing ?? stored;
-  } catch (error) {
-    console.error(`Customer ${stored.stripeCustomerId} couldn't be synced:`, errorForLog(error));
-    return stored;
   }
 }
 

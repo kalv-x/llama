@@ -1,25 +1,103 @@
 import type { Child } from "hono/jsx";
 import type { User } from "./auth";
-import { type Billing, givesPremium } from "./billing";
+import { type Billing, givesPremium, isLive } from "./billing";
 import { COUNTRIES, type PlanName } from "./config";
-import { aMonth, priceOf } from "./countries";
-import { localDate } from "./dates";
+import { aMonth, money, priceOf } from "./countries";
+import { localDate, localFullDate } from "./dates";
+import type { ChangeResult, MembershipDetails } from "./membership";
 import { Layout, Problem, type Site } from "./pages";
 import { type PremiumState, premiumState } from "./premium";
 
-export const AccountPage = ({ site, user, billing, problem }: {
+/** What to say after someone has tried to change their membership. */
+const CHANGES: Record<ChangeResult, { worked: boolean; text: string }> = {
+  cancelled: { worked: true, text: "Premium is cancelled. You won't be charged again." },
+  kept: { worked: true, text: "Your cancellation has been undone." },
+  unchanged: { worked: true, text: "There was nothing to change." },
+  "not-cancelled": { worked: false, text: "We couldn't make that change. Nothing has changed." },
+  "not-kept": { worked: false, text: "We couldn't make that change. Nothing has changed." },
+  "switch-removed": {
+    worked: false, text: "We couldn't cancel Premium, but your change of plan has been called off. Try again in a minute.",
+  },
+};
+
+const Changed = ({ result }: { result: ChangeResult }) => {
+  const { worked, text } = CHANGES[result];
+  return worked ? <p class="notice" role="status">{text}</p> : <Problem>{text}</Problem>;
+};
+
+export const AccountPage = ({ site, user, billing, details, problem, change, showRow = true }: {
   site: Site; user: User; billing: Billing | null; problem?: string;
+  /** Null if they can't be shown, and undefined if there are none to ask for. */
+  details?: MembershipDetails | null;
+  /** How something they have just changed went. */
+  change?: ChangeResult | null;
+  /** False if the row may be from before that change. */
+  showRow?: boolean;
 }) => {
   const state = premiumState(billing);
   return (
     <Layout site={site} title="Account | Llama">
       <h1>Account</h1>
       {problem === "portal" && <Problem>We couldn't open the billing page. Try again in a minute.</Problem>}
+      {change && <Changed result={change} />}
       <p>You're signed in as {user.email}.</p>
       <section class="membership">
         <h2>Membership</h2>
-        {state.kind === "offer" ? <NoSubscription billing={billing} /> : <Subscription billing={billing!} kind={state.kind} />}
+        {!showRow ? <p>We can't show your membership right now. Check again in a minute.</p>
+          : state.kind === "offer" ? <NoSubscription billing={billing} /> : <Subscription billing={billing!} kind={state.kind} />}
       </section>
+      {billing && details !== undefined && <CardAndReceipts billing={billing} details={details} />}
+    </Layout>
+  );
+};
+
+const CardAndReceipts = ({ billing, details }: { billing: Billing; details: MembershipDetails | null }) => {
+  if (!details) return <p>We can't show your card and receipts right now. Try again in a minute.</p>;
+  const { card, receipts } = details;
+  const { timeZone } = COUNTRIES[billing.country];
+  return (
+    <>
+      {card && <section class="membership"><h2>Card</h2><p>{card}</p></section>}
+      {(receipts.length > 0 || isLive(billing.status)) && (
+        <section class="membership">
+          <h2>Receipts</h2>
+          {receipts.length === 0 ? <p>You'll find a receipt here after each payment.</p> : (
+            <ul class="receipts">
+              {receipts.map(({ date, amount, currency, url }) => (
+                <li><a href={url}>Download receipt for {localFullDate(date, timeZone)}</a><span>{money(amount, currency)}</span></li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </>
+  );
+};
+
+/** Says exactly what cancelling will do. Nothing changes until they press the button. */
+export const CancelPage = ({ site, billing }: { site: Site; billing: Billing }) => {
+  const { status, plan, amount, currency, currentPeriodEnd, nextPlan } = billing;
+  const price = priceOf(plan, amount, currency);
+  const until = currentPeriodEnd === null ? null : localDate(currentPeriodEnd, COUNTRIES[billing.country].timeZone);
+  return (
+    <Layout site={site} title="Cancel Premium | Llama">
+      <h1>Cancel Premium?</h1>
+      {premiumState(billing).kind === "failed" ? (
+        <p class="lead">We couldn't take your last payment, so Premium ends today. We won't try your card again.</p>
+      ) : status === "trialing" ? (
+        <p class="lead">You'll keep Premium until your trial ends{until && ` on ${until}`}. You won't be charged.</p>
+      ) : (
+        <p class="lead">
+          {plan ? `Your ${plan} plan${price ? `, ${price},` : ""}` : "Your plan"} won't renew. You'll keep
+          Premium until {until ?? "the end of the time you've paid for"}, and you won't be charged again.
+        </p>
+      )}
+      {nextPlan && <p>Your change to the {nextPlan} plan won't happen either.</p>}
+      <p>Your trips stay in your account.</p>
+      <form class="actions" method="post" action="/account/cancel">
+        <button class="button">Cancel Premium</button>
+        <a class="button quiet" href="/account">Keep Premium</a>
+      </form>
     </Layout>
   );
 };
@@ -88,13 +166,12 @@ const Subscription = ({ billing, kind }: { billing: Billing; kind: Exclude<Premi
   return (
     <>
       {about[kind]()}
-      <form class="actions" method="post" action="/premium/manage">
-        <button class="button">Manage billing</button>
-        {/* Stripe hides its own cancel button while a failed payment can still be paid. */}
-        {kind === "failed" && <button class="button quiet" name="cancel" value="1">Cancel Premium</button>}
-      </form>
-      {kind === "failed" && <p>Cancelling here ends your subscription straight away.</p>}
-      {(kind === "trial" || kind === "active") && <p>You can switch plan, update your card, see invoices or cancel there.</p>}
+      <div class="actions">
+        {kind === "ending" && <form method="post" action="/account/keep"><button class="button">Keep Premium</button></form>}
+        <form method="post" action="/premium/manage"><button class={kind === "ending" ? "button quiet" : "button"}>Manage billing</button></form>
+        {kind !== "ending" && <a class="button quiet" href="/account/cancel">Cancel Premium</a>}
+      </div>
+      {(kind === "trial" || kind === "active") && <p>Manage billing is where you switch plan or change your card.</p>}
     </>
   );
 };

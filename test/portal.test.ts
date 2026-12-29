@@ -261,7 +261,7 @@ describe("coming back from the portal", () => {
   it("isn't asked about on a plain visit", async () => {
     await subscriber();
     expect((await get("/account", { cookie })).status).toBe(200);
-    expect(stripe.calls).toEqual([]);
+    expect(stripe.calls.filter((c) => c.path === "/v1/subscriptions")).toEqual([]);
   });
 
   it("asks Stripe nothing for someone signed out or with no customer, or while sales are off", async () => {

@@ -1,14 +1,18 @@
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
-import { AccountPage } from "./account-pages";
+import { AccountPage, CancelPage } from "./account-pages";
 import { checkCode, cleanEmail, endSession, sendCode, startSession, type User, userFromToken } from "./auth";
 import { getBilling, givesPremium } from "./billing";
-import { finishCheckout, latestBilling, openPortal, startCheckout } from "./checkout";
+import { finishCheckout, openPortal, startCheckout } from "./checkout";
 import { DAY, type Env, isDev, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
+import {
+  cancelMembership, type ChangeResult, isCancelled, isChangeResult, keepMembership, latestBilling, membershipDetails,
+  refreshBilling, sayChange,
+} from "./membership";
 import {
   CodePage, ComingSoonPage, EditDayPage, LandingPage, LoginPage, MessagePage, NewTripPage, PlaceholderPage, PricingPage,
   type Site, type TripInput, TripPage, TripsPage,
@@ -194,7 +198,8 @@ const signedIn = async (c: Ctx, next: () => Promise<void>) => {
   if (c.get("user")) return next();
   const url = new URL(c.req.url);
   const back = c.req.method === "GET" ? url.pathname + url.search
-    : url.pathname === "/premium/manage" ? "/account"
+    : url.pathname === "/account/cancel" ? url.pathname
+    : url.pathname === "/account/keep" || url.pathname === "/premium/manage" ? "/account"
     : url.pathname.startsWith("/premium/") ? "/premium" : "/trips";
   return goTo(c, `/login?next=${encodeURIComponent(back)}`);
 };
@@ -213,11 +218,37 @@ app.get("/premium/start", whenSelling, (c) => {
 });
 
 app.get("/account", whenSelling, signedIn, async (c) => {
-  const user = c.get("user")!;
-  // Back from Stripe's portal, where they may have just changed something. If this can't be read the page fails,
-  // because a subscriber mustn't be told that they have nothing.
-  const billing = await (c.req.query("updated") === "1" ? latestBilling(c.env, user) : getBilling(c.env, user.id));
-  return page(c, <AccountPage site={site(c)} user={user} billing={billing} problem={c.req.query("problem")} />);
+  const user = c.get("user")!, { change, updated, problem } = c.req.query();
+  // They may have just changed something, here or in Stripe's portal. If this can't be read the page fails, because a
+  // subscriber mustn't be told that they have nothing.
+  const latest = isChangeResult(change) || updated === "1"
+    ? await refreshBilling(c.env, user) : { billing: await getBilling(c.env, user.id), fresh: false };
+  const { say, showRow } = isChangeResult(change) ? sayChange(change, latest) : { say: null, showRow: true };
+  const { billing } = latest;
+  return page(c, (
+    <AccountPage
+      site={site(c)} user={user} billing={billing} problem={problem} change={say} showRow={showRow}
+      details={billing ? await membershipDetails(c.env, billing) : undefined}
+    />
+  ));
+});
+
+app.get("/account/cancel", whenSelling, signedIn, async (c) => {
+  const billing = await latestBilling(c.env, c.get("user")!);
+  return !billing || isCancelled(billing) ? c.redirect("/account", 303) : page(c, <CancelPage site={site(c)} billing={billing} />);
+});
+
+const afterChange = (c: Ctx, result: ChangeResult) => c.redirect(`/account?change=${result}`, 303);
+
+app.post("/account/cancel", whenSelling, signedIn, async (c) => {
+  const result = await cancelMembership(c.env, c.get("user")!);
+  return afterChange(c, result === "switch-removed" ? result
+    : ({ done: "cancelled", nothing: "unchanged", failed: "not-cancelled" } as const)[result]);
+});
+
+app.post("/account/keep", whenSelling, signedIn, async (c) => {
+  const result = await keepMembership(c.env, c.get("user")!);
+  return afterChange(c, ({ done: "kept", nothing: "unchanged", failed: "not-kept" } as const)[result]);
 });
 
 /** Something a payment shouldn't fail for, so if it can't be read it's as if it weren't there. */

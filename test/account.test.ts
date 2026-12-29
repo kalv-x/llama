@@ -5,11 +5,11 @@ import { ensureCustomer, getBilling } from "../src/billing";
 import type { CountryCode } from "../src/config";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import {
-  brokenDb, catchLogs, editBilling, from, get, IN_A_WEEK, NEXT_YEAR, NOW, type Page, readPage, resetDb, signIn, stopClock, subscribe,
+  brokenDb, catchLogs, editBilling, from, get, IN_A_WEEK, NEXT_YEAR, NOW, type Page, readPage, resetDb, signIn, stopClock, subscribe, switching,
 } from "./helpers";
 
 const MANAGE = 'action="/premium/manage"';
-const CANCEL = '<button class="button quiet" name="cancel" value="1">Cancel Premium</button>';
+const CANCEL = '<a class="button quiet" href="/account/cancel">Cancel Premium</a>';
 const FAILED = "We couldn't take your payment. Update your card or approve the payment to keep Premium.";
 const LOST = "We couldn't take your payment. Update your card or approve the payment to get Premium back.";
 const PORTAL_PROBLEM = "We couldn't open the billing page. Try again in a minute.";
@@ -31,18 +31,6 @@ const visit = (path: string, o: Parameters<typeof readPage>[1] = {}) => readPage
 
 /** Someone with a subscription that the database has heard about. */
 const subscriber = (o?: Record<string, unknown>, country?: CountryCode) => subscribe(stripe, user, o, country);
-
-/** Sets the subscription to change plan later, as the portal does. */
-function switching(subscription: Record<string, any>, plan: "monthly" | "yearly", at: number) {
-  stripe.schedules.push({
-    id: "sub_sched_1", object: "subscription_schedule", current_phase: { start_date: subscription.created, end_date: at },
-    phases: [
-      { start_date: subscription.created, end_date: at, items: [{ price: subscription.items.data[0].price.id }] },
-      { start_date: at, end_date: at + 30 * 86_400, items: [{ price: `price_${plan}` }] },
-    ],
-  });
-  subscription.schedule = "sub_sched_1";
-}
 
 /** They can manage what they have, and nothing is for sale. */
 function expectSubscriber({ main, text }: Page) {
@@ -108,7 +96,7 @@ describe("the Account page", () => {
     stripe.addSubscription({ customer: await ensureCustomer(env, user, "AU"), periodEnd: NEXT_YEAR });
     stripe.calls.length = 0;
     expectNone(await visit("/account"));
-    expect(stripe.calls).toEqual([]);
+    expect(stripe.calls.filter((c) => c.path === "/v1/subscriptions")).toEqual([]);
     const page = await visit("/account?updated=1");
     expectSubscriber(page);
     expect(page.text).toContain("You're on the yearly plan");
@@ -169,7 +157,7 @@ describe("what a subscriber sees", () => {
     const page = await visit("/account");
     expectSubscriber(page);
     expect(page.text).toContain("Your trial ends 5 January, then A$59 a year.");
-    expect(page.main).not.toContain("Cancel Premium");
+    expect(page.main).toContain(CANCEL);
   });
 
   it("active, yearly", async () => {
@@ -178,7 +166,8 @@ describe("what a subscriber sees", () => {
     expectSubscriber(page);
     expect(page.text).toContain("You're on the yearly plan, A$59 a year. It renews on 5 January 2028.");
     expect(page.text).toContain("about A$5 a month");
-    expect(page.main).not.toContain("Cancel Premium");
+    expect(page.text).toContain("Manage billing is where you switch plan or change your card.");
+    expect(page.main).toContain(CANCEL);
   });
 
   it("active, monthly", async () => {
@@ -199,17 +188,17 @@ describe("what a subscriber sees", () => {
 
   it("switching to monthly", async () => {
     const subscription = await subscriber({ periodEnd: IN_A_WEEK });
-    switching(subscription, "monthly", IN_A_WEEK);
+    switching(stripe, subscription, "monthly", IN_A_WEEK);
     const page = await visit("/account?updated=1");
     expectSubscriber(page);
     expect(page.text).toContain("Yearly until 5 January, then A$12 a month.");
     expect(page.text).not.toMatch(/renews|trial/);
-    expect(page.main).not.toContain("Cancel Premium");
+    expect(page.main).toContain(CANCEL);
   });
 
   it("switching when the trial ends", async () => {
     const subscription = await subscriber({ status: "trialing", periodEnd: IN_A_WEEK });
-    switching(subscription, "monthly", IN_A_WEEK);
+    switching(stripe, subscription, "monthly", IN_A_WEEK);
     const page = await visit("/account?updated=1");
     expect(page.text).toContain("Yearly until 5 January, then A$12 a month. Your free trial runs until 5 January.");
     expect(page.text).not.toContain("A$59");
@@ -217,7 +206,7 @@ describe("what a subscriber sees", () => {
 
   it("switching after the trial has turned into a paid period", async () => {
     const subscription = await subscriber({ status: "trialing", periodEnd: IN_A_WEEK });
-    switching(subscription, "monthly", NEXT_YEAR);
+    switching(stripe, subscription, "monthly", NEXT_YEAR);
     const page = await visit("/account?updated=1");
     expect(page.text).toContain("Yearly until 5 January 2028, then A$12 a month. Your trial ends 5 January, then A$59 a year.");
   });
@@ -232,8 +221,6 @@ describe("what a subscriber sees", () => {
       // Only someone whose payment is being retried still has Premium to keep.
       expect(page.text).toContain(status === "past_due" ? FAILED : LOST);
       expect(page.main).toContain(CANCEL);
-      // Both buttons are in the form that opens Stripe.
-      expect(page.main.slice(page.main.indexOf(MANAGE)).split("</form>")[0]).toContain(CANCEL);
     }
   });
 

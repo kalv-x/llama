@@ -39,4 +39,8 @@ export function localDate(ms: number, timeZone: string, now = Date.now()): strin
   return new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", year, timeZone }).format(ms);
 }
 
+/** The same with the year always there, for something to keep. */
+export const localFullDate = (ms: number, timeZone: string): string =>
+  new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", year: "numeric", timeZone }).format(ms);
+
 export const daysLabel = (n: number) => (n === 1 ? "1 day" : `${n} days`);

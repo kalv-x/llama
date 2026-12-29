@@ -117,9 +117,9 @@ export async function syncCustomer(env: Env, customerId: string, maxRetries?: nu
 }
 
 /** Stripe's times are in seconds. */
-const ms = (seconds: number) => seconds * 1000;
+export const ms = (seconds: number) => seconds * 1000;
 
-const idOf = (value: string | { id: string }) => (typeof value === "string" ? value : value.id);
+export const idOf = (value: string | { id: string }) => (typeof value === "string" ? value : value.id);
 
 /**
  * The subscription to go by: one that gives Premium, else one that is live, taking the stored one if it's among

@@ -2,6 +2,9 @@ import Stripe from "stripe";
 import { type Currency, type Env, isDev, LOOKUP_KEYS, type PlanName, STRIPE_API_VERSION } from "./config";
 import { LEGAL } from "./legal";
 
+/** For when someone is waiting for the page, so Stripe gets one quick retry. */
+export const RETRIES = 1;
+
 /** A new client for each request. Workers have no Node sockets, so it uses fetch. */
 export const stripeFor = (env: Env, maxRetries = 2) =>
   new Stripe(env.STRIPE_SECRET_KEY!, {

@@ -81,7 +81,11 @@ fieldset { width: 100%; margin: 0; padding: 0; border: 0; }
 legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 .option { display: flex; gap: 0.75rem; width: 100%; padding: 0.9rem 1rem; border: 2px solid var(--ink); border-radius: 3px; font-weight: 400; }
 .option strong, .terms { display: block; }
-.placeholder { padding: 0.8rem 1rem; background: var(--sky); }
+.placeholder, .notice { padding: 0.8rem 1rem; background: var(--sky); }
+/* The amount goes under its link where there isn't room beside it. */
+.receipts { max-width: 34rem; }
+.receipts li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1.5rem; padding: 0.7rem 0; border-top: 1px solid var(--line); }
+.receipts li:last-child { border-bottom: 1px solid var(--line); }
 
 .band { display: block; width: 100%; height: 165px; }
 
@@ -163,6 +167,7 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 .trip-list li { display: grid; grid-template-columns: 1fr auto auto; gap: 0.25rem 2rem; align-items: center; padding: 0.9rem 0; border-top: 1px solid var(--line); }
 .trip-list li:last-child { border-bottom: 1px solid var(--line); }
 .trip-list a { font: 700 1.3rem/1.2 var(--display); overflow-wrap: anywhere; }
+.page > .membership + .membership { margin-top: 2.5rem; }
 .page > .tips { margin-top: 2rem; padding: 1.5rem; background: var(--sky); }
 .tips ul { margin-top: 0.75rem; padding-left: 1.1rem; display: grid; gap: 0.4rem; list-style: square; }
 .tips li { max-width: 70ch; }

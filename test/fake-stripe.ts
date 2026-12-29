@@ -22,6 +22,8 @@ export type FakeStripe = {
   sessions: Obj[];
   subscriptions: Obj[];
   schedules: Obj[];
+  invoices: Obj[];
+  paymentMethods: Obj[];
   configurations: Obj[];
   portalSessions: Obj[];
   testClocks: Obj[];
@@ -29,7 +31,9 @@ export type FakeStripe = {
   listsSecrets: boolean;
   /** Seconds are used for times, as Stripe does. */
   addSubscription(o: NewSubscription): Obj;
-  /** Makes matching requests fail, `times` times or for the rest of the test. */
+  /** A paid invoice, as if just paid unless told otherwise. */
+  addInvoice(o: Obj & { customer: string; amount_paid: number }): Obj;
+  /** Makes matching requests fail, `times` times or for the rest of the test. A path can have a method in front. */
   fail(path: string | RegExp, status: number, times?: number): void;
   /**
    * Stripe answers the next request for this route straight away, but the answer only arrives when told to.
@@ -94,8 +98,8 @@ export function fakeStripe(): FakeStripe {
   const newId = (prefix: string) => `${prefix}_${String(++made).padStart(4, "0")}`;
 
   const fake: FakeStripe = {
-    calls: [], emails: [], customers: [], sessions: [], subscriptions: [], schedules: [],
-    portalSessions: [], testClocks: [], listsSecrets: true, ...catalogue(),
+    calls: [], emails: [], customers: [], sessions: [], subscriptions: [], schedules: [], invoices: [],
+    paymentMethods: [], portalSessions: [], testClocks: [], listsSecrets: true, ...catalogue(),
     addSubscription({ customer, plan = "yearly", currency = "aud", status = "active", periodEnd, ...rest }) {
       const price = fake.prices.find((p) => p.lookup_key === LOOKUP_KEYS[plan])!;
       const created = rest.created ?? now();
@@ -103,7 +107,7 @@ export function fakeStripe(): FakeStripe {
       const trialEnd = status === "trialing" ? periodEnd ?? created + TRIAL_DAYS * 86_400 : null;
       const subscription: Obj = {
         id, object: "subscription", customer, status, currency, created, metadata: {},
-        cancel_at: null, cancel_at_period_end: false, schedule: null, billing_mode: { type: "flexible" },
+        cancel_at: null, cancel_at_period_end: false, ended_at: null, schedule: null, default_payment_method: null, billing_mode: { type: "flexible" },
         trial_start: trialEnd && created, trial_end: trialEnd,
         items: { object: "list", has_more: false, data: [{
           id: `si_${id}`, object: "subscription_item", quantity: 1,
@@ -115,6 +119,14 @@ export function fakeStripe(): FakeStripe {
       };
       fake.subscriptions.push(subscription);
       return subscription;
+    },
+    addInvoice({ paid_at = now(), ...rest }) {
+      const id = rest.id ?? newId("in");
+      return add(fake.invoices, {
+        id, object: "invoice", status: "paid", currency: "aud", created: paid_at, status_transitions: { paid_at },
+        invoice_pdf: `https://pay.stripe.com/invoice/acct_fake/${id}/pdf`,
+        hosted_invoice_url: `https://invoice.stripe.com/i/acct_fake/${id}`, ...rest,
+      });
     },
     fail: (path, status, times = Infinity) => void failures.push({ path, status, times }),
     holdNextAnswer(route) {
@@ -149,6 +161,20 @@ export function fakeStripe(): FakeStripe {
     return { ...config, features: { ...config.features, subscription_update: update } };
   };
 
+  /** Stripe gives only the ID of a payment method or customer unless it is asked to expand it. */
+  const showSubscription = (subscription: Obj, expand: string[]): Obj => {
+    const method = (id: string | null) => id && byId(fake.paymentMethods, id, "payment_method");
+    const shown = { ...subscription };
+    if (expand.includes("default_payment_method")) shown.default_payment_method = method(shown.default_payment_method);
+    if (expand.includes("customer.invoice_settings.default_payment_method")) {
+      const customer = byId(fake.customers, subscription.customer, "customer");
+      shown.customer = { ...customer, invoice_settings: {
+        default_payment_method: method(customer.invoice_settings.default_payment_method),
+      } };
+    }
+    return shown;
+  };
+
   const add = (list: Obj[], object: Obj) => {
     list.push(object);
     return object;
@@ -164,6 +190,7 @@ export function fakeStripe(): FakeStripe {
       return add(fake.customers, {
         id: newId("cus"), object: "customer", created: now(), email: p.email ?? null,
         name: p.name ?? null, metadata: p.metadata ?? {}, test_clock: p.test_clock ?? null,
+        invoice_settings: { default_payment_method: null },
       });
     }
     if ((match = route.match(/^GET customers\/([^/]+)$/))) return byId(fake.customers, match[1], "customer");
@@ -245,6 +272,41 @@ export function fakeStripe(): FakeStripe {
         ? { ...s, schedule: byId(fake.schedules, s.schedule, "subscription_schedule") } : s)), path, p.limit);
     }
 
+    if ((match = route.match(/^GET subscriptions\/([^/]+)$/))) {
+      return showSubscription(byId(fake.subscriptions, match[1], "subscription"), expand);
+    }
+    if ((match = route.match(/^POST subscriptions\/([^/]+)$/))) {
+      const subscription = byId(fake.subscriptions, match[1], "subscription");
+      const { cancel_at_period_end: atPeriodEnd, cancel_at: at, ...others } = p;
+      if (Object.keys(others).length) throw new Error(`The fake Stripe can't change ${Object.keys(others)} of a subscription`);
+      if (atPeriodEnd !== undefined && at !== undefined) {
+        throw new StripeFailure(400, "Only one of cancel_at and cancel_at_period_end can be used.");
+      }
+      if (subscription.status === "canceled") throw new StripeFailure(400, "A canceled subscription can't be changed.");
+      if (subscription.schedule && atPeriodEnd === "true") {
+        throw new StripeFailure(400, "This subscription is managed by a schedule, so cancel_at_period_end can't be set.");
+      }
+      if (atPeriodEnd !== undefined) subscription.cancel_at_period_end = atPeriodEnd === "true";
+      if (at !== undefined) subscription.cancel_at = at === "" ? null : Number(at);
+      return subscription;
+    }
+    if ((match = route.match(/^DELETE subscriptions\/([^/]+)$/))) {
+      const subscription = byId(fake.subscriptions.filter((s) => s.status !== "canceled"), match[1], "subscription");
+      return Object.assign(subscription, { status: "canceled", ended_at: now() });
+    }
+
+    if ((match = route.match(/^POST subscription_schedules\/([^/]+)\/release$/))) {
+      const schedule = byId(fake.schedules, match[1], "subscription_schedule");
+      if (schedule.status !== "active") throw new StripeFailure(400, "Only a schedule that is running can be released.");
+      for (const s of fake.subscriptions) if (s.schedule === schedule.id) s.schedule = null;
+      return Object.assign(schedule, { status: "released", current_phase: null, released_subscription: schedule.subscription, subscription: null });
+    }
+
+    if (route === "GET invoices") {
+      return listOf(fake.invoices.filter((i) => (!p.customer || i.customer === p.customer)
+        && (!p.status || i.status === p.status)), path, p.limit);
+    }
+
     if (route === "POST billing_portal/sessions") {
       const cancel = p.flow_data?.type === "subscription_cancel" ? p.flow_data.subscription_cancel.subscription : null;
       if (cancel) {
@@ -309,7 +371,7 @@ export function fakeStripe(): FakeStripe {
     fake.calls.push({ method: request.method, path: url.pathname, params, idempotencyKey: key });
 
     const failure = failures.find((f) => f.times > 0
-      && (typeof f.path === "string" ? f.path === url.pathname : f.path.test(url.pathname)));
+      && (typeof f.path === "string" ? [url.pathname, `${request.method} ${url.pathname}`].includes(f.path) : f.path.test(url.pathname)));
     // Stripe also repeats its own errors for a key it has seen.
     const failed = (isStripe && key && failedKeys.get(key)) || failure?.status;
     if (failed) {

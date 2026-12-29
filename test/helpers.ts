@@ -75,6 +75,21 @@ export async function subscribe(stripe: FakeStripe, user: User, o: Record<string
   return subscription;
 }
 
+/** Sets a subscription to change plan later, with a schedule attached to it. */
+export function switching(stripe: FakeStripe, subscription: Record<string, any>, plan: "monthly" | "yearly", at: number) {
+  const schedule = {
+    id: `sub_sched_${stripe.schedules.length + 1}`, object: "subscription_schedule", status: "active", subscription: subscription.id,
+    current_phase: { start_date: subscription.created, end_date: at },
+    phases: [
+      { start_date: subscription.created, end_date: at, items: [{ price: subscription.items.data[0].price.id }] },
+      { start_date: at, end_date: at + 30 * 86_400, items: [{ price: `price_${plan}` }] },
+    ],
+  };
+  stripe.schedules.push(schedule);
+  subscription.schedule = schedule.id;
+  return schedule;
+}
+
 /** Changes the billing row by hand, for what a sync only saves when something is wrong in Stripe. */
 export const editBilling = (changes: Partial<Record<string, string | number | null>>) =>
   env.DB.prepare(`UPDATE billing SET ${Object.keys(changes).map((k) => `${k} = ?`).join(", ")}`)
