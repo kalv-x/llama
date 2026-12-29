@@ -165,13 +165,14 @@ describe("syncing", () => {
     const customer = await customerIn("NZ");
     const { id } = stripe.addSubscription({ customer, currency: "nzd", created: T, periodEnd: T + 365 * DAY });
     const synced = await syncCustomer(env, customer);
-    expect(synced).toEqual({ billing: await row(), startedAt: T * 1000, live: true });
+    expect(synced).toEqual({ billing: await row(), startedAt: T * 1000, live: true,
+      subscriptions: [{ id, status: "active", scheduleId: null, ending: false, billDue: false }] });
     expect(synced!.billing).toMatchObject({
       ...NO_SUBSCRIPTION, stripeSubscriptionId: id, status: "active", plan: "yearly", amount: 7500, currency: "nzd",
       currentPeriodEnd: (T + 365 * DAY) * 1000, country: "NZ", trialUsedAt: null,
     });
     const list = stripe.calls.find((c) => c.path === "/v1/subscriptions")!;
-    expect(Object.fromEntries(list.params)).toEqual({ customer, status: "all", limit: "100", "expand[0]": "data.schedule" });
+    expect(Object.fromEntries(list.params)).toEqual({ customer, status: "all", limit: "100", "expand[0]": "data.schedule", "expand[1]": "data.latest_invoice" });
   });
 
   it("still knows the plan after its price is replaced", async () => {
@@ -280,7 +281,7 @@ describe("syncing", () => {
     stripe.subscriptions.length = 0;
     if (left !== "none") stripe.addSubscription({ customer, status: "incomplete_expired" });
     expect(await syncCustomer(env, customer)).toEqual({
-      billing: { ...before, ...NO_SUBSCRIPTION, updatedAt: expect.any(Number) }, startedAt: null, live: false,
+      billing: { ...before, ...NO_SUBSCRIPTION, updatedAt: expect.any(Number) }, startedAt: null, live: false, subscriptions: [],
     });
   });
 });
@@ -302,7 +303,7 @@ describe("overlapping syncs", () => {
     await setRow("updated_at", Date.now() + 60_000);
     const before = await row();
     stripe.subscriptions[0].status = "canceled";
-    expect(await syncCustomer(env, customer)).toEqual({ billing: before, startedAt: T * 1000, live: false });
+    expect(await syncCustomer(env, customer)).toEqual({ billing: before, startedAt: T * 1000, live: false, subscriptions: [] });
     expect(await row()).toEqual(before);
     expect(before).toMatchObject({ stripeSubscriptionId: id, status: "active" });
   });
@@ -329,8 +330,8 @@ describe("overlapping syncs", () => {
 
     vi.setSystemTime(start + 2);
     slow.arrive();
-    // The older sync also reports what is saved, not the old answer it was given. Only `live` is about that answer.
-    expect(await older).toEqual({ ...newer, live: isLive(was) });
+    // The older sync also reports what is saved, not the old answer it was given. Only `live` and `subscriptions` are about that answer.
+    expect(await older).toEqual({ ...newer, live: isLive(was), subscriptions: isLive(was) ? [expect.objectContaining({ status: was })] : [] });
     expect(await row()).toEqual(newer!.billing);
   });
 

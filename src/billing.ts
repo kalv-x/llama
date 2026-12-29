@@ -71,11 +71,21 @@ export async function ensureCustomer(
   return saved!.id;
 }
 
+/** What it takes to cancel a live subscription, as Stripe has just listed it. */
+export type LiveSubscription = {
+  id: string; status: string; scheduleId: string | null;
+  /** Whether it's already set to end. */
+  ending: boolean;
+  /** Whether its latest bill is still to be paid. Null if that couldn't be read. */
+  billDue: boolean | null;
+};
+
 /**
  * `startedAt` is when the subscription was created. `live` is whether Stripe has just listed any live subscription,
- * even if a sync that began later, or on a machine whose clock is ahead, stopped it from being saved.
+ * even if a sync that began later, or on a machine whose clock is ahead, stopped it from being saved. `subscriptions`
+ * are those live ones.
  */
-export type Synced = { billing: Billing; startedAt: number | null; live: boolean };
+export type Synced = { billing: Billing; startedAt: number | null; live: boolean; subscriptions: LiveSubscription[] };
 
 /**
  * Saves what Stripe says now about a customer's subscription, and returns what is saved.
@@ -89,7 +99,7 @@ export async function syncCustomer(env: Env, customerId: string, maxRetries?: nu
 
   const stripe = stripeFor(env, maxRetries);
   const { data: subscriptions } = await stripe.subscriptions.list({
-    customer: customerId, status: "all", limit: 100, expand: ["data.schedule"],
+    customer: customerId, status: "all", limit: 100, expand: ["data.schedule", "data.latest_invoice"],
   });
   const chosen = choose(subscriptions, stored);
   const now = chosen ? await describe(stripe, chosen) : null;
@@ -111,15 +121,27 @@ export async function syncCustomer(env: Env, customerId: string, maxRetries?: nu
   const billing = saved ?? await byCustomer(env, customerId);
   if (!billing) return null;
   const current = subscriptions.find((s) => s.id === billing.stripeSubscriptionId);
+  const live = subscriptions.filter((s) => isLive(s.status));
   return {
-    billing, startedAt: current ? ms(current.created) : null, live: subscriptions.some((s) => isLive(s.status)),
+    billing, startedAt: current ? ms(current.created) : null, live: live.length > 0, subscriptions: live.map(forCancelling),
+  };
+}
+
+function forCancelling(subscription: Stripe.Subscription): LiveSubscription {
+  const { id, status, schedule, latest_invoice: bill } = subscription;
+  return {
+    id, status, scheduleId: schedule && idOf(schedule),
+    ending: subscription.cancel_at_period_end || subscription.cancel_at !== null,
+    // The list was asked to expand it, so only an ID means something is wrong. A trial's own bill is for nothing.
+    billDue: typeof bill === "string" ? null
+      : bill !== null && (bill.status === "draft" || bill.status === "open") && bill.amount_due > 0,
   };
 }
 
 /** Stripe's times are in seconds. */
 export const ms = (seconds: number) => seconds * 1000;
 
-export const idOf = (value: string | { id: string }) => (typeof value === "string" ? value : value.id);
+const idOf = (value: string | { id: string }) => (typeof value === "string" ? value : value.id);
 
 /**
  * The subscription to go by: one that gives Premium, else one that is live, taking the stored one if it's among

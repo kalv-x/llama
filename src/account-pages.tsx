@@ -4,23 +4,33 @@ import { type Billing, givesPremium, isLive } from "./billing";
 import { COUNTRIES, type PlanName } from "./config";
 import { aMonth, money, priceOf } from "./countries";
 import { localDate, localFullDate } from "./dates";
-import type { ChangeResult, MembershipDetails } from "./membership";
+import { type Ending, endingsShown, type MembershipDetails, type Said } from "./membership";
 import { Layout, Problem, type Site } from "./pages";
 import { type PremiumState, premiumState } from "./premium";
 
+const UNKNOWN = "We couldn't check whether that change went through. Check again in a minute.";
+const FAILED = "We couldn't make that change. Nothing has changed.";
+
 /** What to say after someone has tried to change their membership. */
-const CHANGES: Record<ChangeResult, { worked: boolean; text: string }> = {
+const CHANGES: Record<Said, { worked: boolean; text: Child }> = {
   cancelled: { worked: true, text: "Premium is cancelled. You won't be charged again." },
   kept: { worked: true, text: "Your cancellation has been undone." },
   unchanged: { worked: true, text: "There was nothing to change." },
-  "not-cancelled": { worked: false, text: "We couldn't make that change. Nothing has changed." },
-  "not-kept": { worked: false, text: "We couldn't make that change. Nothing has changed." },
+  "not-cancelled": { worked: false, text: FAILED },
+  "not-kept": { worked: false, text: FAILED },
   "switch-removed": {
     worked: false, text: "We couldn't cancel Premium, but your change of plan has been called off. Try again in a minute.",
   },
+  // The membership below can look cancelled then, so the way to try again is here.
+  "partly-cancelled": {
+    worked: false, text: <>Not everything is cancelled yet, so you could still be charged. <a href="/account/cancel">Cancel the rest</a></>,
+  },
+  "cancel-unknown": { worked: false, text: UNKNOWN },
+  "keep-unknown": { worked: false, text: UNKNOWN },
+  "still-on": { worked: false, text: "We couldn't cancel Premium. This is what you have now." },
 };
 
-const Changed = ({ result }: { result: ChangeResult }) => {
+const Changed = ({ result }: { result: Said }) => {
   const { worked, text } = CHANGES[result];
   return worked ? <p class="notice" role="status">{text}</p> : <Problem>{text}</Problem>;
 };
@@ -30,7 +40,7 @@ export const AccountPage = ({ site, user, billing, details, problem, change, sho
   /** Null if they can't be shown, and undefined if there are none to ask for. */
   details?: MembershipDetails | null;
   /** How something they have just changed went. */
-  change?: ChangeResult | null;
+  change?: Said | null;
   /** False if the row may be from before that change. */
   showRow?: boolean;
 }) => {
@@ -75,32 +85,49 @@ const CardAndReceipts = ({ billing, details }: { billing: Billing; details: Memb
 };
 
 /** Says exactly what cancelling will do. Nothing changes until they press the button. */
-export const CancelPage = ({ site, billing }: { site: Site; billing: Billing }) => {
-  const { status, plan, amount, currency, currentPeriodEnd, nextPlan } = billing;
-  const price = priceOf(plan, amount, currency);
-  const until = currentPeriodEnd === null ? null : localDate(currentPeriodEnd, COUNTRIES[billing.country].timeZone);
+export const CancelPage = ({ site, billing, endings, changed }: {
+  site: Site; billing: Billing; endings: Ending[];
+  /** Whether what it does changed after they opened this page and before they pressed the button. */
+  changed: boolean;
+}) => {
+  const main = endings.find((e) => e.id === billing.stripeSubscriptionId);
+  const others = endings.filter((e) => e !== main);
   return (
     <Layout site={site} title="Cancel Premium | Llama">
       <h1>Cancel Premium?</h1>
-      {premiumState(billing).kind === "failed" ? (
-        <p class="lead">We couldn't take your last payment, so Premium ends today. We won't try your card again.</p>
-      ) : status === "trialing" ? (
-        <p class="lead">You'll keep Premium until your trial ends{until && ` on ${until}`}. You won't be charged.</p>
-      ) : (
-        <p class="lead">
-          {plan ? `Your ${plan} plan${price ? `, ${price},` : ""}` : "Your plan"} won't renew. You'll keep
-          Premium until {until ?? "the end of the time you've paid for"}, and you won't be charged again.
+      {changed && <Problem>What cancelling does has changed since you opened this page. Check it below, then try again.</Problem>}
+      {main && <p class="lead">{whatEnds(main, billing)}</p>}
+      {others.map(({ ends }) => (
+        <p>
+          You {main ? "also have" : "have"} another subscription. It {ends === "today" ? "ends today" : "won't renew"}, and
+          you won't be charged for it again.
         </p>
-      )}
-      {nextPlan && <p>Your change to the {nextPlan} plan won't happen either.</p>}
+      ))}
+      {main && billing.nextPlan && <p>Your change to the {billing.nextPlan} plan won't happen either.</p>}
       <p>Your trips stay in your account.</p>
       <form class="actions" method="post" action="/account/cancel">
+        <input type="hidden" name="shown" value={endingsShown(endings)} />
         <button class="button">Cancel Premium</button>
         <a class="button quiet" href="/account">Keep Premium</a>
       </form>
     </Layout>
   );
 };
+
+/** What happens to the subscription that Llama goes by. */
+function whatEnds(ending: Ending, billing: Billing): string {
+  const { plan, amount, currency, currentPeriodEnd } = billing;
+  if (ending.ends === "today") {
+    if (ending.why === "due") return "Your next payment hasn't been taken yet, so Premium ends today and you won't be charged.";
+    // Someone who is unpaid or paused has already lost Premium.
+    return `We couldn't take your last payment, so ${givesPremium(ending.status) ? "Premium" : "your subscription"} ends today. We won't try your card again.`;
+  }
+  const until = currentPeriodEnd === null ? null : localDate(currentPeriodEnd, COUNTRIES[billing.country].timeZone);
+  if (ending.status === "trialing") return `You'll keep Premium until your trial ends${until ? ` on ${until}` : ""}. You won't be charged.`;
+  const price = priceOf(plan, amount, currency);
+  return `${plan ? `Your ${plan} plan${price ? `, ${price},` : ""}` : "Your plan"} won't renew. You'll keep Premium until ${
+    until ?? "the end of the time you've paid for"}, and you won't be charged again.`;
+}
 
 /** For someone who never had Premium, or no longer does. */
 const NoSubscription = ({ billing }: { billing: Billing | null }) => {

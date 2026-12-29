@@ -31,8 +31,12 @@ export type FakeStripe = {
   listsSecrets: boolean;
   /** Seconds are used for times, as Stripe does. */
   addSubscription(o: NewSubscription): Obj;
-  /** A paid invoice, as if just paid unless told otherwise. */
-  addInvoice(o: Obj & { customer: string; amount_paid: number }): Obj;
+  /** An invoice, as if just paid unless told otherwise. With a `subscription`, it's that one's latest. */
+  addInvoice(o: Obj & { customer: string }): Obj;
+  /** The new bill of a trial that has just ended or a plan that has just renewed. Stripe waits about an hour to charge it. */
+  addDraft(subscription: Obj, amount: number): Obj;
+  /** That hour passes. */
+  chargeDrafts(): void;
   /** Makes matching requests fail, `times` times or for the rest of the test. A path can have a method in front. */
   fail(path: string | RegExp, status: number, times?: number): void;
   /**
@@ -107,7 +111,7 @@ export function fakeStripe(): FakeStripe {
       const trialEnd = status === "trialing" ? periodEnd ?? created + TRIAL_DAYS * 86_400 : null;
       const subscription: Obj = {
         id, object: "subscription", customer, status, currency, created, metadata: {},
-        cancel_at: null, cancel_at_period_end: false, ended_at: null, schedule: null, default_payment_method: null, billing_mode: { type: "flexible" },
+        cancel_at: null, cancel_at_period_end: false, ended_at: null, schedule: null, default_payment_method: null, latest_invoice: null, billing_mode: { type: "flexible" },
         trial_start: trialEnd && created, trial_end: trialEnd,
         items: { object: "list", has_more: false, data: [{
           id: `si_${id}`, object: "subscription_item", quantity: 1,
@@ -120,13 +124,25 @@ export function fakeStripe(): FakeStripe {
       fake.subscriptions.push(subscription);
       return subscription;
     },
-    addInvoice({ paid_at = now(), ...rest }) {
+    addInvoice({ paid_at = now(), subscription, ...rest }) {
       const id = rest.id ?? newId("in");
+      if (subscription) byId(fake.subscriptions, subscription, "subscription").latest_invoice = id;
       return add(fake.invoices, {
         id, object: "invoice", status: "paid", currency: "aud", created: paid_at, status_transitions: { paid_at },
+        amount_due: rest.amount_paid ?? 0, amount_paid: 0, auto_advance: false,
+        parent: subscription ? { type: "subscription_details", subscription_details: { subscription } } : null,
         invoice_pdf: `https://pay.stripe.com/invoice/acct_fake/${id}/pdf`,
         hosted_invoice_url: `https://invoice.stripe.com/i/acct_fake/${id}`, ...rest,
       });
+    },
+    addDraft: ({ id, customer }, amount) => fake.addInvoice({
+      customer, subscription: id, status: "draft", amount_due: amount, auto_advance: true, status_transitions: { paid_at: null },
+    }),
+    chargeDrafts() {
+      for (const invoice of fake.invoices) {
+        if (invoice.status !== "draft" || !invoice.auto_advance) continue;
+        Object.assign(invoice, { status: "paid", amount_paid: invoice.amount_due, status_transitions: { paid_at: now() } });
+      }
     },
     fail: (path, status, times = Infinity) => void failures.push({ path, status, times }),
     holdNextAnswer(route) {
@@ -268,8 +284,11 @@ export function fakeStripe(): FakeStripe {
       }
       const found = fake.subscriptions.filter((s) => (!p.customer || s.customer === p.customer)
         && (p.status === "all" || (p.status ? s.status === p.status : s.status !== "canceled")));
-      return listOf(found.map((s) => (s.schedule && expand.includes("data.schedule")
-        ? { ...s, schedule: byId(fake.schedules, s.schedule, "subscription_schedule") } : s)), path, p.limit);
+      const full = (list: Obj[], id: string | null, name: string) =>
+        (id && expand.includes(`data.${name}`) ? byId(list, id, name) : id);
+      return listOf(found.map((s) => ({
+        ...s, schedule: full(fake.schedules, s.schedule, "schedule"), latest_invoice: full(fake.invoices, s.latest_invoice, "latest_invoice"),
+      })), path, p.limit);
     }
 
     if ((match = route.match(/^GET subscriptions\/([^/]+)$/))) {
@@ -292,6 +311,10 @@ export function fakeStripe(): FakeStripe {
     }
     if ((match = route.match(/^DELETE subscriptions\/([^/]+)$/))) {
       const subscription = byId(fake.subscriptions.filter((s) => s.status !== "canceled"), match[1], "subscription");
+      // Stripe stops collecting its bills, which it doesn't do for one that is only set to end.
+      for (const invoice of fake.invoices) {
+        if (invoice.parent?.subscription_details.subscription === subscription.id) invoice.auto_advance = false;
+      }
       return Object.assign(subscription, { status: "canceled", ended_at: now() });
     }
 
