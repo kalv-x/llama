@@ -847,6 +847,32 @@ Needs the owner's Stripe sandbox. Follow the new README from the start, so this 
 - [ ] **Sales off:** remove the secrets and confirm today's "coming soon" pages return.
 - [ ] **Commit** any fixes, each with a test that failed first.
 
+### Task 19: More testing shortcuts
+
+Asked for by the owner on 30 December 2026. Only on a computer, like the others in the dark bar.
+
+**Files:**
+- Create: `src/dev.ts`
+- Modify: `src/index.tsx`, `src/pages.tsx`, `src/membership.ts` (move `endForTesting` out), `public/app.js`, `public/styles.css`, `docs/setup-guide.md`, `test/fake-stripe.ts`
+- Test: `test/dev.test.ts`
+
+**Interfaces:**
+- Produces: `POST /dev/past-member`, `POST /dev/paying-member`, `POST /dev/next-payment`
+
+- [ ] **Step 1: Write the failing tests**
+  - **Past member:** signs in as someone new whose free trial has been used and has ended. `/premium` offers "Subscribe", without a trial, and buying charges today.
+  - **Paying member:** signs in as someone new on the monthly plan whose trial is over and whose first payment has been made. They're on a Stripe test clock, with a working test card. `/account` shows the plan, next payment and one receipt.
+  - **Next payment:** moves that member's clock to just after their next payment is taken, waits until Stripe is ready, syncs, and leads to `/account`. Pressing it again and again gives one more receipt each time. It works after switching plan, cancelling (the plan ends) and changing to a card that can't be charged (`4000 0000 0000 0341`: the payment fails, and Account says what is owed).
+  - The next payment button shows only for a member on a test clock. Everyone else sees the other shortcuts.
+  - All three give 404 without `DEV_MODE`, and do nothing without sandbox keys. A live key never reaches Stripe. A form from another site is refused.
+  - If Stripe is slow or refuses, the page says what happened and what to try, and never shows an error page.
+- [ ] **Step 2: Run** `npm test -- dev`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Moving a clock takes 11 to 15 seconds, so the button says so and can't be pressed twice. The dark bar groups them: "Become" (new customer, past member, paying member), then "Now" (skip to the next payment, end this subscription), then "See the emails".
+- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [ ] **Step 5: Commit** as `feat: shortcuts for testing past and paying members`.
+
+---
+
 ## Not in this plan
 
 Whether a refund or dispute ends Premium is still the owner's decision, needed before real customers. Everything under "Later: more countries" also stays out.
