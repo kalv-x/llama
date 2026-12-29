@@ -89,6 +89,7 @@ describe("where there's nothing to pay here", () => {
     const response = await get(path, o);
     const html = await response.text();
     for (const part of [POPUP, "data-pay", "pay.js", "js.stripe.com", "pk_test"]) expect(html).not.toContain(part);
+    expect(response.headers.get("cross-origin-opener-policy")).toBe("same-origin");
     expect(response.headers.get("content-security-policy")).toBe(
       "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
       + "form-action 'self' https://checkout.stripe.com https://billing.stripe.com");
@@ -141,9 +142,10 @@ describe("the security policy with the pop-up", () => {
     });
   });
 
-  it("leaves the other security headers as they are", async () => {
+  it("lets a wallet's window reach the page, and leaves the other security headers as they are", async () => {
     const [here, elsewhere] = [await get("/premium", { cookie }), await get("/trips", { cookie })];
-    const others = (r: Response) => [...r.headers].filter(([name]) => name !== "content-security-policy");
-    expect(others(here)).toEqual(others(elsewhere));
+    const others = (r: Response) => Object.fromEntries([...r.headers].filter(([name]) => name !== "content-security-policy"));
+    expect(others(elsewhere)["cross-origin-opener-policy"]).toBe("same-origin");
+    expect(others(here)).toEqual({ ...others(elsewhere), "cross-origin-opener-policy": "same-origin-allow-popups" });
   });
 });

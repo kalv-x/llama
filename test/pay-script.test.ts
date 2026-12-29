@@ -443,6 +443,68 @@ describe("paying", () => {
     expect(page.state()).toEqual(CLOSED);
   });
 
+  /** Something late from Stripe's first form, such as a wallet's window that was still open. */
+  async function lateFromFirst(name: string) {
+    void stripe.forms[0].emit(name, event);
+    await settle();
+  }
+
+  it("takes nothing once the pop-up is closed", async () => {
+    await load();
+    await openForm();
+    page.closing();
+    await lateFromFirst("confirm");
+    expect(stripe.confirm).not.toHaveBeenCalled();
+    expect(page.state()).toEqual(CLOSED);
+    expect(page.parts.close.disabled).toBe(false);
+    expect(page.panel.attributes["aria-modal"]).toBe("true");
+    expect(page.parts.problem.hidden).toBe(true);
+  });
+
+  it("takes nothing once the browser is on its way to Stripe's page", async () => {
+    await load();
+    page.press();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await lateFromFirst("confirm");
+    expect(stripe.confirm).not.toHaveBeenCalled();
+    await expectStripesPage();
+  });
+
+  it("isn't affected by an earlier try, after opening again for another plan", async () => {
+    stripe.confirm.mockRejectedValue(new Error("Oh no"));
+    await load();
+    await openForm();
+    page.closing();
+    page.form.elements.plan.value = "monthly";
+    await openForm();
+    for (const name of ["confirm", "escape"]) await lateFromFirst(name);
+    expect(stripe.confirm).not.toHaveBeenCalled();
+    expect(page.state()).toEqual({ opened: true, canPay: true });
+    expect(page.parts.close.disabled).toBe(false);
+    expect(page.panel.attributes["aria-modal"]).toBe("true");
+    expect(page.parts.problem.hidden).toBe(true);
+    // The new one still works.
+    await stripe.forms[1].emit("confirm", event);
+    expect(stripe.confirm).toHaveBeenCalledTimes(1);
+    stripe.forms[1].emit("escape");
+    expect(page.state()).toEqual(CLOSED);
+  });
+
+  it("isn't affected by how an earlier try ends, if Stripe had asked twice", async () => {
+    await load();
+    await openForm();
+    const [first, second] = [await pressPay(), await pressPay()];
+    await first.finish({ type: "error", error: { message: "Declined" } });
+    page.closing();
+    await openForm();
+    stripe.confirm.mockReturnValueOnce(new Promise(() => {}));
+    void stripe.forms[1].emit("confirm", event);
+    await second.fail();
+    // The new try is still paying.
+    expect(page.parts.close.disabled).toBe(true);
+    expect(page.parts.problem.hidden).toBe(true);
+  });
+
   it("starts without the last try's message", async () => {
     await load();
     await openForm();

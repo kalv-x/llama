@@ -115,7 +115,7 @@
     const stripeForm = attempt.stripeForm = checkout.createForm();
     stripeForm.on("confirm", (event) => pay(attempt, loaded.actions, event));
     // Keys pressed inside Stripe's frame don't reach this page.
-    stripeForm.on("escape", close);
+    stripeForm.on("escape", () => attempt.over || close());
     await new Promise((resolve, reject) => {
       stripeForm.on("ready", resolve);
       stripeForm.on("loaderror", ({ error }) => reject(new Error(error.message)));
@@ -131,8 +131,12 @@
     page.mount(place);
   }
 
-  /** Takes the payment. If it works, Stripe goes to the welcome page. If not, its form says why. */
+  /**
+   * Takes the payment. If it works, Stripe goes to the welcome page. If not, its form says why. Stripe can ask for this
+   * late, such as from a wallet's window that was still open, so a try that is over takes and changes nothing.
+   */
   async function pay(attempt, actions, event) {
+    if (attempt.over) return;
     problem.hidden = true;
     setPaying(attempt, true);
     try {
@@ -140,10 +144,11 @@
       if (result.type === "success") return;
     } catch (error) {
       console.error("The payment couldn't be confirmed:", error);
+      if (attempt.over) return;
       problem.hidden = false;
       problem.scrollIntoView({ block: "nearest" });
     }
-    setPaying(attempt, false);
+    if (!attempt.over) setPaying(attempt, false);
   }
 
   /** Closing half way through would hide whether they paid, so it has to wait. */

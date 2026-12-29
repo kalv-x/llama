@@ -28,7 +28,8 @@ const COOKIE = "llama_session";
 /** Filled in for you when signing in on a test site. */
 const TEST_EMAIL = "mia@example.com";
 
-const headers = (stripe: Partial<Record<"scriptSrc" | "frameSrc" | "connectSrc" | "imgSrc", string[]>> = {}) => secureHeaders({
+type StripeSources = Record<"scriptSrc" | "frameSrc" | "connectSrc" | "imgSrc", string[]>;
+const headers = (stripe?: StripeSources) => secureHeaders({
   contentSecurityPolicy: {
     defaultSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'none'"], frameAncestors: ["'none'"],
     // Some browsers also check where a form's answer redirects to.
@@ -36,6 +37,8 @@ const headers = (stripe: Partial<Record<"scriptSrc" | "frameSrc" | "connectSrc" 
     ...stripe,
   },
   referrerPolicy: "strict-origin-when-cross-origin",
+  // Google Pay and Link open windows that need to reach the page they came from.
+  crossOriginOpenerPolicy: stripe ? "same-origin-allow-popups" : "same-origin",
 });
 const usualHeaders = headers();
 
