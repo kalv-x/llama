@@ -78,6 +78,7 @@ export function Layout({ site, title, children, wide, popup }: {
         <main id="main" class={wide ? "" : "page"}>{children}</main>
         <footer class="foot">
           <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+          <nav aria-label="Legal"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refunds">Refunds</a></nav>
         </footer>
         {/* Not inside anything above, because those are all shut off while it's open. */}
         {popup}

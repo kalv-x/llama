@@ -11,6 +11,8 @@ import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
 import { runEmailJob } from "./emails";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
+import { LEGAL, type LegalName } from "./legal";
+import { LegalTextPage } from "./legal-pages";
 import {
   cancelMembership, type ChangeResult, endForTesting, isChangeResult, keepMembership, latestBilling, membershipDetails,
   previewCancel, refreshBilling, sayChange,
@@ -106,6 +108,9 @@ const page = (c: Ctx, content: unknown, status: 200 | 400 | 404 | 422 | 429 | 50
   c.html(`<!DOCTYPE html>${content}`, status);
 
 app.get("/", (c) => page(c, <LandingPage site={site(c)} today={earliest()} selling={salesOn(c.env)} />));
+
+app.get("/:name{terms|privacy|refunds}", (c) =>
+  page(c, <LegalTextPage site={site(c)} page={LEGAL[c.req.param("name") as LegalName]} />));
 
 /** The country to show prices for, or null where Premium isn't sold. */
 const countryFor = (c: Ctx) => visitorCountry(c.req.query("country"), c.req.header("cf-ipcountry"));

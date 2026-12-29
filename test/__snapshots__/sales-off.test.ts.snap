@@ -154,6 +154,11 @@ exports[`pages while Premium isn't sold > / is as it was, signed in or not > sig
 </main>
 <footer class="foot">
 <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+<nav aria-label="Legal">
+<a href="/terms">Terms</a>
+<a href="/privacy">Privacy</a>
+<a href="/refunds">Refunds</a>
+</nav>
 </footer>
 </body>
 </html>"
@@ -310,6 +315,11 @@ exports[`pages while Premium isn't sold > / is as it was, signed in or not > sig
 </main>
 <footer class="foot">
 <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+<nav aria-label="Legal">
+<a href="/terms">Terms</a>
+<a href="/privacy">Privacy</a>
+<a href="/refunds">Refunds</a>
+</nav>
 </footer>
 </body>
 </html>"
@@ -358,6 +368,11 @@ exports[`pages while Premium isn't sold > /premium is as it was, signed in or no
 </main>
 <footer class="foot">
 <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+<nav aria-label="Legal">
+<a href="/terms">Terms</a>
+<a href="/privacy">Privacy</a>
+<a href="/refunds">Refunds</a>
+</nav>
 </footer>
 </body>
 </html>"
@@ -403,6 +418,11 @@ exports[`pages while Premium isn't sold > /premium is as it was, signed in or no
 </main>
 <footer class="foot">
 <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+<nav aria-label="Legal">
+<a href="/terms">Terms</a>
+<a href="/privacy">Privacy</a>
+<a href="/refunds">Refunds</a>
+</nav>
 </footer>
 </body>
 </html>"
@@ -453,6 +473,11 @@ exports[`pages while Premium isn't sold > /premium?feature=route is as it was, s
 </main>
 <footer class="foot">
 <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+<nav aria-label="Legal">
+<a href="/terms">Terms</a>
+<a href="/privacy">Privacy</a>
+<a href="/refunds">Refunds</a>
+</nav>
 </footer>
 </body>
 </html>"
@@ -500,6 +525,11 @@ exports[`pages while Premium isn't sold > /premium?feature=route is as it was, s
 </main>
 <footer class="foot">
 <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+<nav aria-label="Legal">
+<a href="/terms">Terms</a>
+<a href="/privacy">Privacy</a>
+<a href="/refunds">Refunds</a>
+</nav>
 </footer>
 </body>
 </html>"
@@ -567,6 +597,11 @@ exports[`pages while Premium isn't sold > /pricing is as it was, signed in or no
 </main>
 <footer class="foot">
 <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+<nav aria-label="Legal">
+<a href="/terms">Terms</a>
+<a href="/privacy">Privacy</a>
+<a href="/refunds">Refunds</a>
+</nav>
 </footer>
 </body>
 </html>"
@@ -631,6 +666,11 @@ exports[`pages while Premium isn't sold > /pricing is as it was, signed in or no
 </main>
 <footer class="foot">
 <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+<nav aria-label="Legal">
+<a href="/terms">Terms</a>
+<a href="/privacy">Privacy</a>
+<a href="/refunds">Refunds</a>
+</nav>
 </footer>
 </body>
 </html>"
@@ -681,6 +721,11 @@ exports[`pages while Premium isn't sold > the Premium page from a trip is as it 
 </main>
 <footer class="foot">
 <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
+<nav aria-label="Legal">
+<a href="/terms">Terms</a>
+<a href="/privacy">Privacy</a>
+<a href="/refunds">Refunds</a>
+</nav>
 </footer>
 </body>
 </html>"

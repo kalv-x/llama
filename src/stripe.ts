@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 import { type Currency, type Env, isDev, LOOKUP_KEYS, type PlanName, STRIPE_API_VERSION } from "./config";
-import { LEGAL } from "./legal";
+import { unfinishedPages } from "./legal";
 
 /** For when someone is waiting for the page, so Stripe gets one quick retry. */
 export const RETRIES = 1;
@@ -56,9 +56,8 @@ export function salesProblem(env: Env): string | null {
   if (unsafe) return unsafe;
   const badKey = badPublishableKey(env);
   if (badKey) return badKey;
-  if (isLive(env) && Object.values(LEGAL).some((page) => !page.text?.trim())) {
-    return "A live Stripe key can't be used until the terms, privacy and refund pages are written.";
-  }
+  const unfinished = isLive(env) ? unfinishedPages() : [];
+  if (unfinished.length) return `A live Stripe key can't be used until these pages are final in src/legal.ts: ${unfinished.join(", ")}.`;
   if (!env.SITE_URL && !isDev(env)) return "SITE_URL isn't set, so emails couldn't link back to the site.";
   return null;
 }

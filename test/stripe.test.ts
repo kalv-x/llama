@@ -1,14 +1,17 @@
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { keyProblem, setUpStripe, testClockCheckout } from "../scripts/stripe-catalog";
 import { COUNTRIES, type Currency, type PlanName } from "../src/config";
-import { LEGAL } from "../src/legal";
 import { findPrice, membersOn, publishableKey, salesOn, salesProblem, siteUrl, stripeFor } from "../src/stripe";
 import { fakeStripe } from "./fake-stripe";
+import { changeLegal } from "./helpers";
 
 const live = { ...env, STRIPE_SECRET_KEY: "sk_live_x", STRIPE_PUBLISHABLE_KEY: "pk_live_x" };
 
 describe("whether sales are on", () => {
+  // So that a live key stays one that can't sell, even once the real pages are final.
+  beforeEach(() => changeLegal({ placeholder: true }));
+
   it("is off until both secrets are set", () => {
     expect(salesOn({ ...env, STRIPE_SECRET_KEY: undefined })).toBe(false);
     expect(salesOn({ ...env, STRIPE_WEBHOOK_SECRET: undefined })).toBe(false);
@@ -23,9 +26,8 @@ describe("whether sales are on", () => {
     expect(salesProblem({ ...live, STRIPE_SECRET_KEY: key, DEV_MODE: "true" })).toContain("your own computer");
     expect(salesOn({ ...live, STRIPE_SECRET_KEY: key, SHOW_CODES: "true" })).toBe(false);
   });
-  it("refuses a live key while the legal pages are empty", () => {
+  it("refuses a live key while the legal pages are placeholders", () => {
     expect(salesProblem(live)).toContain("terms");
-    expect(Object.values(LEGAL).map((page) => page.text)).toEqual([null, null, null]);
   });
   it("needs the site's address, for links in emails", () => {
     expect(salesProblem({ ...env, SITE_URL: undefined })).toContain("SITE_URL");

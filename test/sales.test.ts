@@ -9,7 +9,7 @@ import { blankPlan } from "../src/planner";
 import { addTrip } from "../src/trips";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import {
-  catchLogs, ensureCustomer, get, NOW, ORIGIN, post, readPage, resetDb, send, signIn, stopClock, subscribe,
+  catchLogs, changeLegal, ensureCustomer, get, NOW, ORIGIN, post, readPage, resetDb, send, signIn, stopClock, subscribe,
 } from "./helpers";
 
 const CLOSED_TEXT = "Premium isn't open to new members right now.";
@@ -29,6 +29,8 @@ beforeEach(async () => {
   stripe = fakeStripe();
   ({ user, cookie } = await signIn());
   logs = catchLogs();
+  // So that a live key stays one that can't sell, even once the real pages are final.
+  changeLegal({ placeholder: true });
 });
 
 /** Posts an event as Stripe does, signed. */
@@ -44,7 +46,7 @@ const CLOSURES: [string, Partial<Env>, string | null][] = [
   ["PREMIUM_SALES is closed", { PREMIUM_SALES: "closed" }, null],
   ["SITE_URL is missing", { PREMIUM_SALES: "open", SITE_URL: undefined }, "SITE_URL"],
   ["the publishable key is a secret key", { PREMIUM_SALES: "open", STRIPE_PUBLISHABLE_KEY: "sk_test_oops" }, "STRIPE_PUBLISHABLE_KEY"],
-  ["a live key has no legal text", { PREMIUM_SALES: "open", ...LIVE }, "terms"],
+  ["a live key has only placeholder legal pages", { PREMIUM_SALES: "open", ...LIVE }, "terms"],
 ];
 
 describe.each(CLOSURES)("while %s", (_, closed, reason) => {
