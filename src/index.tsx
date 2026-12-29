@@ -9,7 +9,7 @@ import { finishCheckout, startCheckout } from "./checkout";
 import { DAY, type Env, isDev, MAX_TRIP_DAYS, MINUTE, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
-import { canSkip, endForTesting, isProblem, type Made, makePastMember, makePayingMember, type Problem, PROBLEMS, skipToNextPayment } from "./dev";
+import { endForTesting, isProblem, type Made, makePastMember, makePayingMember, type Problem, PROBLEMS, skipTime, skipToNextPayment } from "./dev";
 import { EmailsPage, forFrame, previewEmails } from "./dev-emails";
 import { runEmailJob } from "./emails";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
@@ -37,8 +37,8 @@ type App = {
     user: User | null;
     /** What the answer is, if it needs other headers than usual. */
     shows?: "stripe-form" | "email";
-    /** Only on your own computer: whether to offer the skip to their next payment. */
-    canSkip?: boolean;
+    /** Only on your own computer: about how many seconds the skip to their next payment takes. Null if they can't skip. */
+    skipTime?: number | null;
   };
 };
 type Ctx = Context<App>;
@@ -96,14 +96,14 @@ app.use(async (c, next) => {
   }
   const user = await userFromToken(c.env, getCookie(c, COOKIE));
   c.set("user", user);
-  if (user && isDev(c.env)) c.set("canSkip", await canSkip(c.env, user));
+  if (user && isDev(c.env)) c.set("skipTime", await skipTime(c.env, user));
   c.header("Cache-Control", "private, no-store");
   await next();
 });
 
 const site = (c: Ctx): Site => ({
   user: c.get("user") ?? null, testSite: showsCodes(c.env), members: membersOn(c.env),
-  testing: isDev(c.env) && membersOn(c.env) ? { canSkip: c.get("canSkip") ?? false } : null,
+  testing: isDev(c.env) && membersOn(c.env) ? { skipTime: c.get("skipTime") ?? null } : null,
 });
 // Yesterday in UTC, so that "today" is accepted in every time zone.
 const earliest = () => isoDate(Date.now() - DAY);

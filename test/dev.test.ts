@@ -4,9 +4,10 @@ import guide from "../docs/setup-guide.md?raw";
 import packageJson from "../package.json";
 import type { User } from "../src/auth";
 import { getBilling, syncCustomer } from "../src/billing";
-import { STRIPE_API_VERSION } from "../src/config";
+import { DAY, STRIPE_API_VERSION } from "../src/config";
 import * as shortcuts from "../src/dev";
 import { syncAndWelcome } from "../src/emails";
+import { stripeFor } from "../src/stripe";
 import { WEBHOOK_EVENTS } from "../src/webhook";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import {
@@ -173,14 +174,18 @@ async function whatWentWrong(response: Response, who: string) {
   return see(response.headers.get("location")!, who);
 }
 
-/** The second between questions about a test clock goes by at once, and so does the longest that Stripe has to start moving it. */
-function hurry() {
-  const { setTimeout: real } = globalThis;
-  vi.stubGlobal("setTimeout", (work: (...given: unknown[]) => void, wait?: number, ...given: unknown[]) => real(() => {
-    if (wait === 1000) vi.setSystemTime(Date.now() + wait);
+/**
+ * The second between questions about a test clock goes by at once, as `pause` on this clock, and so does the longest that
+ * Stripe has to start moving it. Gives every wait and time limit that was set.
+ */
+function hurry(pause = 1000): number[] {
+  const { setTimeout: real } = globalThis, waits: number[] = [];
+  vi.stubGlobal("setTimeout", (work: (...given: unknown[]) => void, wait?: number, ...given: unknown[]) => (waits.push(wait ?? 0), real(() => {
+    if (wait === 1000) vi.setSystemTime(Date.now() + pause);
     work(...given);
-  }, wait === 1000 ? 0 : wait === 10_000 ? 50 : wait));
+  }, wait === 1000 ? 0 : wait === 10_000 ? 50 : wait)));
   onTestFinished(() => void vi.stubGlobal("setTimeout", real));
+  return waits;
 }
 
 describe("becoming a past member", () => {
@@ -287,7 +292,7 @@ describe("skipping to the next payment", () => {
   it("lets them switch plan both ways after a skip, and skip again after each", async () => {
     const member = await become("/dev/paying-member");
     await skip(member);
-    for (const [plan, count, next] of [["yearly", 4, "A$59 on 29 January 2029"], ["monthly", 5, "A$12 on 1 March 2029"]] as const) {
+    for (const [plan, count, next] of [["yearly", 4, "A$59 on 29 January 2029"], ["monthly", 5, "A$12 on 28 February 2029"]] as const) {
       const { hidden } = await see(`/account/switch?to=${plan}`, member);
       const switched = await post("/account/switch", hidden('<form class="actions"'), { cookie: member, env: DEV });
       expect(switched.headers.get("location")).toBe(`/account?change=switched-${plan}`);
@@ -368,6 +373,15 @@ describe("skipping to the next payment", () => {
     expect(await receipts(member)).toBe(2);
   });
 
+  it("gives Stripe at least a second to answer, even at the end of the minute", async () => {
+    const member = await become("/dev/paying-member"), waits = hurry(59_990);
+    stripe.clockPolls = 1;
+    await skip(member);
+    expect(await receipts(member)).toBe(2);
+    expect(Date.now()).toBe(NOW + 59_990);
+    expect(Math.min(...waits)).toBe(1000);
+  });
+
   it("gives up after a minute if Stripe can't be asked, and logs why", async () => {
     const member = await become("/dev/paying-member"), logs = catchLogs();
     hurry();
@@ -405,6 +419,79 @@ describe("skipping to the next payment", () => {
   it("does nothing for someone signed out", async () => {
     await press(SKIP);
     expect(stripe.calls).toEqual([]);
+  });
+});
+
+describe("skipping a year with a switch to monthly waiting", () => {
+  let member: string;
+  const moves = () => stripe.calls.filter((c) => c.path.endsWith("/advance")).map((c) => Number(c.params.get("frozen_time")));
+
+  /** Presses the switch's button, as someone paying for a year who then goes back to monthly. */
+  async function switchTo(plan: string) {
+    const { hidden } = await see(`/account/switch?to=${plan}`, member);
+    const switched = await post("/account/switch", hidden('<form class="actions"'), { cookie: member, env: DEV });
+    expect(switched.headers.get("location")).toBe(`/account?change=switched-${plan}`);
+  }
+
+  /** The payment for the first month of the new plan is there, and only that. */
+  async function expectMonthly() {
+    const { text } = await see("/account", member);
+    expect(text).toContain("Monthly plan Your next payment is A$12 on 29 January 2028.");
+    expect(await receipts(member)).toBe(3);
+  }
+
+  beforeEach(async () => {
+    member = await become("/dev/paying-member");
+    await switchTo("yearly");
+    await switchTo("monthly");
+    stripe.calls.length = 0;
+  });
+
+  it("goes in steps that Stripe allows, waiting for each", async () => {
+    hurry();
+    stripe.clockPolls = 3;
+    const from = stripe.testClocks[0].frozen_time;
+    await skip(member);
+    await expectMonthly();
+    const times = moves(), steps = times.map((time, i) => time - (times[i - 1] ?? from));
+    expect(times).toHaveLength(7);
+    expect(Math.max(...steps)).toBe(59 * DAY / 1000);
+  });
+
+  it.each(["is still moving", "is ready by then"])("carries on with another press if time runs out and the clock %s", async (then) => {
+    hurry();
+    stripe.clockPolls = 15;
+    expect((await whatWentWrong(await press(SKIP, member), member)).text).toContain("We couldn't tell if Stripe has finished");
+    expect(Date.now()).toBe(NOW + 60_000);
+    expect(moves()).toHaveLength(4);
+    stripe.clockPolls = 0;
+    const [{ id }] = stripe.testClocks;
+    if (then === "is ready by then") await stripeFor(env).testHelpers.testClocks.retrieve(id);
+    await skip(member);
+    await expectMonthly();
+    expect(moves()).toHaveLength(7);
+  });
+
+  it("skips once for two presses at the same time", async () => {
+    catchLogs();
+    hurry();
+    const presses = await Promise.all([press(SKIP, member), press(SKIP, member)]);
+    expect(presses.map((p) => p.headers.get("location"))).toEqual(["/account", "/account"]);
+    await expectMonthly();
+  });
+
+  it("says on the button that it takes longer, until the switch has happened", async () => {
+    expect(await bar(member)).toContain("Skip to the next payment (about 30 seconds)");
+    await skip(member);
+    expect(await bar(member)).toContain(SKIP_WORDS);
+  });
+
+  it("goes in one step without a switch waiting", async () => {
+    await post("/account/keep-yearly", {}, { cookie: member, env: DEV });
+    expect(await bar(member)).toContain(SKIP_WORDS);
+    await skip(member);
+    expect(moves()).toHaveLength(1);
+    expect((await see("/account", member)).text).toContain("Your next payment is A$59 on 29 December 2028.");
   });
 });
 

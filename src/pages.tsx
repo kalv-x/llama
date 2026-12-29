@@ -15,7 +15,7 @@ export type Site = {
   /** Whether memberships work, so the site shows Premium and accounts. New sales may still be closed. */
   members: boolean;
   /** What the dark bar for testing offers. Null everywhere but on your own computer. */
-  testing: { /** Whether they're on a Stripe test clock that can be moved to their next payment. */ canSkip: boolean } | null;
+  testing: { /** About how many seconds the skip to their next payment takes. Null if they aren't on a Stripe test clock. */ skipTime: number | null } | null;
 };
 export type TripInput = { to: string; start: string; end: string };
 
@@ -39,7 +39,7 @@ const Shortcut = ({ to, busy = "One moment…", children }: { to: string; busy?:
 );
 
 /** Shortcuts for testing, only ever on your own computer. */
-const TestingBar = ({ signedIn, canSkip }: { signedIn: boolean; canSkip: boolean }) => (
+const TestingBar = ({ signedIn, skipTime }: { signedIn: boolean; skipTime: number | null }) => (
   <form class="test-site testing" method="post" data-testing>
     <p>Testing on your computer</p>
     <div role="group" aria-labelledby="testing-become">
@@ -51,7 +51,7 @@ const TestingBar = ({ signedIn, canSkip }: { signedIn: boolean; canSkip: boolean
     {signedIn && (
       <div role="group" aria-labelledby="testing-now">
         <strong id="testing-now">Now</strong>
-        {canSkip && <Shortcut to="next-payment" busy="Skipping…">Skip to the next payment (about 15 seconds)</Shortcut>}
+        {skipTime !== null && <Shortcut to="next-payment" busy="Skipping…">Skip to the next payment (about {skipTime} seconds)</Shortcut>}
         <Shortcut to="end-subscription">End this subscription</Shortcut>
       </div>
     )}

@@ -45,9 +45,11 @@ const COUNTRY = "AU", { currency: CURRENCY, monthly: AMOUNT } = COUNTRIES[COUNTR
 const ON_CLOCK = "test-clock";
 const isOnClock = ({ email }: User): boolean => email.startsWith(`${ON_CLOCK}-`) && email.endsWith("@example.com");
 
-/** Whether to offer someone the skip to their next payment. */
-export const canSkip = async (env: Env, user: User): Promise<boolean> =>
-  sandbox(env) !== null && isOnClock(user) && isRunning((await getBilling(env, user.id))?.status ?? null);
+/** About how many seconds it takes to skip to someone's next payment. Null if they can't. */
+export async function skipTime(env: Env, user: User): Promise<number | null> {
+  const billing = sandbox(env) && isOnClock(user) ? await getBilling(env, user.id) : null;
+  return !billing || !isRunning(billing.status) ? null : billing.nextPlan ? 30 : 15;
+}
 
 /** `token` signs in as them. Null if there's nobody to become, and then `problem` says why, if anything went wrong. */
 export type Made = { token: string | null; problem: Problem | null };
@@ -103,7 +105,9 @@ export const makePayingMember = (env: Env): Promise<Made> => makePerson(env, ON_
   await env.DB.prepare("INSERT INTO billing (user_id, stripe_customer_id, country) VALUES (?, ?, ?)").bind(user.id, customer, COUNTRY).run();
   const card = await stripe.paymentMethods.attach("pm_card_visa", { customer });
   const { items } = await startTrial(stripe, user, customer, price, card.id);
-  const problem = await moveClock(stripe, clock.id, items.data[0].current_period_end + CHARGED_AFTER);
+  const problem = await moveClock(stripe, clock.id, {
+    from: start, to: items.data[0].current_period_end + CHARGED_AFTER, ends: Date.now() + PATIENCE,
+  });
   if (problem === "refused") throw new Error("their test clock didn't move");
   return (await syncAfter(env, customer)) ? problem : "slow";
 });
@@ -115,52 +119,77 @@ export const makePayingMember = (env: Env): Promise<Made> => makePerson(env, ON_
 export async function skipToNextPayment(env: Env, user: User): Promise<Problem | null> {
   const stripe = sandbox(env), stored = stripe && await getBilling(env, user.id);
   if (!stripe || !stored) return null;
-  const { stripeCustomerId: customer } = stored;
-  let problem: Problem | null;
+  const { stripeCustomerId: customer } = stored, ends = Date.now() + PATIENCE;
+  let problem: Problem | null = null, joined = false;
   try {
     const found = await stripe.customers.retrieve(customer, { expand: ["test_clock"] });
     if (found.deleted) return "gone";
     const { test_clock: clock } = found;
     if (!clock || typeof clock === "string") return null;
-    if (clock.status === "advancing") {
-      // An earlier press is still going, so this one waits for it instead of skipping twice.
-      problem = await waitForClock(stripe, clock.id, Date.now() + PATIENCE);
-    } else {
+    // An earlier press is still going, so this one waits for it instead of skipping twice.
+    joined = clock.status === "advancing";
+    if (joined) problem = await waitForClock(stripe, clock.id, ends);
+    if (!problem) {
       const billing = (await syncCustomer(env, customer, RETRIES))?.billing;
       if (!billing || !isRunning(billing.status) || billing.currentPeriodEnd === null) return null;
-      problem = await moveClock(stripe, clock.id, billing.currentPeriodEnd / 1000 + CHARGED_AFTER);
+      // A change of plan comes with the next payment, so while it's waiting, an earlier press only got part of the way.
+      const changes = billing.nextPlan !== null;
+      if (joined && !changes) return null;
+      problem = await moveClock(stripe, clock.id, {
+        from: clock.status_details.advancing?.target_frozen_time ?? clock.frozen_time,
+        to: billing.currentPeriodEnd / 1000 + CHARGED_AFTER, step: changes ? SHORT_STEP : undefined, ends,
+      });
     }
   } catch (error) {
     logFor(customer, "The skip to the next payment failed", error);
-    return "refused";
+    return joined ? "slow" : "refused";
   }
   if (problem === "refused") return problem;
   return (await syncAfter(env, customer)) ? problem : "slow";
 }
 
-/** How long a clock has to be moved, in milliseconds. It usually takes 11 to 20 seconds. */
+/** How long one press has to move a clock, in milliseconds. It usually takes 11 to 20 seconds, or 30 in short steps. */
 const PATIENCE = 60_000;
 
-/** Moves a test clock and waits until Stripe has done all that happens on the way. Only throws if it hasn't moved. */
-async function moveClock(stripe: Stripe, id: string, to: number): Promise<"refused" | "slow" | null> {
-  const ends = Date.now() + PATIENCE;
-  try {
-    // Stripe answers this at once, before it starts.
-    await stripe.testHelpers.testClocks.advance(id, { frozen_time: to }, { timeout: 10_000 });
-  } catch (error) {
-    logFor(undefined, `Test clock ${id} couldn't be moved`, error);
-    // Another press may have moved it first, or only Stripe's answer was lost.
-    const { status, frozen_time: time } = await stripe.testHelpers.testClocks.retrieve(id, undefined, { timeout: 5_000 });
-    if (status !== "advancing" && time < to) return "refused";
+/**
+ * Stripe moves a clock by at most two of the shortest billing period at a time, and counts the months of a monthly plan
+ * that is only waiting. The shortest two months are 59 days. In seconds.
+ */
+const SHORT_STEP = 59 * DAY / 1000;
+
+/** How long Stripe has to answer, out of what is left. Always long enough for it to be able to. */
+const answerWithin = (most: number, ends: number) => ({ timeout: Math.max(Math.min(ends - Date.now(), most), 1_000) });
+
+/**
+ * Moves a test clock, in steps if it has to be, and waits after each until Stripe has done all that happens on the way.
+ * If time runs out, it stays where it got to. Throws if Stripe can't say whether a step has begun.
+ */
+async function moveClock(
+  stripe: Stripe, id: string, { from, to, step = Infinity, ends }: { from: number; to: number; step?: number; ends: number },
+): Promise<"refused" | "slow" | null> {
+  for (let next = from; next < to;) {
+    if (Date.now() >= ends) return "slow";
+    next = Math.min(next + step, to);
+    try {
+      // Stripe answers this at once, before it starts.
+      await stripe.testHelpers.testClocks.advance(id, { frozen_time: next }, answerWithin(10_000, ends));
+    } catch (error) {
+      logFor(undefined, `Test clock ${id} couldn't be moved`, error);
+      // Another press may have moved it first, or only Stripe's answer was lost.
+      const { status, frozen_time: time } = await stripe.testHelpers.testClocks.retrieve(id, undefined, answerWithin(5_000, ends));
+      if (status !== "advancing" && time < next) return "refused";
+    }
+    const problem = await waitForClock(stripe, id, ends);
+    if (problem) return problem;
   }
-  return waitForClock(stripe, id, ends);
+  return null;
 }
 
 async function waitForClock(stripe: Stripe, id: string, ends: number): Promise<"refused" | "slow" | null> {
   let failure: { error: unknown } | null = null;
-  for (let left = ends - Date.now(); left > 0; left = ends - Date.now()) {
+  while (Date.now() < ends) {
     try {
-      const { status } = await stripe.testHelpers.testClocks.retrieve(id, undefined, { timeout: Math.min(left, 5_000), maxNetworkRetries: 0 });
+      const { status } = await stripe.testHelpers.testClocks.retrieve(id, undefined, { ...answerWithin(5_000, ends), maxNetworkRetries: 0 });
       if (status === "ready") return null;
       if (status !== "advancing") {
         console.error(`Test clock ${id} stopped with the status ${status}`);

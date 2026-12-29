@@ -28,7 +28,7 @@ export type FakeStripe = {
   paymentMethods: Obj[];
   setupIntents: Obj[];
   testClocks: Obj[];
-  /** How many times a test clock that has been moved says that it's still moving, before it's ready. */
+  /** How many times a test clock says that it's still moving, each time it's moved, before it's ready. */
   clockPolls: number;
   /** Whether a list of sessions includes the secret that opens each one in a page. */
   listsSecrets: boolean;
@@ -82,11 +82,11 @@ function nest(params: URLSearchParams): Obj {
 
 const now = () => Math.floor(Date.now() / 1000);
 
-/** When a monthly or yearly period that starts then ends. */
-function periodAfter(start: number, interval: string): number {
-  const end = new Date(start * 1000);
-  if (interval === "year") end.setUTCFullYear(end.getUTCFullYear() + 1);
-  else end.setUTCMonth(end.getUTCMonth() + 1);
+/** When a monthly or yearly period that starts then ends, or several of them. A month without that day ends on its last one. */
+function periodAfter(start: number, interval: string, count = 1): number {
+  const end = new Date(start * 1000), day = end.getUTCDate();
+  end.setUTCMonth(end.getUTCMonth() + count * (interval === "year" ? 12 : 1));
+  if (end.getUTCDate() !== day) end.setUTCDate(0);
   return end.getTime() / 1000;
 }
 
@@ -664,18 +664,22 @@ export function fakeStripe(): FakeStripe {
     }
     if ((match = route.match(/^GET test_helpers\/test_clocks\/([^/]+)$/))) {
       const clock = byId(fake.testClocks, match[1], "test clock");
-      if (clock.status === "advancing" && fake.clockPolls-- <= 0) finishMoving(clock);
+      if (clock.status === "advancing" && ++clock.asked > fake.clockPolls) finishMoving(clock);
       return clock;
     }
     if ((match = route.match(/^POST test_helpers\/test_clocks\/([^/]+)\/advance$/))) {
       const clock = byId(fake.testClocks, match[1], "test clock"), to = Number(p.frozen_time);
       if (clock.status !== "ready") refuse("This test clock is still advancing.");
       if (to <= clock.frozen_time) refuse("A test clock can only move forward.");
-      const shortest = Math.min(...fake.subscriptions
+      // Two of the shortest period, counting the one of a change of plan that is still waiting.
+      const prices = fake.subscriptions
         .filter((s) => s.status !== "canceled" && fake.customers.some((c) => c.id === s.customer && c.test_clock === clock.id))
-        .map(({ items: { data: [{ price }] } }) => periodAfter(periodAfter(clock.frozen_time, price.recurring.interval), price.recurring.interval)));
-      if (to > shortest) refuse("A test clock can't move more than two billing periods at a time.");
-      return Object.assign(clock, { status: "advancing", status_details: { advancing: { target_frozen_time: to } } });
+        .flatMap((s) => [s.items.data[0].price.id, ...(fake.schedules.find((o) => o.id === s.schedule)?.phases ?? [])
+          .filter((phase: Obj) => phase.start_date > clock.frozen_time).map((phase: Obj) => phase.items[0].price)]);
+      const furthest = Math.min(...prices.map((id) =>
+        periodAfter(clock.frozen_time, (byId(fake.prices, id, "price") as FakePrice).recurring.interval, 2)));
+      if (to > furthest) refuse(`You can only advance it up to ${new Date(furthest * 1000).toISOString().slice(0, 10)}.`);
+      return Object.assign(clock, { status: "advancing", asked: 0, status_details: { advancing: { target_frozen_time: to } } });
     }
     throw new Error(`The fake Stripe doesn't answer ${method} ${path}`);
   }

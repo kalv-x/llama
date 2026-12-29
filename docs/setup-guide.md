@@ -165,12 +165,14 @@ A **sandbox** is a practice copy of Stripe. Cards are pretend and no money moves
    | **New customer** | You're someone who has never had Premium |
    | **Past member** | You're someone whose free trial is over. Premium has no trial for them, so they pay today |
    | **Paying member (about 20 seconds)** | You're on the monthly plan, and your first payment has been taken |
-   | **Skip to the next payment (about 15 seconds)** | Stripe jumps ahead to just after the next payment. Press it again for the one after. Only a paying member made with this bar has it |
+   | **Skip to the next payment (about 15 seconds)** | Stripe jumps ahead to just after the next payment. Press it again for the one after. Only a paying member made with this bar has it. It takes about 30 seconds if they're about to move from yearly to monthly |
    | **End this subscription** | It ends straight away, so you can come back as the same person |
 
    **To see one payment after another,** press **Paying member**, then **Skip to the next payment** a few times. Each one adds a receipt to the Account page.
 
    **To see a failed payment,** press **Paying member**. On the Account page, click **Change card** and enter `4000 0000 0000 0341`, any future date and any security code. That card saves, but can't be charged. Then press **Skip to the next payment**. The Account page says what's owed. If you skip again before paying it, Premium ends, because Stripe has given up by then.
+
+   After a skip, if a switch of plan is declined or undone, skip again before you try it again.
 
    Stripe deletes these paying members after 30 days. Then press **Paying member** for a new one.
 
