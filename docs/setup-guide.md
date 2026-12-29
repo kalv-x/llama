@@ -614,6 +614,7 @@ Your real account has its own keys, settings and prices. Nothing carries over fr
 5. Check that the payment is on Stripe's [Payments page](https://dashboard.stripe.com/payments), and the receipt is on your Account page.
 6. Cancel it in the same way, but this time choose to refund the last payment in full. Your Account page should say that Premium ended. The refund may say it's pending: see [Give a refund](#give-a-refund).
 7. Try the pay buttons on an iPhone (Apple Pay) and in Chrome (Google Pay). You can close the form without paying.
+8. If you buy with Apple Pay or Google Pay, that card should say **In use** on Account. Once you use another card, it should be gone from the list. If it's still there, it needs fixing before more people join, because nobody agreed to save it.
 
 **You can stop here safely.** Premium is on sale and works. [Check the email job](#check-the-email-job) again a day after your first real member joins.
 

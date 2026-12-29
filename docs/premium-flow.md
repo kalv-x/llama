@@ -377,8 +377,8 @@ None of these buttons exist on a site online.
 
 ## 13. What's left
 
-1. **Finish the review of everything,** then Stop 5: merge, and put it on GitHub.
-2. **Before launch, for the owner to start:** a regular check for lost updates from Stripe, what refunds and disputes do to Premium, separate AI plan limits for free and Premium, and the features that aren't built yet.
+1. **Stop 5, for the owner:** merge into `main`, and put it on GitHub. Everything built so far has been reviewed and tried in the sandbox. The choices made on the way are in `docs/decisions.md`.
+2. **Before launch, for the owner to start:** a regular check for lost updates from Stripe, what refunds and disputes do to Premium, separate AI plan limits for free and Premium, and the features that aren't built yet. Apple Pay and Google Pay also need trying on a secure address.
 
 ## 14. Where things are in the code
 

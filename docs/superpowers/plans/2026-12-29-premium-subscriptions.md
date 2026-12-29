@@ -837,15 +837,24 @@ For the owner, who isn't a developer and has said they get lost in long processe
 
 Needs the owner's Stripe sandbox. Follow the new README from the start, so this tests the instructions too. Record each result here.
 
-- [ ] **Through Checkout:** the first list in the spec's "Testing". Include the traveller check with `test+location_SG@example.com`, and confirm bank debits aren't offered. Google Pay, Apple Pay and Link need a secure, registered address, so check them once a test site is online. Confirm the Stripe customer has the name and address entered.
-- [ ] **With test clocks:** the second list, running the email job from `/dev` at matching times.
-- [ ] **Switch monthly to yearly** part way through a month: a full year starts that day at the full yearly price, less credit for the unused month. Repeat during a trial and confirm the trial continues and nothing is charged.
-- [ ] **Cancel while a payment is failing:** move the clock forward another 3 weeks and confirm no further charge was attempted.
+- [x] **Through Checkout:** the first list in the spec's "Testing". Include the traveller check with `test+location_SG@example.com`, and confirm bank debits aren't offered. Google Pay, Apple Pay and Link need a secure, registered address, so check them once a test site is online. Confirm the Stripe customer has the name and address entered.
+  - Done, in the pop-up and on Stripe's own page. The Singapore traveller paid in A$. Only cards and Link are offered. Not tried: Google Pay and Apple Pay, which need a secure address.
+- [x] **With test clocks:** the second list, running the email job from `/dev` at matching times.
+  - Done: trial to paid, renewals, a failing card until Stripe gives up, and a bank approval. Each email arrived once.
+- [x] **Switch monthly to yearly** part way through a month: a full year starts that day at the full yearly price, less credit for the unused month. Repeat during a trial and confirm the trial continues and nothing is charged.
+  - Done, also during a trial and back to monthly.
+- [x] **Cancel while a payment is failing:** move the clock forward another 3 weeks and confirm no further charge was attempted.
+  - Done. The bill is now voided as well, and Stripe refuses payment of it.
 - [ ] **One-subscription limit:** confirm whether Stripe's own setting blocks a second subscription during a trial.
+  - Not tried. Llama doesn't rely on it.
 - [ ] **Stripe's trial reminder:** check whether it arrives from the sandbox. If not, describe it in the demo.
-- [ ] **Close sales:** set `PREMIUM_SALES` to `"closed"`. Confirm a new person can't buy, a member can still cancel and switch, and a renewal still reaches Llama.
-- [ ] **Sales off:** remove the secrets and confirm today's "coming soon" pages return.
-- [ ] **Commit** any fixes, each with a test that failed first.
+  - Not tried. Llama sends its own.
+- [x] **Close sales:** set `PREMIUM_SALES` to `"closed"`. Confirm a new person can't buy, a member can still cancel and switch, and a renewal still reaches Llama.
+  - Done.
+- [x] **Sales off:** remove the secrets and confirm today's "coming soon" pages return.
+  - Done.
+- [x] **Commit** any fixes, each with a test that failed first.
+  - Done, and the final review's fixes too.
 
 ### Task 19: More testing shortcuts
 
@@ -921,6 +930,8 @@ Recorded on 30 December 2026, from a separate pre-launch review. Don't start any
 2. **Handle refunds and disputes.** `WEBHOOK_EVENTS` has no events for them. In the pre-launch review's sandbox test, a full refund left Premium on and the next month was charged. Events to consider: `charge.refunded`, `charge.dispute.created` and `radar.early_fraud_warning.created`. **Ask the owner first** what each one does to Premium.
 3. **Stop free use from blocking paying members' AI plans.** `PLANS_PER_DAY` (200) is shared by everyone, while Premium sells 10 a day each. This is Task 15.
 4. **Optimised routes and offline trips are sold but not built.** Build them, or label them "coming soon" wherever Premium is sold. **Ask the owner first** which.
+
+**Also check once Llama has a secure address:** Apple Pay, Google Pay and Link in the pop-up. Pay with each one, then open Account: a card from Apple Pay or Google Pay must not be listed as saved, because nobody agreed to that.
 
 ---
 
