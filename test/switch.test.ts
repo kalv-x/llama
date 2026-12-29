@@ -14,7 +14,7 @@ const LIST = "/v1/subscriptions", PREVIEW = "/v1/invoices/create_preview";
 const IN_A_MONTH = Date.UTC(2027, 0, 29) / 1000;
 const DUE = "You can switch plan once your latest payment has gone through.";
 const SEVERAL = "You have more than one subscription, so you can't switch plan. Cancel Premium first, then choose the plan you want.";
-const DECLINED = "Your card was declined, so nothing has changed.";
+const DECLINED = "Your card was declined, so nothing has changed. To try another card, choose Change card, then switch again.";
 const APPROVE = "Your bank needs to approve this payment, which we can't do here yet. Nothing has changed.";
 const FAILED = "We couldn't make that change. Nothing has changed.";
 const UNKNOWN = "We couldn't check whether that change went through. Check again in a minute.";
@@ -531,6 +531,15 @@ describe("when the payment doesn't work", () => {
     expectLogged(subscription.id);
   });
 
+  // Stripe names what it couldn't find, except when it's a card.
+  it("doesn't blame the card if something else is missing", async () => {
+    await monthly();
+    stripe.cardProblem = { code: "resource_missing", param: "items[0][price]", status: 400 };
+    const page = await visit(await confirm("yearly"));
+    expect(page.text).toContain(FAILED);
+    expect(page.text).not.toContain("declined");
+  });
+
   it("works with another card, from a page opened again", async () => {
     await monthly();
     stripe.cardProblem = { code: "card_declined" };
@@ -870,7 +879,6 @@ describe("the Account page", () => {
     const page = await visit("/account");
     expect(page.main).toContain(link("yearly"));
     expect(page.text).toContain("Switching to yearly saves you NZ$105 a year.");
-    expect(page.text).toContain("Manage billing is where you change your card.");
   });
 
   it("offers monthly without a saving, and either during a trial", async () => {

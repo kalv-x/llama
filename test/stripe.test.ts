@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { keyProblem, setUpStripe, testClockCheckout } from "../scripts/stripe-catalog";
 import { COUNTRIES, type Currency, type PlanName } from "../src/config";
 import { LEGAL } from "../src/legal";
-import { findPrice, membersOn, portalConfig, salesOn, salesProblem, siteUrl, stripeFor } from "../src/stripe";
+import { findPrice, membersOn, publishableKey, salesOn, salesProblem, siteUrl, stripeFor } from "../src/stripe";
 import { fakeStripe } from "./fake-stripe";
 
 const live = { ...env, STRIPE_SECRET_KEY: "sk_live_x", STRIPE_PUBLISHABLE_KEY: "pk_live_x" };
@@ -41,6 +41,16 @@ describe("whether sales are on", () => {
     "refuses %s with %s", (secret, publishable) => {
       expect(salesProblem({ ...env, STRIPE_SECRET_KEY: secret, STRIPE_PUBLISHABLE_KEY: publishable })).toContain("STRIPE_PUBLISHABLE_KEY");
     });
+  it("gives browsers a publishable key only if it's the right one", () => {
+    expect(publishableKey(env)).toBe("pk_test_fake");
+    // Closing new sales, for any reason, changes nothing about it.
+    expect(publishableKey({ ...env, PREMIUM_SALES: "closed", SITE_URL: undefined })).toBe("pk_test_fake");
+    expect(publishableKey(live)).toBe("pk_live_x");
+    for (const key of [undefined, "", "sk_test_x", "sk_live_x", "whsec_x", "pk_live_x", " pk_test_x"]) {
+      expect(publishableKey({ ...env, STRIPE_PUBLISHABLE_KEY: key })).toBeUndefined();
+    }
+    expect(publishableKey({ ...live, STRIPE_PUBLISHABLE_KEY: "pk_test_x" })).toBeUndefined();
+  });
   it("doesn't need a publishable key", () => {
     for (const key of [undefined, ""]) expect(salesOn({ ...env, STRIPE_PUBLISHABLE_KEY: key })).toBe(true);
     expect(salesProblem(live)).toContain("terms");
@@ -101,32 +111,22 @@ describe("prices", () => {
     spoil(fakeStripe());
     expect(await findPrice(stripeFor(env), "monthly", "aud" as Currency)).toBeNull();
   });
-  it("finds each portal configuration, and says when one is missing", async () => {
-    const stripe = fakeStripe();
-    expect(await portalConfig(stripeFor(env), "manage")).toBe("bpc_manage");
-    expect(await portalConfig(stripeFor(env), "cancel_now")).toBe("bpc_cancel_now");
-    stripe.configurations.length = 0;
-    await expect(portalConfig(stripeFor(env), "manage")).rejects.toThrow("stripe-setup");
-  });
 });
 
 describe("setting up Stripe", () => {
   const emptyAccount = () => {
     const stripe = fakeStripe();
-    stripe.products.length = stripe.prices.length = stripe.configurations.length = 0;
+    stripe.products.length = stripe.prices.length = 0;
     return stripe;
   };
   const posts = (stripe: ReturnType<typeof fakeStripe>) => stripe.calls.filter((c) => c.method === "POST");
   const run = () => setUpStripe(stripeFor(env), () => {});
 
-  it("creates the product, both prices and both portal configurations", async () => {
+  it("creates the product and both prices, and nothing else", async () => {
     const stripe = emptyAccount();
     await run();
-    expect(posts(stripe).map((c) => c.path)).toEqual([
-      "/v1/products", "/v1/prices", "/v1/prices",
-      "/v1/billing_portal/configurations", "/v1/billing_portal/configurations",
-    ]);
-    const [product, monthly, yearly, manage, cancelNow] = posts(stripe).map((c) => Object.fromEntries(c.params));
+    expect(posts(stripe).map((c) => c.path)).toEqual(["/v1/products", "/v1/prices", "/v1/prices"]);
+    const [product, monthly, yearly] = posts(stripe).map((c) => Object.fromEntries(c.params));
     expect(product).toEqual({ name: "Llama Premium", tax_code: "txcd_10103000" });
     const productId = stripe.products[0].id;
     for (const [price, plan, interval] of [[monthly, "monthly", "month"], [yearly, "yearly", "year"]] as const) {
@@ -139,29 +139,6 @@ describe("setting up Stripe", () => {
         "currency_options[sgd][tax_behavior]": "inclusive",
       });
     }
-    expect(manage).toEqual({
-      "metadata[llama_portal]": "manage",
-      "features[payment_method_update][enabled]": "true",
-      "features[invoice_history][enabled]": "true",
-      "features[subscription_cancel][enabled]": "true",
-      "features[subscription_cancel][mode]": "at_period_end",
-      "features[subscription_update][enabled]": "true",
-      "features[subscription_update][default_allowed_updates][0]": "price",
-      "features[subscription_update][products][0][product]": productId,
-      "features[subscription_update][products][0][prices][0]": stripe.prices[0].id,
-      "features[subscription_update][products][0][prices][1]": stripe.prices[1].id,
-      "features[subscription_update][proration_behavior]": "always_invoice",
-      "features[subscription_update][schedule_at_period_end][conditions][0][type]": "shortening_interval",
-      "features[subscription_update][trial_update_behavior]": "continue_trial",
-      // Flexible billing keeps the old billing date, so a switch to yearly has to ask for a new one.
-      "features[subscription_update][billing_cycle_anchor]": "now",
-    });
-    expect(cancelNow).toEqual({
-      "metadata[llama_portal]": "cancel_now",
-      "features[subscription_cancel][enabled]": "true",
-      "features[subscription_cancel][mode]": "immediately",
-      "features[subscription_cancel][proration_behavior]": "none",
-    });
     expect(await findPrice(stripeFor(env), "monthly", "sgd")).toMatchObject({ amount: 1000 });
   });
 
@@ -176,14 +153,13 @@ describe("setting up Stripe", () => {
   it("finishes a run that stopped part way, without a second product", async () => {
     const stripe = emptyAccount();
     await run();
-    stripe.prices.length = stripe.configurations.length = 0; // as if it stopped after the product
+    stripe.prices.length = 0; // as if it stopped after the product
     await run();
-    expect([stripe.products.length, stripe.prices.length, stripe.configurations.length]).toEqual([1, 2, 2]);
+    expect([stripe.products.length, stripe.prices.length]).toEqual([1, 2]);
   });
 
   it.each(["aud", "nzd", "sgd"])("changes nothing when a price's %s amount differs from COUNTRIES", async (currency) => {
     const stripe = fakeStripe();
-    stripe.configurations.length = 0;
     stripe.prices[1].currency_options[currency].unit_amount = 4900;
     await expect(run()).rejects.toThrow(new RegExp(`Nothing was changed.*premium_yearly: 4900 ${currency}`));
     expect(posts(stripe)).toEqual([]);
@@ -197,72 +173,26 @@ describe("setting up Stripe", () => {
     expect(posts(stripe)).toEqual([]);
   });
 
-  const portalPrices = async () => {
-    const { data } = await stripeFor(env).billingPortal.configurations.list(
-      { expand: ["data.features.subscription_update.products"] });
-    return data.find((c) => c.metadata?.llama_portal === "manage")!.features.subscription_update.products![0].prices;
-  };
-
-  it("points the portal at the new price after a price is replaced", async () => {
+  it("replaces a price that has been archived", async () => {
     const stripe = emptyAccount();
     await run();
-    const [monthly, yearly] = stripe.prices.map((p) => p.id);
     stripe.prices[1].active = false;
     stripe.calls.length = 0;
     await run();
-    const replacement = stripe.prices[2];
-    expect(replacement).toMatchObject({ lookup_key: "premium_yearly", active: true });
+    expect(posts(stripe).map((c) => c.path)).toEqual(["/v1/prices"]);
+    expect(stripe.prices[2]).toMatchObject({ lookup_key: "premium_yearly", active: true });
     expect(stripe.prices[1].lookup_key).toBeNull();
-    expect(await portalPrices()).toEqual([monthly, replacement.id]);
-    expect(await portalPrices()).not.toContain(yearly);
-    expect(posts(stripe).map((c) => c.path)).toEqual([
-      "/v1/prices", `/v1/billing_portal/configurations/${stripe.configurations[0].id}`,
-    ]);
-    expect([...posts(stripe)[1].params.keys()]).toEqual([
-      "features[subscription_update][products][0][product]",
-      "features[subscription_update][products][0][prices][0]",
-      "features[subscription_update][products][0][prices][1]",
-    ]);
   });
 
-  it("repairs a portal left on an old price by a run that stopped", async () => {
-    const stripe = fakeStripe();
-    stripe.configurations[0].features.subscription_update.products[0].prices = ["price_monthly", "price_old"];
-    await run();
-    expect(await portalPrices()).toEqual(["price_monthly", "price_yearly"]);
-    expect(posts(stripe)).toHaveLength(1);
-  });
-
-  it.each([undefined, null, "unchanged"])("repairs a portal whose billing date is %s", async (anchor) => {
-    const stripe = fakeStripe();
-    stripe.configurations[0].features.subscription_update.billing_cycle_anchor = anchor;
+  it("leaves portal configurations from earlier versions alone", async () => {
     const lines: string[] = [];
-    await setUpStripe(stripeFor(env), (line) => lines.push(line));
-    expect(posts(stripe).map((c) => [c.path, Object.fromEntries(c.params)])).toEqual([[
-      "/v1/billing_portal/configurations/bpc_manage",
-      { "features[subscription_update][billing_cycle_anchor]": "now" },
-    ]]);
-    expect(stripe.configurations[0].features.subscription_update).toMatchObject({
-      billing_cycle_anchor: "now", products: [{ prices: ["price_monthly", "price_yearly"] }],
-    });
-    expect(lines).toContain("Portal configuration: manage (bpc_manage), brought up to date");
-  });
-
-  it("repairs both in one update", async () => {
-    const stripe = fakeStripe();
-    const update = stripe.configurations[0].features.subscription_update;
-    update.products[0].prices = ["price_monthly", "price_old"];
-    delete update.billing_cycle_anchor;
-    await run();
-    expect(posts(stripe)).toHaveLength(1);
-    expect([...posts(stripe)[0].params.keys()]).toHaveLength(4);
-  });
-
-  it("writes nothing when everything already matches, in any order", async () => {
-    const stripe = fakeStripe();
-    stripe.configurations[0].features.subscription_update.products[0].prices.reverse();
-    await run();
-    expect(posts(stripe)).toEqual([]);
+    for (const account of [emptyAccount, fakeStripe]) {
+      const stripe = account();
+      await setUpStripe(stripeFor(env), (line) => lines.push(line));
+      expect(stripe.calls.length).toBeGreaterThan(0);
+      expect(stripe.calls.filter((c) => c.path.includes("billing_portal"))).toEqual([]);
+    }
+    expect(lines.join()).not.toMatch(/portal/i);
   });
 
   it("sends a test-clock Checkout with the site's choices", async () => {
@@ -320,11 +250,6 @@ describe("the fake", () => {
     await expect(make(false)).rejects.toMatchObject({ statusCode: 400 });
     await make(true);
     expect(fake.prices[0].lookup_key).toBeNull();
-  });
-  it("leaves the portal's products out unless asked", async () => {
-    fakeStripe();
-    const { data } = await stripeFor(env).billingPortal.configurations.list();
-    expect(data.map((c) => c.features?.subscription_update?.products)).toEqual([undefined, undefined]);
   });
   it("won't expire a session that isn't open", async () => {
     fakeStripe();

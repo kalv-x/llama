@@ -1,5 +1,6 @@
-// Opens Stripe's payment form in a pop-up, for any form with data-pay. Without this file the same form leads to
-// Stripe's own payment page, and it's also sent there if anything here can't load.
+// Opens Stripe's form in a pop-up, for any form with data-pay: to pay on the Premium page, or to change a card on the
+// Account page. Without this file the same form leads to Stripe's own page, and it's also sent there if anything here
+// can't load. The words in the pop-up come with the page.
 //
 // Someone must never be able to pay in both places, so Stripe's form is always taken away before the browser leaves.
 (() => {
@@ -43,7 +44,7 @@
     for (const part of behind) part.inert = true;
     document.documentElement.classList.add("paying");
 
-    attempt.timer = setTimeout(() => useStripesPage(attempt, new Error("The payment form took too long to load")), PATIENCE);
+    attempt.timer = setTimeout(() => useStripesPage(attempt, new Error("Stripe's form took too long to load")), PATIENCE);
     load(attempt).catch((error) => useStripesPage(attempt, error));
   }
 
@@ -82,7 +83,7 @@
     attempt.form.submit();
   }
 
-  /** Asks Llama for a payment session and shows Stripe's form for it. */
+  /** Asks Llama for a session and shows Stripe's form for it. */
   async function load(attempt) {
     const { form } = attempt;
     const response = await fetch(form.action, {
@@ -96,7 +97,7 @@
       end(attempt);
       return location.assign(redirect);
     }
-    if (!clientSecret) throw new Error(`Llama's answer had no payment session (${response.status})`);
+    if (!clientSecret) throw new Error(`Llama's answer had no session (${response.status})`);
 
     const stripe = await stripeLoaded;
     if (attempt.over) return;
@@ -124,9 +125,10 @@
   }
 
   /**
-   * Takes the payment. If it works, Stripe goes to the welcome page. If not, its form says why. Stripe can ask for this
-   * late, such as from a wallet's window that was still open, so a try that is over takes and changes nothing. Nor does
-   * one that is already paying, so that a second answer can't let someone close the pop-up while the first is on its way.
+   * Takes the payment, or saves the card. If it works, Stripe goes to the page that finishes it. If not, its form says
+   * why. Stripe can ask for this late, such as from a wallet's window that was still open, so a try that is over takes
+   * and changes nothing. Nor does one that is already paying, so that a second answer can't let someone close the pop-up
+   * while the first is on its way.
    */
   async function pay(attempt, actions, event) {
     if (attempt.over || attempt.paying) return;
@@ -136,7 +138,7 @@
       const result = await actions.confirm({ formConfirmEvent: event });
       if (result.type === "success") return;
     } catch (error) {
-      console.error("The payment couldn't be confirmed:", error);
+      console.error("Stripe couldn't confirm it:", error);
       if (attempt.over) return;
       problem.hidden = false;
       problem.scrollIntoView({ block: "nearest" });

@@ -1,10 +1,9 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { ensureCustomer, getBilling, isLive, type Synced, syncCustomer } from "./billing";
+import { type Billing, ensureCustomer, getBilling, idOf, isLive, type Synced, syncCustomer } from "./billing";
 import { COUNTRIES, type CountryCode, type Env, LOOKUP_KEYS, type PlanName, TRIAL_DAYS } from "./config";
-import { latestBilling } from "./membership";
 import { premiumPath } from "./premium";
-import { errorForLog, findPrice, portalConfig, RETRIES, stripeFor } from "./stripe";
+import { errorForLog, findPrice, RETRIES, stripeFor } from "./stripe";
 
 /**
  * - subscribed: they already have a subscription.
@@ -143,9 +142,9 @@ async function expireAll(stripe: Stripe, sessions: Stripe.Checkout.Session[]): P
 }
 
 /** Null if Stripe doesn't know it. */
-async function findSession(stripe: Stripe, id: string): Promise<Stripe.Checkout.Session | null> {
+export async function findSession(stripe: Stripe, id: string, expand?: string[]): Promise<Stripe.Checkout.Session | null> {
   try {
-    return await stripe.checkout.sessions.retrieve(id);
+    return await stripe.checkout.sessions.retrieve(id, { expand });
   } catch (error) {
     const { statusCode, code } = error as Stripe.errors.StripeError;
     if (statusCode === 404 && code === "resource_missing") return null;
@@ -153,7 +152,11 @@ async function findSession(stripe: Stripe, id: string): Promise<Stripe.Checkout.
   }
 }
 
-const SESSION_ID = /^cs_\w{1,250}$/;
+/** Whether a session was made for this person and their own customer. */
+export const isTheirs = (session: Stripe.Checkout.Session, user: User, stored: Billing): boolean =>
+  session.client_reference_id === user.id && session.customer !== null && idOf(session.customer) === stored.stripeCustomerId;
+
+export const SESSION_ID = /^cs_\w{1,250}$/;
 
 /**
  * Saves the subscription of someone coming back from a payment page.
@@ -169,62 +172,17 @@ export async function finishCheckout(
   try {
     const session = await findSession(stripeFor(env, RETRIES), sessionId);
     if (!session) return "unknown";
-    const customer = typeof session.customer === "string" ? session.customer : session.customer?.id;
     const stored = await getBilling(env, user.id);
-    if (!stored || session.client_reference_id !== user.id || customer !== stored.stripeCustomerId) return "unknown";
+    if (!stored || !isTheirs(session, user, stored)) return "unknown";
     if (session.status !== "complete") return "open";
 
     const synced = await syncCustomer(env, stored.stripeCustomerId, RETRIES);
     const status = synced?.billing.status ?? null;
     if (status !== null && status !== "incomplete") return "done";
-    console.error(`Checkout ${sessionId} is complete, but customer ${customer} has no subscription running yet`);
+    console.error(`Checkout ${sessionId} is complete, but customer ${stored.stripeCustomerId} has no subscription running yet`);
     return "later";
   } catch (error) {
     console.error(`Checkout ${sessionId} couldn't be finished:`, errorForLog(error));
     return "later";
-  }
-}
-
-/**
- * A visit to Stripe's customer portal, opened at the step that cancels if that's what they asked for. Null if they
- * have no customer. Throws if Stripe can't open it.
- */
-export async function openPortal(
-  env: Env, user: User, o: { origin: string; cancel: boolean },
-): Promise<string | null> {
-  let customer: string | undefined;
-  try {
-    // A stale row could cancel the wrong subscription, or wait for the period to end when a payment has failed. But
-    // someone must still be able to cancel if it can't be refreshed.
-    const billing = await latestBilling(env, user);
-    if (!billing) return null;
-    const id = customer = billing.stripeCustomerId;
-    const { stripeSubscriptionId: subscription, status, cancelAt } = billing;
-    // Stripe only stops collecting once the subscription has ended, so then it has to end straight away.
-    const failed = status === "past_due" || status === "unpaid" || status === "paused";
-    // Nothing is left to cancel once it has ended or is set to end, unless an unpaid one should be ended now instead.
-    const cancelling = o.cancel && subscription && isLive(status) && (failed || cancelAt === null) ? subscription : null;
-
-    const stripe = stripeFor(env, RETRIES);
-    const visit = async (use: "manage" | "cancel_now", flow?: Stripe.BillingPortal.SessionCreateParams.FlowData) =>
-      (await stripe.billingPortal.sessions.create({
-        customer: id, configuration: await portalConfig(stripe, use),
-        return_url: `${o.origin}/account?updated=1`, ...(flow && { flow_data: flow }),
-      })).url;
-
-    if (cancelling) {
-      try {
-        return await visit(failed ? "cancel_now" : "manage",
-          { type: "subscription_cancel", subscription_cancel: { subscription: cancelling } });
-      } catch (error) {
-        // The row may be out of date, and the subscription already ending or gone. The front page still opens then.
-        if ((error as Stripe.errors.StripeError).statusCode !== 400) throw error;
-        console.error(`Stripe refused to open the cancel step for customer ${id}:`, errorForLog(error));
-      }
-    }
-    return await visit("manage");
-  } catch (error) {
-    console.error(`The portal couldn't be opened for ${customer ? `customer ${customer}` : "someone"}:`, errorForLog(error));
-    throw error;
   }
 }

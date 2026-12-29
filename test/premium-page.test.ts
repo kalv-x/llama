@@ -51,7 +51,7 @@ function expectMember({ html, main, text }: Page) {
   expect(html).toContain("<title>Llama Premium | Llama</title>");
   expect(main).toContain("<h1>Llama Premium</h1>");
   expect(main).toContain('href="/account"');
-  for (const offer of ["/premium/checkout", "/premium/start", "/premium/manage", 'type="radio"', "<select"]) expect(main).not.toContain(offer);
+  for (const offer of ["/premium/checkout", "/premium/start", "/account/card", 'type="radio"', "<select"]) expect(main).not.toContain(offer);
   expect(text).not.toMatch(/Paying from|free trial|Subscribe|Save \d|\$\d|null|undefined|NaN/);
   for (const list of [FREE, PREMIUM]) expect(text).toContain(list);
 }
@@ -347,7 +347,7 @@ describe("someone who already has a subscription", () => {
     await subscriber();
     const trip = await newTrip();
     const query = `country=SG&plan=monthly&feature=route&trip=${trip}&pay=1`;
-    for (const problem of ["", "checkout", "changed", "checking", "portal", "nonsense"]) {
+    for (const problem of ["", "checkout", "changed", "checking", "nonsense"]) {
       const page = await visit(`/premium?${query}&problem=${problem}`, from("FR"));
       expectMember(page);
       expect(page.text).not.toMatch(/payment page|earlier payment|has changed|available in/);
@@ -370,7 +370,7 @@ describe("messages", () => {
     expect(page.text).not.toContain("charged");
   });
 
-  it.each(["", "portal", "other", "toString", "constructor", "<b>"])("?problem=%s says nothing", async (problem) => {
+  it.each(["", "other", "toString", "constructor", "<b>"])("?problem=%s says nothing", async (problem) => {
     const page = await visit(`/premium?problem=${encodeURIComponent(problem)}`);
     expectOffer(page);
     expect(page.main).not.toContain('role="alert"');

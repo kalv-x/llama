@@ -15,7 +15,7 @@ import {
 const CLOSED_TEXT = "Premium isn't open to new members right now.";
 const CHECKING_TEXT = "We're still checking an earlier payment. If it went through, Premium will appear shortly.";
 const POLICY = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
-  + "form-action 'self' https://checkout.stripe.com https://billing.stripe.com";
+  + "form-action 'self' https://checkout.stripe.com";
 const LIVE = { STRIPE_SECRET_KEY: "sk_live_x", STRIPE_PUBLISHABLE_KEY: "pk_live_x" };
 
 let stripe: FakeStripe;
@@ -169,9 +169,19 @@ describe.each(CLOSURES)("while %s", (_, closed, reason) => {
       expect(await press("/account/keep-yearly")).toBe("/account?change=kept-plan");
     });
 
-    it("can manage billing", async () => {
-      await subscribe(stripe, user);
-      expect(await press("/premium/manage")).toMatch(/^https:\/\/billing\.stripe\.com\//);
+    it("can change their card, and pay a failed bill with it", async () => {
+      const subscription = await subscribe(stripe, user, { status: "past_due" });
+      stripe.addInvoice({ customer: subscription.customer, subscription: subscription.id, status: "open", amount_due: 5900 });
+      // With a wrong publishable key, that's on Stripe's own page.
+      const { html, main } = await visit("/account");
+      expect(main).toContain('action="/account/card"');
+      expect(html).not.toMatch(/sk_test_oops/);
+      expect(await press("/account/card")).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+      const [session] = stripe.sessions;
+      stripe.enterCard(session);
+      const finished = await get(`/account/card/done?session_id=${session.id}`, o(cookie));
+      expect(finished.headers.get("location")).toBe("/account?change=card-paid");
+      expect(subscription.status).toBe("active");
     });
 
     it("keeps their Premium features", async () => {
@@ -254,9 +264,10 @@ describe.each<[string, Partial<Env>]>([
     await subscribe(stripe, user);
     expect((await readPage("/premium", o())).text).toContain("Premium is coming soon");
     expect((await get("/account", o())).status).toBe(404);
-    for (const path of ["/account/cancel", "/account/keep", "/account/switch", "/account/keep-yearly", "/premium/manage", "/premium/checkout"]) {
+    for (const path of ["/account/cancel", "/account/keep", "/account/switch", "/account/keep-yearly", "/account/card", "/premium/checkout"]) {
       expect((await post(path, { shown: "period", to: "monthly" }, o())).status).toBe(404);
     }
+    expect((await get("/account/card/done?session_id=cs_test_1", o())).status).toBe(404);
     expect(stripe.calls).toEqual([]);
   });
 

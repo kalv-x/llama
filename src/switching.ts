@@ -182,16 +182,16 @@ export async function switchPlan(
 }
 
 /**
- * What Stripe's refusal of a switch means. Null if its answer isn't clear, so it may still go through or already has:
- * none came, it failed, it was too busy (429), or another click on the same page is still being answered (409).
+ * What Stripe's refusal of a switch or a payment means. Null if its answer isn't clear, so it may still go through or
+ * already has: none came, it failed, it was too busy (429), or another click is still being answered (409).
  */
-function refusalOf(error: unknown): "declined" | "approve" | "refused" | null {
-  const { statusCode, code, decline_code: reason } = error as Partial<Stripe.errors.StripeError>;
+export function refusalOf(error: unknown): "declined" | "approve" | "refused" | null {
+  const { statusCode, code, decline_code: reason, param } = error as Partial<Stripe.errors.StripeError>;
   if (!statusCode || statusCode < 400 || statusCode >= 500 || statusCode === 409 || statusCode === 429) return null;
   // Such as subscription_payment_intent_requires_action. Nothing has been billed.
   if (/requires_action|action_required|authentication_required/.test(`${code} ${reason}`)) return "approve";
-  // With 400, what is missing is a card: everything the request names was found just before.
-  return statusCode === 402 || (statusCode === 400 && code === "resource_missing") ? "declined" : "refused";
+  // Stripe names what it couldn't find, except when there is no card.
+  return statusCode === 402 || (statusCode === 400 && code === "resource_missing" && !param) ? "declined" : "refused";
 }
 
 /** Tells the owner if someone was charged more than they were shown. It isn't undone. */

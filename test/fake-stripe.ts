@@ -24,8 +24,7 @@ export type FakeStripe = {
   schedules: Obj[];
   invoices: Obj[];
   paymentMethods: Obj[];
-  configurations: Obj[];
-  portalSessions: Obj[];
+  setupIntents: Obj[];
   testClocks: Obj[];
   /** Whether a list of sessions includes the secret that opens each one in a page. */
   listsSecrets: boolean;
@@ -37,8 +36,10 @@ export type FakeStripe = {
   addDraft(subscription: Obj, amount: number): Obj;
   /** That hour passes. */
   chargeDrafts(): void;
+  /** What Stripe does when someone enters a card on the page of a session that only collects one. */
+  enterCard(session: Obj, last4?: string): Obj;
   /** How charging a card goes wrong, as Stripe's error says it. Null while cards work. */
-  cardProblem: { code: string; decline_code?: string; status?: number } | null;
+  cardProblem: { code: string; decline_code?: string; param?: string; status?: number } | null;
   /** Matching requests are carried out, but Stripe's answer never arrives, `times` times or for the rest of the test. */
   loseAnswer(route: string, times?: number): void;
   /** Makes matching requests fail, `times` times or for the rest of the test. Either kind of path can have a method in front. */
@@ -51,7 +52,7 @@ export type FakeStripe = {
 };
 
 class StripeFailure extends Error {
-  constructor(readonly status: number, message: string, readonly code?: string, readonly decline_code?: string) {
+  constructor(readonly status: number, message: string, readonly code?: string, readonly decline_code?: string, readonly param?: string) {
     super(message);
   }
 }
@@ -84,16 +85,7 @@ function catalogue() {
     currency_options: Object.fromEntries(Object.values(COUNTRIES).map(
       (c) => [c.currency, { unit_amount: c[plan], tax_behavior: "inclusive" }])),
   }));
-  const configurations: Obj[] = ["manage", "cancel_now"].map((use) => ({
-    id: `bpc_${use}`, object: "billing_portal.configuration", active: true, metadata: { llama_portal: use },
-    features: use === "manage"
-      ? { subscription_update: {
-        enabled: true, billing_cycle_anchor: "now",
-        products: [{ product: "prod_llama", prices: prices.map((p) => p.id) }],
-      }, subscription_cancel: { enabled: true, mode: "at_period_end" } }
-      : { subscription_cancel: { enabled: true, mode: "immediately" } },
-  }));
-  return { products, prices, configurations };
+  return { products, prices };
 }
 
 export function fakeStripe(): FakeStripe {
@@ -108,7 +100,7 @@ export function fakeStripe(): FakeStripe {
 
   const fake: FakeStripe = {
     calls: [], emails: [], customers: [], sessions: [], subscriptions: [], schedules: [], invoices: [],
-    paymentMethods: [], portalSessions: [], testClocks: [], listsSecrets: true, cardProblem: null, ...catalogue(),
+    paymentMethods: [], setupIntents: [], testClocks: [], listsSecrets: true, cardProblem: null, ...catalogue(),
     addSubscription({ customer, plan = "yearly", currency = "aud", status = "active", periodEnd, ...rest }) {
       const price = fake.prices.find((p) => p.lookup_key === LOOKUP_KEYS[plan])!;
       const created = rest.created ?? now();
@@ -150,6 +142,17 @@ export function fakeStripe(): FakeStripe {
         Object.assign(invoice, { status: "paid", amount_paid: invoice.amount_due, status_transitions: { paid_at: now() } });
       }
     },
+    enterCard(session, last4 = "4444") {
+      if (session.mode !== "setup" || session.status !== "open") throw new Error("Only an open session in setup mode takes a card");
+      const card = add(fake.paymentMethods, {
+        id: newId("pm"), object: "payment_method", type: "card", customer: session.customer, card: { brand: "mastercard", last4 },
+      });
+      const intent = add(fake.setupIntents, {
+        id: newId("seti"), object: "setup_intent", status: "succeeded", customer: session.customer, payment_method: card.id,
+      });
+      Object.assign(session, { status: "complete", url: null, client_secret: null, setup_intent: intent.id });
+      return card;
+    },
     loseAnswer: (route, times = Infinity) => void losses.push({ route, times }),
     fail: (path, status, times = Infinity) => void failures.push({ path, status, times }),
     holdNextAnswer(route) {
@@ -177,13 +180,6 @@ export function fakeStripe(): FakeStripe {
     object: "list", url: path, has_more: items.length > Number(limit), data: [...items].reverse().slice(0, Number(limit)),
   });
 
-  /** Stripe leaves the portal's product list out unless it is asked for. */
-  const showPortal = (config: Obj, asked: boolean): Obj => {
-    if (asked || !config.features?.subscription_update) return config;
-    const { products: _, ...update } = config.features.subscription_update;
-    return { ...config, features: { ...config.features, subscription_update: update } };
-  };
-
   /** Stripe gives only the ID of a payment method or customer unless it is asked to expand it. */
   const showSubscription = (subscription: Obj, expand: string[]): Obj => {
     const method = (id: string | null) => id && byId(fake.paymentMethods, id, "payment_method");
@@ -199,6 +195,12 @@ export function fakeStripe(): FakeStripe {
   };
 
   const refuse = (message: string, code?: string) => { throw new StripeFailure(400, message, code); };
+
+  /** The customer's own payment method. Stripe refuses anyone else's. */
+  const cardFor = (customer: string, id: string): string => {
+    if (byId(fake.paymentMethods, id, "payment_method").customer !== customer) refuse("The customer doesn't have a payment method with that ID.");
+    return id;
+  };
 
   const amountOf = (id: string, currency: string): number =>
     (byId(fake.prices, id, "price") as FakePrice).currency_options[currency]?.unit_amount
@@ -240,6 +242,10 @@ export function fakeStripe(): FakeStripe {
     };
   }
 
+  function refuseCard({ status = 402, code, decline_code, param }: NonNullable<FakeStripe["cardProblem"]>): never {
+    throw new StripeFailure(status, "The card couldn't be charged.", code, decline_code, param);
+  }
+
   /** Changes the price, and charges for it at the moment it's done. */
   function applyPrice(subscription: Obj, { payment_behavior: behaviour, ...details }: Obj): void {
     // Not all direct changes are refused with one attached, but the site mustn't rely on any.
@@ -253,9 +259,7 @@ export function fakeStripe(): FakeStripe {
       const customer = byId(fake.customers, subscription.customer, "customer");
       const total = prorated ? amount - paid + used : amount, owed = total + (customer.balance ?? 0);
       const { cardProblem: problem } = fake;
-      if (owed > 0 && problem) {
-        throw new StripeFailure(problem.status ?? 402, "The card couldn't be charged.", problem.code, problem.decline_code);
-      }
+      if (owed > 0 && problem) refuseCard(problem);
       customer.balance = Math.min(owed, 0);
       const renews = new Date(now() * 1000);
       if (price.recurring.interval === "year") renews.setUTCFullYear(renews.getUTCFullYear() + 1);
@@ -288,6 +292,12 @@ export function fakeStripe(): FakeStripe {
       });
     }
     if ((match = route.match(/^GET customers\/([^/]+)$/))) return byId(fake.customers, match[1], "customer");
+    if ((match = route.match(/^POST customers\/([^/]+)$/))) {
+      const customer = byId(fake.customers, match[1], "customer"), { invoice_settings: settings, ...others } = p;
+      if (Object.keys(others).length) throw new Error(`The fake Stripe can't change ${Object.keys(others)} of a customer`);
+      customer.invoice_settings.default_payment_method = cardFor(customer.id, settings.default_payment_method);
+      return customer;
+    }
 
     if (route === "GET prices") {
       const keys: string[] | undefined = p.lookup_keys;
@@ -332,13 +342,20 @@ export function fakeStripe(): FakeStripe {
       for (const name of hosted ? ["return_url"] : ["success_url", "cancel_url"]) {
         if (p[name]) throw new StripeFailure(400, `${name} can't be used with ui_mode ${uiMode}`);
       }
+      if (p.mode === "setup") {
+        // Those tried in the sandbox. Anything about paying is refused.
+        const known = ["mode", "customer", "client_reference_id", "currency", "ui_mode", "return_url", "success_url", "cancel_url",
+          "allowed_payment_method_types", "billing_address_collection", "customer_update"];
+        const unknown = Object.keys(p).filter((name) => !known.includes(name));
+        if (unknown.length) refuse(`You can't use ${unknown} in setup mode.`);
+      }
       return add(fake.sessions, {
         id, object: "checkout.session", status: "open", created: now(), ui_mode: uiMode,
         url: hosted ? `https://checkout.stripe.com/c/pay/${id}` : null,
         client_secret: hosted ? null : `${id}_secret_fake`, return_url: p.return_url,
         mode: p.mode, customer: p.customer ?? null, client_reference_id: p.client_reference_id ?? null,
         currency: p.currency ?? null, metadata: p.metadata ?? {}, success_url: p.success_url ?? null,
-        cancel_url: p.cancel_url ?? null, subscription: null, customer_details: null,
+        cancel_url: p.cancel_url ?? null, subscription: null, customer_details: null, setup_intent: null,
       });
     }
     if (route === "GET checkout/sessions") {
@@ -347,7 +364,9 @@ export function fakeStripe(): FakeStripe {
         .map((s) => (fake.listsSecrets ? s : { ...s, client_secret: null })), path, p.limit);
     }
     if ((match = route.match(/^GET checkout\/sessions\/([^/]+)$/))) {
-      return byId(fake.sessions, match[1], "checkout.session");
+      const session = byId(fake.sessions, match[1], "checkout.session");
+      return session.setup_intent && expand.includes("setup_intent")
+        ? { ...session, setup_intent: byId(fake.setupIntents, session.setup_intent, "setup_intent") } : session;
     }
     if ((match = route.match(/^POST checkout\/sessions\/([^/]+)\/expire$/))) {
       const session = byId(fake.sessions, match[1], "checkout.session");
@@ -374,6 +393,15 @@ export function fakeStripe(): FakeStripe {
     }
     if ((match = route.match(/^POST subscriptions\/([^/]+)$/))) {
       const subscription = byId(fake.subscriptions, match[1], "subscription");
+      if (p.default_payment_method !== undefined) {
+        if (Object.keys(p).length > 1) throw new Error("The fake Stripe only changes a subscription's card by itself");
+        if (subscription.status === "canceled") refuse("A canceled subscription can't be changed.");
+        subscription.default_payment_method = cardFor(subscription.customer, p.default_payment_method);
+        // One that is waiting to change the plan keeps up.
+        const schedule = fake.schedules.find((s) => s.id === subscription.schedule);
+        if (schedule) schedule.default_settings = { ...schedule.default_settings, default_payment_method: p.default_payment_method };
+        return subscription;
+      }
       const { cancel_at_period_end: atPeriodEnd, cancel_at: at, expand: _, ...others } = p;
       if (Object.keys(others).length) {
         applyPrice(subscription, others);
@@ -412,6 +440,7 @@ export function fakeStripe(): FakeStripe {
       const schedule = add(fake.schedules, {
         id: newId("sub_sched"), object: "subscription_schedule", status: "active", subscription: from,
         end_behavior: ending ? "cancel" : "release",
+        default_settings: { default_payment_method: subscription.default_payment_method },
         current_phase: { start_date, end_date },
         phases: [{ start_date, end_date, currency: subscription.currency, items: [{ price: price.id, quantity: 1 }] }],
       });
@@ -457,52 +486,25 @@ export function fakeStripe(): FakeStripe {
         && (!p.subscription || i.parent?.subscription_details.subscription === p.subscription)
         && (!p.status || i.status === p.status)), path, p.limit);
     }
+    if ((match = route.match(/^GET invoices\/([^/]+)$/))) return byId(fake.invoices, match[1], "invoice");
+    if ((match = route.match(/^POST invoices\/([^/]+)\/pay$/))) {
+      const invoice = byId(fake.invoices, match[1], "invoice"), { payment_method: card, ...others } = p;
+      if (Object.keys(others).length || !card) throw new Error("The fake Stripe only pays a bill with a card that is named");
+      cardFor(invoice.customer, card);
+      if (invoice.status === "paid") refuse("Invoice is already paid");
+      if (invoice.status !== "open") refuse("Only an open invoice can be paid.");
+      if (fake.cardProblem) refuseCard(fake.cardProblem);
+      Object.assign(invoice, { status: "paid", amount_paid: invoice.amount_due, status_transitions: { paid_at: now() } });
+      // Paying the latest bill puts right a subscription whose payment had failed, but doesn't bring back one that has ended.
+      for (const s of fake.subscriptions) {
+        if (s.latest_invoice === invoice.id && ["past_due", "unpaid"].includes(s.status)) s.status = "active";
+      }
+      return invoice;
+    }
     if (route === "POST invoices/create_preview") {
       const { subscription: id, subscription_details: details, ...others } = p;
       if (Object.keys(others).length) throw new Error(`The fake Stripe can't preview with ${Object.keys(others)}`);
       return previewBill(byId(fake.subscriptions, id, "subscription"), details);
-    }
-
-    if (route === "POST billing_portal/sessions") {
-      const cancel = p.flow_data?.type === "subscription_cancel" ? p.flow_data.subscription_cancel.subscription : null;
-      if (cancel) {
-        const subscription = byId(fake.subscriptions, cancel, "subscription");
-        if (subscription.customer !== p.customer || ["canceled", "incomplete_expired"].includes(subscription.status)) {
-          throw new StripeFailure(400, "This subscription can't be canceled by this customer.");
-        }
-        const { mode } = byId(fake.configurations, p.configuration, "configuration").features.subscription_cancel;
-        const ending = subscription.cancel_at !== null || subscription.cancel_at_period_end;
-        if (mode === "at_period_end" && ending) {
-          throw new StripeFailure(400, "This subscription is already set to be canceled.");
-        }
-      }
-      const id = newId("bps");
-      return add(fake.portalSessions, {
-        id, object: "billing_portal.session", url: `https://billing.stripe.com/p/session/${id}`,
-        customer: p.customer, configuration: p.configuration ?? null, return_url: p.return_url ?? null,
-        flow: p.flow_data ?? null,
-      });
-    }
-    if (route === "GET billing_portal/configurations") {
-      const asked = expand.includes("data.features.subscription_update.products");
-      const found = fake.configurations.filter((c) => p.active === undefined || String(c.active) === p.active);
-      return listOf(found.map((c) => showPortal(c, asked)), path, p.limit);
-    }
-    if (route === "POST billing_portal/configurations") {
-      return showPortal(add(fake.configurations, {
-        id: newId("bpc"), object: "billing_portal.configuration", active: true,
-        // Stripe's reply always has billing_cycle_anchor, null when it wasn't set.
-        metadata: p.metadata ?? {}, features: p.features.subscription_update
-          ? { ...p.features, subscription_update: { billing_cycle_anchor: null, ...p.features.subscription_update } }
-          : p.features,
-      }), expand.includes("features.subscription_update.products"));
-    }
-    if ((match = route.match(/^POST billing_portal\/configurations\/([^/]+)$/))) {
-      const config = byId(fake.configurations, match[1], "billing_portal.configuration");
-      for (const [name, changes] of Object.entries<Obj>(p.features ?? {})) {
-        config.features[name] = { ...config.features[name], ...changes };
-      }
-      return showPortal(config, expand.includes("features.subscription_update.products"));
     }
 
     if (route === "POST test_helpers/test_clocks") {
@@ -557,10 +559,10 @@ export function fakeStripe(): FakeStripe {
       return Response.json(result);
     } catch (error) {
       if (!(error instanceof StripeFailure)) throw error;
-      const { status, message, code, decline_code } = error;
+      const { status, message, code, decline_code, param } = error;
       // A card that was refused is repeated for its key too, unlike a request that wasn't valid.
       if (key && status === 402) replies.set(key, { body, result: error });
-      return Response.json({ error: { type: status === 402 ? "card_error" : "invalid_request_error", message, code, decline_code } }, { status });
+      return Response.json({ error: { type: status === 402 ? "card_error" : "invalid_request_error", message, code, decline_code, param } }, { status });
     }
   }
 

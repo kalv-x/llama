@@ -91,7 +91,7 @@ describe("where there's nothing to pay here", () => {
     expect(response.headers.get("cross-origin-opener-policy")).toBe("same-origin");
     expect(response.headers.get("content-security-policy")).toBe(
       "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
-      + "form-action 'self' https://checkout.stripe.com https://billing.stripe.com");
+      + "form-action 'self' https://checkout.stripe.com");
     return html;
   }
 
@@ -133,7 +133,7 @@ describe("the security policy with the pop-up", () => {
     const policy = policyOf(await get("/premium", { cookie }));
     expect(policy).toEqual({
       "default-src": ["'self'"], "object-src": ["'none'"], "base-uri": ["'none'"], "frame-ancestors": ["'none'"],
-      "form-action": ["'self'", "https://checkout.stripe.com", "https://billing.stripe.com"],
+      "form-action": ["'self'", "https://checkout.stripe.com"],
       "script-src": ["'self'", "https://js.stripe.com", "https://*.js.stripe.com"],
       "frame-src": ["https://js.stripe.com", "https://*.js.stripe.com", "https://hooks.stripe.com", "https://link.com", "https://*.link.com"],
       "connect-src": ["'self'", "https://api.stripe.com", "https://link.com", "https://*.link.com"],

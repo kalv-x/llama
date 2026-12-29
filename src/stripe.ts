@@ -28,20 +28,26 @@ function unsafeKey(env: Env): string | null {
   return null;
 }
 
+/** Why the publishable key mustn't be sent to browsers. Null if it may, or if there isn't one. */
+function badPublishableKey({ STRIPE_PUBLISHABLE_KEY: key, ...env }: Env): string | null {
+  if (!key) return null;
+  if (!key.startsWith("pk_")) return "STRIPE_PUBLISHABLE_KEY isn't a publishable key. Those start with pk_.";
+  return key.startsWith("pk_live_") === isLive(env) ? null
+    : "STRIPE_PUBLISHABLE_KEY and STRIPE_SECRET_KEY must both be sandbox keys or both be live keys.";
+}
+
+/** The key that shows Stripe's form in a page. Without a right one, people use Stripe's own page instead. */
+export const publishableKey = (env: Env): string | undefined =>
+  (badPublishableKey(env) ? undefined : env.STRIPE_PUBLISHABLE_KEY || undefined);
+
 /** Why Premium must not be sold although Stripe is set up. Null if nothing is wrong, or it isn't set up. */
 export function salesProblem(env: Env): string | null {
   if (!hasSecrets(env)) return null;
   const unsafe = unsafeKey(env);
   if (unsafe) return unsafe;
-  const live = isLive(env);
-  // Without one, people pay on Stripe's own page instead. This also stops a secret key being sent to browsers by mistake.
-  if (env.STRIPE_PUBLISHABLE_KEY) {
-    if (!env.STRIPE_PUBLISHABLE_KEY.startsWith("pk_")) return "STRIPE_PUBLISHABLE_KEY isn't a publishable key. Those start with pk_.";
-    if (env.STRIPE_PUBLISHABLE_KEY.startsWith("pk_live_") !== live) {
-      return "STRIPE_PUBLISHABLE_KEY and STRIPE_SECRET_KEY must both be sandbox keys or both be live keys.";
-    }
-  }
-  if (live && Object.values(LEGAL).some((page) => !page.text?.trim())) {
+  const badKey = badPublishableKey(env);
+  if (badKey) return badKey;
+  if (isLive(env) && Object.values(LEGAL).some((page) => !page.text?.trim())) {
     return "A live Stripe key can't be used until the terms, privacy and refund pages are written.";
   }
   if (!env.SITE_URL && !isDev(env)) return "SITE_URL isn't set, so emails couldn't link back to the site.";
@@ -85,12 +91,4 @@ export async function findPrice(
   // Prices are shown with tax included, so one that adds it at Checkout would charge more than shown.
   if (option?.tax_behavior !== "inclusive" || option.unit_amount == null) return null;
   return { id: price.id, amount: option.unit_amount };
-}
-
-/** The customer portal setup made by scripts/stripe-setup.ts for one of its two jobs. */
-export async function portalConfig(stripe: Stripe, use: "manage" | "cancel_now"): Promise<string> {
-  const { data } = await stripe.billingPortal.configurations.list({ active: true, limit: 100 });
-  const found = data.find((c) => c.metadata?.llama_portal === use);
-  if (!found) throw new Error(`No "${use}" portal configuration in Stripe. Run scripts/stripe-setup.ts.`);
-  return found.id;
 }

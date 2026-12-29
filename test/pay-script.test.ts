@@ -509,6 +509,34 @@ describe("paying", () => {
   });
 });
 
+describe("changing a card", () => {
+  beforeEach(async () => {
+    answer.mockImplementation(async () => Response.json({ clientSecret: "cs_card_secret" }));
+    vi.stubGlobal("FormData", class { *[Symbol.iterator]() {} });
+    await load({ address: "https://llama.test/account" });
+    // That form has only its button, and its pop-up has no plans.
+    Object.assign(page.form, { action: "https://llama.test/account/card", elements: {} });
+    page.summaries.length = 0;
+  });
+
+  it("opens the same way, and confirms with Stripe", async () => {
+    await openForm();
+    expect(answer.mock.calls[0][0]).toBe("https://llama.test/account/card");
+    expect(String(answer.mock.calls[0][1].body)).toBe("");
+    expect(stripe.secrets).toEqual(["cs_card_secret"]);
+    expect(page.state()).toEqual({ opened: true, canPay: true });
+    stripe.confirm.mockResolvedValueOnce({ type: "success" });
+    await stripe.forms[0].emit("confirm", {});
+    expect(stripe.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses Stripe's page if the form can't be shown", async () => {
+    page.press();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expectStripesPage();
+  });
+});
+
 it("looks like Llama", async () => {
   await load();
   await openForm();

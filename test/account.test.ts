@@ -8,11 +8,10 @@ import {
   brokenDb, catchLogs, editBilling, from, get, IN_A_WEEK, NEXT_YEAR, NOW, type Page, readPage, resetDb, signIn, stopClock, subscribe, switching,
 } from "./helpers";
 
-const MANAGE = 'action="/premium/manage"';
+const CHANGE_CARD = 'action="/account/card"';
 const CANCEL = '<a class="button quiet" href="/account/cancel">Cancel Premium</a>';
-const FAILED = "We couldn't take your payment. Update your card or approve the payment to keep Premium.";
-const LOST = "We couldn't take your payment. Update your card or approve the payment to get Premium back.";
-const PORTAL_PROBLEM = "We couldn't open the billing page. Try again in a minute.";
+const FAILED = "We couldn't take your payment. Change your card to keep Premium.";
+const LOST = "We couldn't take your payment. Change your card to get Premium back.";
 
 let stripe: FakeStripe;
 let user: User;
@@ -32,17 +31,17 @@ const visit = (path: string, o: Parameters<typeof readPage>[1] = {}) => readPage
 /** Someone with a subscription that the database has heard about. */
 const subscriber = (o?: Record<string, unknown>, country?: CountryCode) => subscribe(stripe, user, o, country);
 
-/** They can manage what they have, and nothing is for sale. */
+/** They can look after what they have, and nothing is for sale. */
 function expectSubscriber({ main, text }: Page) {
-  expect(main).toContain(MANAGE);
-  expect(main).toContain("Manage billing</button>");
+  expect(main).toContain(CHANGE_CARD);
+  expect(main).toContain("Change card</button>");
   for (const offer of ["/premium/checkout", 'href="/premium', 'type="radio"', "<select"]) expect(main).not.toContain(offer);
   expect(text).not.toMatch(/free plan|Subscribe|Save \d|null|undefined|NaN/);
 }
 
 /** They have nothing to manage, and one way to get Premium. */
 function expectNone({ main, text }: Page) {
-  expect(main).not.toContain("/premium/manage");
+  expect(main).not.toContain(CHANGE_CARD);
   expect(main).toContain('<a class="button" href="/premium">Get Premium</a>');
   expect(text).not.toMatch(/\$\d|null|undefined|NaN/);
 }
@@ -80,16 +79,6 @@ describe("the Account page", () => {
     expect(response.status).toBe(500);
     expect(await response.text()).not.toMatch(/free plan|Premium ended/);
     expect(logs.text()).toContain("D1 is down");
-  });
-
-  it("says that the billing page didn't open, and nothing for other problems", async () => {
-    await subscriber();
-    const page = await visit("/account?problem=portal");
-    expectSubscriber(page);
-    expect(page.main).toContain(`<p class="problem" role="alert">${PORTAL_PROBLEM}</p>`);
-    for (const problem of ["", "checkout", "checking", "toString", "<b>"]) {
-      expect((await visit(`/account?problem=${encodeURIComponent(problem)}`)).main).not.toContain('role="alert"');
-    }
   });
 
   it("asks Stripe first after a change, and only then", async () => {
@@ -166,7 +155,6 @@ describe("what a subscriber sees", () => {
     expectSubscriber(page);
     expect(page.text).toContain("You're on the yearly plan, A$59 a year. It renews on 5 January 2028.");
     expect(page.text).toContain("about A$5 a month");
-    expect(page.text).toContain("Manage billing is where you change your card.");
     expect(page.main).toContain(CANCEL);
   });
 

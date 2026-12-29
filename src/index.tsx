@@ -4,7 +4,8 @@ import { secureHeaders } from "hono/secure-headers";
 import { AccountPage, CancelPage, NoSwitchPage, SwitchPage } from "./account-pages";
 import { checkCode, cleanEmail, endSession, sendCode, startSession, type User, userFromToken } from "./auth";
 import { getBilling, givesPremium } from "./billing";
-import { finishCheckout, openPortal, startCheckout } from "./checkout";
+import { finishCardChange, startCardChange } from "./card";
+import { finishCheckout, startCheckout } from "./checkout";
 import { DAY, type Env, isDev, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
@@ -20,7 +21,7 @@ import {
 import { blankPlan, makePlan } from "./planner";
 import { hasPremium, isFeature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
 import { PremiumPage, WelcomePage } from "./premium-pages";
-import { errorForLog, membersOn, salesOn, salesProblem } from "./stripe";
+import { errorForLog, membersOn, publishableKey, salesOn, salesProblem } from "./stripe";
 import { keepPlan, quoteSwitch, switchPlan } from "./switching";
 import { addTrip, claimPlan, deleteTrip, getTrip, isTripId, listTrips, plansLeft, plansReset, refundPlan, saveDay, type Trip } from "./trips";
 import { handleWebhook } from "./webhook";
@@ -38,7 +39,7 @@ const headers = (stripe?: StripeSources) => secureHeaders({
   contentSecurityPolicy: {
     defaultSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'none'"], frameAncestors: ["'none'"],
     // Some browsers also check where a form's answer redirects to.
-    formAction: ["'self'", "https://checkout.stripe.com", "https://billing.stripe.com"],
+    formAction: ["'self'", "https://checkout.stripe.com"],
     ...stripe,
   },
   referrerPolicy: "strict-origin-when-cross-origin",
@@ -120,6 +121,14 @@ function chosen(c: Ctx) {
   };
 }
 
+/** The key for a page about to show Stripe's form, which it lets onto the page. Without one, Stripe's own page is used. */
+function keyForPopup(c: Ctx): string | undefined {
+  const key = publishableKey(c.env);
+  if (key) c.set("showsStripe", true);
+  else console.warn("STRIPE_PUBLISHABLE_KEY isn't set or isn't the right one, so people use Stripe's page instead of a pop-up.");
+  return key;
+}
+
 app.get("/premium", async (c) => {
   const user = c.get("user"), choices = chosen(c);
   const trip = (user && choices.trip ? await getTrip(c.env, user.id, choices.trip) : null) ?? undefined;
@@ -139,9 +148,7 @@ app.get("/premium", async (c) => {
   }
   // Only someone who can pay here is shown the pop-up, and only then may Stripe's form be on the page.
   const canPay = user && country && offer && !closed;
-  const popupKey = (canPay && c.env.STRIPE_PUBLISHABLE_KEY) || undefined;
-  if (popupKey) c.set("showsStripe", true);
-  else if (canPay) console.warn("STRIPE_PUBLISHABLE_KEY isn't set, so people pay on Stripe's page instead of in a pop-up.");
+  const popupKey = canPay ? keyForPopup(c) : undefined;
   return page(c, (
     <PremiumPage
       site={site(c)} billing={billing} trip={trip} problem={problem} country={country} popupKey={popupKey} closed={closed}
@@ -216,7 +223,7 @@ const signedIn = async (c: Ctx, next: () => Promise<void>) => {
   const url = new URL(c.req.url);
   const back = c.req.method === "GET" ? url.pathname + url.search
     : url.pathname === "/account/cancel" ? url.pathname
-    : url.pathname.startsWith("/account/") || url.pathname === "/premium/manage" ? "/account"
+    : url.pathname.startsWith("/account/") ? "/account"
     : url.pathname.startsWith("/premium/") ? "/premium" : "/trips";
   return goTo(c, `/login?next=${encodeURIComponent(back)}`);
 };
@@ -241,16 +248,18 @@ app.get("/premium/start", whenSelling, (c) => {
 });
 
 app.get("/account", whenMembers, signedIn, async (c) => {
-  const user = c.get("user")!, { change, updated, problem } = c.req.query();
-  // They may have just changed something, here or in Stripe's portal. If this can't be read the page fails, because a
-  // subscriber mustn't be told that they have nothing.
+  const user = c.get("user")!, { change, updated } = c.req.query();
+  // They may have just changed something. If this can't be read the page fails, because a subscriber mustn't be told
+  // that they have nothing.
   const latest = isChangeResult(change) || updated === "1"
     ? await refreshBilling(c.env, user) : { billing: await getBilling(c.env, user.id), live: null };
   const { say, showRow } = isChangeResult(change) ? sayChange(change, latest) : { say: null, showRow: true };
   const { billing } = latest;
+  // Only someone with a membership can change their card, whether or not anyone new can buy.
+  const popupKey = showRow && premiumState(billing).kind !== "offer" ? keyForPopup(c) : undefined;
   return page(c, (
     <AccountPage
-      site={site(c)} user={user} billing={billing} problem={problem} change={say} showRow={showRow} selling={salesOn(c.env)}
+      site={site(c)} user={user} billing={billing} change={say} showRow={showRow} selling={salesOn(c.env)} popupKey={popupKey}
       details={billing ? await membershipDetails(c.env, billing) : undefined}
     />
   ));
@@ -311,6 +320,23 @@ app.post("/account/keep-yearly", whenMembers, signedIn, async (c) => {
   return afterChange(c, ({ done: "kept-plan", nothing: "unchanged", failed: "not-kept-plan", unknown: "keep-plan-unknown" } as const)[result]);
 });
 
+app.post("/account/card", whenMembers, signedIn, async (c) => {
+  const started = await startCardChange(c.env, c.get("user")!, { origin: new URL(c.req.url).origin, inPage: fromScript(c) });
+  if ("clientSecret" in started) return c.json(started);
+  return "url" in started ? c.redirect(started.url, 303) : goTo(c, "/account?change=card-not-opened");
+});
+
+/** Where Stripe sends someone who has entered a new card. */
+app.get("/account/card/done", whenMembers, signedIn, async (c) => {
+  const result = await finishCardChange(c.env, c.get("user")!, c.req.query("session_id") ?? "");
+  if (result === "unknown") return c.notFound();
+  if (result === "open") return c.redirect("/account", 303);
+  if (typeof result === "object") return c.redirect(result.approve, 303);
+  return afterChange(c, ({
+    done: "card-changed", paid: "card-paid", declined: "card-declined", later: "card-unknown",
+  } as const)[result]);
+});
+
 /** Something a payment shouldn't fail for, so if it can't be read it's as if it weren't there. */
 const ifReadable = <T,>(lookup: Promise<T | null>): Promise<T | null> => lookup.catch((error) => {
   console.error("Carrying on without something that couldn't be read:", errorForLog(error));
@@ -335,16 +361,6 @@ app.post("/premium/checkout", whenSelling, signedIn, async (c) => {
   if (started.problem === "subscribed") return goTo(c, "/account");
   const problem = started.problem === "failed" ? "checkout" : started.problem;
   return goTo(c, premiumPath({ country, plan, trip: trip?.id, problem }));
-});
-
-app.post("/premium/manage", whenMembers, signedIn, async (c) => {
-  const cancel = (await field(c, "cancel")) === "1";
-  try {
-    const url = await openPortal(c.env, c.get("user")!, { origin: new URL(c.req.url).origin, cancel });
-    return c.redirect(url ?? "/account", 303);
-  } catch {
-    return c.redirect("/account?problem=portal", 303);
-  }
 });
 
 app.get("/premium/welcome", whenMembers, signedIn, async (c) => {

@@ -32,7 +32,10 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
   const title = offering ? "Get Llama Premium" : "Llama Premium";
   return (
     <Layout site={site} title={`${title} | Llama`} popup={popupKey && state.kind === "offer" && country && (
-      <PayPopup stripeKey={popupKey} title={state.trial ? "Start your free trial" : "Subscribe"}>
+      <PayPopup
+        stripeKey={popupKey} title={state.trial ? "Start your free trial" : "Subscribe"} loading="Loading the payment form…"
+        problem="Something went wrong with your payment, so try again, or close this and start over."
+      >
         {PLANS.map((plan) => <PaySummary plan={plan} country={country} trial={state.trial} />)}
         <p>Cancel any time in your account.</p>
       </PayPopup>
@@ -139,7 +142,11 @@ const PaySummary = ({ plan, country, trial }: { plan: PlanName; country: Country
 };
 
 /** Holds Stripe's form. It stays hidden without public/pay.js, which opens it for any form that has data-pay. */
-const PayPopup = ({ stripeKey, title, children }: { stripeKey: string; title: string; children?: Child }) => (
+export const PayPopup = ({ stripeKey, title, loading, problem, children }: {
+  stripeKey: string; title: string; loading: string;
+  /** For when Stripe's form doesn't say itself what went wrong. */
+  problem: string; children?: Child;
+}) => (
   <div class="pay" data-pay-popup data-key={stripeKey} hidden>
     <div class="pay-panel" role="dialog" aria-modal="true" aria-labelledby="pay-title" tabindex={-1}>
       <div class="pay-top">
@@ -147,9 +154,9 @@ const PayPopup = ({ stripeKey, title, children }: { stripeKey: string; title: st
         <button type="button" class="link" data-pay-close>Close</button>
       </div>
       {children}
-      <p data-pay-loading role="status">Loading the payment form…</p>
+      <p data-pay-loading role="status">{loading}</p>
       <div data-pay-form></div>
-      <p class="problem" role="alert" data-pay-problem hidden>Something went wrong with your payment, so try again, or close this and start over.</p>
+      <p class="problem" role="alert" data-pay-problem hidden>{problem}</p>
     </div>
   </div>
 );

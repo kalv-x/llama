@@ -71,7 +71,6 @@ export async function setUpStripe(stripe: Stripe, log: (line: string) => void): 
   }
   log(`Product: ${PRODUCT_NAME} (${productId})`);
 
-  const priceIds: string[] = [];
   for (const plan of PLANS) {
     const price = prices[plan] ?? await stripe.prices.create({
       product: productId,
@@ -85,54 +84,7 @@ export async function setUpStripe(stripe: Stripe, log: (line: string) => void): 
         .filter((c) => c.currency !== COUNTRIES.AU.currency)
         .map((c) => [c.currency, { unit_amount: c[plan], tax_behavior: "inclusive" as const }])),
     });
-    priceIds.push(price.id);
     log(`Price: ${LOOKUP_KEYS[plan]} (${price.id})`);
-  }
-
-  const portals: Record<"manage" | "cancel_now", Stripe.BillingPortal.ConfigurationCreateParams.Features> = {
-    manage: {
-      payment_method_update: { enabled: true },
-      invoice_history: { enabled: true },
-      subscription_cancel: { enabled: true, mode: "at_period_end" },
-      subscription_update: {
-        enabled: true,
-        default_allowed_updates: ["price"],
-        products: [{ product: productId, prices: priceIds }],
-        // Monthly to yearly applies now; yearly to monthly waits for the year to end.
-        proration_behavior: "always_invoice",
-        schedule_at_period_end: { conditions: [{ type: "shortening_interval" }] },
-        trial_update_behavior: "continue_trial",
-        // Flexible billing keeps the old billing date, so ask for a full year from the day of the switch.
-        billing_cycle_anchor: "now",
-      },
-    },
-    // For a failed payment: Stripe only stops collecting once the subscription has ended.
-    cancel_now: { subscription_cancel: { enabled: true, mode: "immediately", proration_behavior: "none" } },
-  };
-  const { data: existing } = await stripe.billingPortal.configurations.list({
-    active: true, limit: 100, expand: ["data.features.subscription_update.products"],
-  });
-  for (const use of ["manage", "cancel_now"] as const) {
-    const found = existing.find((c) => c.metadata?.llama_portal === use);
-    const { id } = found
-      ?? await stripe.billingPortal.configurations.create({ features: portals[use], metadata: { llama_portal: use } });
-    let note = "";
-    if (found && use === "manage") {
-      const wanted = portals.manage.subscription_update!;
-      const current = found.features.subscription_update;
-      const listed = current.products?.flatMap((p) => p.prices) ?? [];
-      const changes: Partial<typeof wanted> = {};
-      // A replaced price would leave the plan switch listing the old one.
-      if (listed.sort().join() !== [...priceIds].sort().join()) changes.products = wanted.products;
-      if (current.billing_cycle_anchor !== wanted.billing_cycle_anchor) {
-        changes.billing_cycle_anchor = wanted.billing_cycle_anchor;
-      }
-      if (Object.keys(changes).length) {
-        await stripe.billingPortal.configurations.update(id, { features: { subscription_update: changes } });
-        note = ", brought up to date";
-      }
-    }
-    log(`Portal configuration: ${use} (${id})${note}`);
   }
 }
 

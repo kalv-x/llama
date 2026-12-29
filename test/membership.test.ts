@@ -689,7 +689,7 @@ describe("the card and receipts", () => {
     expect((await membershipDetails(env, await row()))!.card).toBe(expected);
     const page = await visit("/account");
     if (expected) expect(page.main).toContain(`<h2>Card</h2><p>${expected}</p>`);
-    else expect(page.main).not.toContain("<h2>Card</h2>");
+    else expect(page.text).toContain("Card Change card");
     expect(page.text).not.toMatch(/2030|pm_/);
     expect(subscription.default_payment_method).toBe(own);
   });

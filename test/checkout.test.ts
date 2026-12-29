@@ -837,6 +837,6 @@ describe("who can use these pages", () => {
 
   it("lets forms lead to Stripe's pages, and nowhere else", async () => {
     const policy = (await get("/")).headers.get("content-security-policy")!;
-    expect(policy.split(/;\s*/)).toContain("form-action 'self' https://checkout.stripe.com https://billing.stripe.com");
+    expect(policy.split(/;\s*/)).toContain("form-action 'self' https://checkout.stripe.com");
   });
 });

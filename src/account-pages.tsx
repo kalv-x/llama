@@ -7,6 +7,7 @@ import { localDate, localFullDate, yearAfter } from "./dates";
 import { type Ending, endingsShown, type MembershipDetails, type Said } from "./membership";
 import { Layout, Problem, type Site } from "./pages";
 import { type PremiumState, premiumState } from "./premium";
+import { PayPopup } from "./premium-pages";
 import type { SwitchQuote } from "./switching";
 
 const UNKNOWN = "We couldn't check whether that change went through. Check again in a minute.";
@@ -37,12 +38,22 @@ const CHANGES: Record<Said, { worked: boolean; text: Child }> = {
   "not-switched-yearly": { worked: false, text: FAILED },
   "set-to-end": { worked: false, text: "Premium is set to end, so you can't switch plan. Choose Keep Premium first, then switch." },
   declined: {
-    worked: false, text: "Your card was declined, so nothing has changed. To try another card, change it in Manage billing, then switch again.",
+    worked: false, text: "Your card was declined, so nothing has changed. To try another card, choose Change card, then switch again.",
   },
   approve: { worked: false, text: "Your bank needs to approve this payment, which we can't do here yet. Nothing has changed." },
   "kept-plan": { worked: true, text: "Your change of plan has been called off." },
   "not-kept-plan": { worked: false, text: FAILED },
   "keep-plan-unknown": { worked: false, text: UNKNOWN },
+  "card-changed": { worked: true, text: "Your card has been changed." },
+  "card-paid": { worked: true, text: "Your card has been changed, and your payment went through." },
+  "card-declined": {
+    worked: false, text: "Your new card is saved, but it couldn't be charged, so your payment is still due. Try another card.",
+  },
+  // It may be the card or the payment that isn't known. Both are read again for the page.
+  "card-unknown": {
+    worked: false, text: "We couldn't check whether that went through. Look at your card and membership below in a minute, and try again if they aren't right.",
+  },
+  "card-not-opened": { worked: false, text: "We couldn't open the card form. Try again in a minute." },
   "still-on": { worked: false, text: "We couldn't cancel Premium. This is what you have now." },
 };
 
@@ -51,8 +62,21 @@ const Changed = ({ result }: { result: Said }) => {
   return worked ? <p class="notice" role="status">{text}</p> : <Problem>{text}</Problem>;
 };
 
-export const AccountPage = ({ site, user, billing, details, problem, change, showRow = true, selling }: {
-  site: Site; user: User; billing: Billing | null; problem?: string;
+/** What a new card will be charged for, said before they enter it. */
+const cardUse = (details: MembershipDetails | null | undefined): string => {
+  if (!details) return "If a payment is due, we'll take it from your new card.";
+  const { owed } = details;
+  return owed ? `We'll use your new card to pay the ${money(owed.amount, owed.currency)} you owe, and for any payments after that.`
+    : "You aren't charged for changing your card. We'll use the new one for any payments from now on.";
+};
+
+/** public/pay.js opens Stripe's form for it in the pop-up, if there is one. If not, it leads to Stripe's own page. */
+const ChangeCard = ({ popup }: { popup: boolean }) => (
+  <form method="post" action="/account/card" data-pay={popup || undefined}><button class="button">Change card</button></form>
+);
+
+export const AccountPage = ({ site, user, billing, details, change, showRow = true, selling, popupKey }: {
+  site: Site; user: User; billing: Billing | null;
   /** Null if they can't be shown, and undefined if there are none to ask for. */
   details?: MembershipDetails | null;
   /** How something they have just changed went. */
@@ -61,33 +85,55 @@ export const AccountPage = ({ site, user, billing, details, problem, change, sho
   showRow?: boolean;
   /** Whether someone new can buy Premium. */
   selling: boolean;
+  /** Stripe's publishable key, if they can change their card in a pop-up on this page. */
+  popupKey?: string;
 }) => {
-  const state = premiumState(billing);
+  const state = premiumState(billing), popup = Boolean(popupKey);
+  // After a failed payment the button is beside what it's for, instead of beside the card.
+  const cardButton = showRow && state.kind !== "offer" && state.kind !== "failed" ? <ChangeCard popup={popup} /> : null;
   return (
-    <Layout site={site} title="Account | Llama">
+    <Layout site={site} title="Account | Llama" popup={popupKey && (
+      <PayPopup
+        stripeKey={popupKey} title="Change card" loading="Loading the card form…"
+        problem="Something went wrong while saving your card, so try again, or close this and start over."
+      >
+        <p>{cardUse(details)}</p>
+      </PayPopup>
+    )}>
       <h1>Account</h1>
-      {problem === "portal" && <Problem>We couldn't open the billing page. Try again in a minute.</Problem>}
       {change && <Changed result={change} />}
       <p>You're signed in as {user.email}.</p>
       <section class="membership">
         <h2>Membership</h2>
         {!showRow ? <p>We can't show your membership right now. Check again in a minute.</p>
           : state.kind === "offer" ? <NoSubscription billing={billing} selling={selling} /> : (
-            <Subscription billing={billing!} kind={state.kind} billDue={details?.billDue ?? false} />
+            <Subscription billing={billing!} kind={state.kind} details={details} popup={popup} />
           )}
       </section>
-      {billing && details !== undefined && <CardAndReceipts billing={billing} details={details} />}
+      {billing && details !== undefined && <CardAndReceipts billing={billing} details={details} button={cardButton} />}
     </Layout>
   );
 };
 
-const CardAndReceipts = ({ billing, details }: { billing: Billing; details: MembershipDetails | null }) => {
-  if (!details) return <p>We can't show your card and receipts right now. Try again in a minute.</p>;
+const CardAndReceipts = ({ billing, details, button }: {
+  billing: Billing; details: MembershipDetails | null;
+  /** To change the card, if that belongs here. */
+  button: Child;
+}) => {
+  if (!details) {
+    return (
+      <section class="membership">
+        <h2>Card and receipts</h2>
+        <p>We can't show your card and receipts right now. Try again in a minute.</p>
+        {button}
+      </section>
+    );
+  }
   const { card, receipts } = details;
   const { timeZone } = COUNTRIES[billing.country];
   return (
     <>
-      {card && <section class="membership"><h2>Card</h2><p>{card}</p></section>}
+      {(card || button) && <section class="membership"><h2>Card</h2>{card && <p>{card}</p>}{button}</section>}
       {(receipts.length > 0 || isLive(billing.status)) && (
         <section class="membership">
           <h2>Receipts</h2>
@@ -240,9 +286,12 @@ const startsNext = (plan: PlanName | null, amount: number | null, currency: stri
   priceOf(plan, amount, currency) ?? (plan && `the ${plan} plan starts`);
 
 /** What a subscriber has and what happens next, all as Stripe reported it, or as much of it as is known. */
-const Subscription = ({ billing, kind, billDue }: {
-  billing: Billing; kind: Exclude<PremiumState["kind"], "offer">; billDue: boolean;
+const Subscription = ({ billing, kind, details, popup }: {
+  billing: Billing; kind: Exclude<PremiumState["kind"], "offer">; details?: MembershipDetails | null;
+  /** Whether the pop-up that changes their card is on the page. */
+  popup: boolean;
 }) => {
+  const billDue = details?.billDue ?? false;
   const { status, plan, amount, currency, currentPeriodEnd, cancelAt, nextPlan, nextAmount, nextChangeAt } = billing;
   const day = (ms: number) => localDate(ms, COUNTRIES[billing.country].timeZone);
   const price = priceOf(plan, amount, currency);
@@ -283,9 +332,10 @@ const Subscription = ({ billing, kind, billDue }: {
       </>
     ),
     failed: () => (
-      <Problem>
-        We couldn't take your payment. Update your card or approve the payment to {givesPremium(status) ? "keep Premium" : "get Premium back"}.
-      </Problem>
+      <>
+        <Problem>We couldn't take your payment. Change your card to {givesPremium(status) ? "keep Premium" : "get Premium back"}.</Problem>
+        <p>{cardUse(details)}</p>
+      </>
     ),
   };
   return (
@@ -293,7 +343,8 @@ const Subscription = ({ billing, kind, billDue }: {
       {about[kind]()}
       <div class="actions">
         {kind === "ending" && <form method="post" action="/account/keep"><button class="button">Keep Premium</button></form>}
-        <form method="post" action="/premium/manage"><button class={kind === "ending" ? "button quiet" : "button"}>Manage billing</button></form>
+        {kind === "failed" && <ChangeCard popup={popup} />}
+        {kind === "failed" && details?.owed?.url && <a class="button quiet" href={details.owed.url}>Approve or pay this bill</a>}
         {other && !billDue && <a class="button quiet" href={`/account/switch?to=${other}`}>Switch to {other}</a>}
         {kind === "switching" && (
           <form method="post" action="/account/keep-yearly"><button class="button quiet">Keep {plan ?? "my plan"}</button></form>
@@ -302,7 +353,6 @@ const Subscription = ({ billing, kind, billDue }: {
       </div>
       {other && billDue && <p>{BILL_DUE}</p>}
       {saving !== null && <p>Switching to yearly saves you {money(saving, currency!)} a year.</p>}
-      {settled && <p>Manage billing is where you change your card.</p>}
     </>
   );
 };

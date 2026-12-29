@@ -2,7 +2,7 @@ import type Stripe from "stripe";
 import type { User } from "./auth";
 import { type Billing, getBilling, idOf, isDue, isLive, type LiveSubscription, ms, type Synced, syncCustomer } from "./billing";
 import type { Env, PlanName } from "./config";
-import { premiumState } from "./premium";
+import { type PremiumState, premiumState } from "./premium";
 import { errorForLog, RETRIES, stripeFor } from "./stripe";
 
 /** Someone's row, and their live subscriptions if Stripe has just been asked. `live` is null if it couldn't be. */
@@ -195,6 +195,7 @@ const CHANGE_RESULTS = [
   "switched-monthly", "switched-yearly", "switch-unknown-monthly", "switch-unknown-yearly", "not-switched-monthly", "not-switched-yearly",
   "declined", "approve", "set-to-end",
   "kept-plan", "not-kept-plan", "keep-plan-unknown",
+  "card-changed", "card-paid", "card-declined", "card-unknown", "card-not-opened",
 ] as const;
 export type ChangeResult = (typeof CHANGE_RESULTS)[number];
 export const isChangeResult = (value: string | undefined): value is ChangeResult =>
@@ -210,6 +211,7 @@ export type Said = ChangeResult | "still-on";
  */
 export function sayChange(result: ChangeResult, { billing, live }: Latest): { say: Said | null; showRow: boolean } {
   const { kind } = premiumState(billing);
+  if (result.startsWith("card-")) return sayCard(result, kind, { billing, live });
   const rowCancelled = kind === "ending" || billing?.status === "canceled";
   const rowKept = kind !== "offer" && billing?.cancelAt === null;
 
@@ -245,6 +247,17 @@ export function sayChange(result: ChangeResult, { billing, live }: Latest): { sa
   return { say: say(), showRow: true };
 }
 
+/** The same, about a change of card. The card itself is read from Stripe each time the page is shown. */
+function sayCard(result: ChangeResult, kind: PremiumState["kind"], { billing, live }: Latest): { say: Said | null; showRow: boolean } {
+  if (kind === "offer") return { say: null, showRow: true };
+  const failed = kind === "failed";
+  // The row may be from before the payment.
+  if (!live) return { say: result, showRow: !(result === "card-unknown" || (result === "card-paid" && failed)) };
+  const owes = failed || live.some((s) => s.id === billing!.stripeSubscriptionId && s.billDue !== false);
+  const outOfDate = (result === "card-paid" && failed) || (result === "card-declined" && !owes);
+  return { say: outOfDate ? null : result, showRow: true };
+}
+
 /** How long the Account page waits for the card and receipts, in milliseconds. */
 const PATIENCE = 5_000;
 const MOST_RECEIPTS = 12;
@@ -254,6 +267,8 @@ export type MembershipDetails = {
   card: string | null; receipts: { date: number; amount: number; currency: string; url: string }[];
   /** Whether a payment for their subscription hasn't gone through yet. */
   billDue: boolean;
+  /** What they owe for it on bills that can be paid now, and where at Stripe to pay the newest. Null if nothing. */
+  owed: { amount: number; currency: string; url: string | null } | null;
 };
 
 /** The card they pay with and their latest payments, as Stripe has them now. Null if Stripe can't say, or is too slow. */
@@ -281,10 +296,16 @@ async function readDetails(
     // By customer, so that people who have left keep theirs. More than are shown, because free ones are left out.
     stripe.invoices.list({ customer, limit: 100 }),
   ]);
-  const billDue = invoices.some((invoice) => {
+  const due = invoices.filter((invoice) => {
     const whose = invoice.parent?.subscription_details?.subscription;
     return isDue(invoice) && whose && idOf(whose) === subscription;
   });
+  // Newest first, as Stripe lists them. A draft can't be paid until Stripe has finished it.
+  const open = due.filter((invoice) => invoice.status === "open");
+  const owed = open.length === 0 ? null : {
+    amount: open.reduce((sum, invoice) => sum + invoice.amount_due, 0), currency: open[0].currency,
+    url: isStripeLink(open[0].hosted_invoice_url) ? open[0].hosted_invoice_url : null,
+  };
   const receipts = invoices.filter((invoice) => invoice.status === "paid" && invoice.amount_paid > 0).flatMap((invoice) => {
     if (!isStripeLink(invoice.invoice_pdf)) {
       console.error(`Invoice ${invoice.id} has no PDF at Stripe to link to`);
@@ -295,10 +316,10 @@ async function readDetails(
       amount: invoice.amount_paid, currency: invoice.currency, url: invoice.invoice_pdf,
     };
   });
-  return { card, billDue, receipts: receipts.sort((a, b) => b.date - a.date).slice(0, MOST_RECEIPTS) };
+  return { card, billDue: due.length > 0, owed, receipts: receipts.sort((a, b) => b.date - a.date).slice(0, MOST_RECEIPTS) };
 }
 
-function isStripeLink(link: string | null | undefined): link is string {
+export function isStripeLink(link: string | null | undefined): link is string {
   if (!link || !URL.canParse(link)) return false;
   const { protocol, hostname } = new URL(link);
   return protocol === "https:" && (hostname === "stripe.com" || hostname.endsWith(".stripe.com"));
