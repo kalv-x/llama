@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { keyProblem, setUpStripe } from "../scripts/stripe-catalog";
+import { keyProblem, setUpStripe, testClockCheckout } from "../scripts/stripe-catalog";
 import { COUNTRIES, type Currency, type PlanName } from "../src/config";
 import { LEGAL } from "../src/legal";
 import { findPrice, portalConfig, salesOn, salesProblem, siteUrl, stripeFor } from "../src/stripe";
@@ -98,7 +98,7 @@ describe("setting up Stripe", () => {
     const productId = stripe.products[0].id;
     for (const [price, plan, interval] of [[monthly, "monthly", "month"], [yearly, "yearly", "year"]] as const) {
       expect(price).toEqual({
-        product: productId, lookup_key: `premium_${plan}`, currency: "aud", tax_behavior: "inclusive",
+        product: productId, lookup_key: `premium_${plan}`, transfer_lookup_key: "true", currency: "aud", tax_behavior: "inclusive",
         unit_amount: String(COUNTRIES.AU[plan]), "recurring[interval]": interval,
         "currency_options[nzd][unit_amount]": String(COUNTRIES.NZ[plan]),
         "currency_options[nzd][tax_behavior]": "inclusive",
@@ -162,12 +162,80 @@ describe("setting up Stripe", () => {
     expect(posts(stripe)).toEqual([]);
   });
 
+  const portalPrices = async () => {
+    const { data } = await stripeFor(env).billingPortal.configurations.list(
+      { expand: ["data.features.subscription_update.products"] });
+    return data.find((c) => c.metadata?.llama_portal === "manage")!.features.subscription_update.products![0].prices;
+  };
+
+  it("points the portal at the new price after a price is replaced", async () => {
+    const stripe = emptyAccount();
+    await run();
+    const [monthly, yearly] = stripe.prices.map((p) => p.id);
+    stripe.prices[1].active = false;
+    stripe.calls.length = 0;
+    await run();
+    const replacement = stripe.prices[2];
+    expect(replacement).toMatchObject({ lookup_key: "premium_yearly", active: true });
+    expect(stripe.prices[1].lookup_key).toBeNull();
+    expect(await portalPrices()).toEqual([monthly, replacement.id]);
+    expect(await portalPrices()).not.toContain(yearly);
+    expect(posts(stripe).map((c) => c.path)).toEqual([
+      "/v1/prices", `/v1/billing_portal/configurations/${stripe.configurations[0].id}`,
+    ]);
+    expect([...posts(stripe)[1].params.keys()]).toEqual([
+      "features[subscription_update][products][0][product]",
+      "features[subscription_update][products][0][prices][0]",
+      "features[subscription_update][products][0][prices][1]",
+    ]);
+  });
+
+  it("repairs a portal left on an old price by a run that stopped", async () => {
+    const stripe = fakeStripe();
+    stripe.configurations[0].features.subscription_update.products[0].prices = ["price_monthly", "price_old"];
+    await run();
+    expect(await portalPrices()).toEqual(["price_monthly", "price_yearly"]);
+    expect(posts(stripe)).toHaveLength(1);
+  });
+
+  it("writes nothing when everything already matches, in any order", async () => {
+    const stripe = fakeStripe();
+    stripe.configurations[0].features.subscription_update.products[0].prices.reverse();
+    await run();
+    expect(posts(stripe)).toEqual([]);
+  });
+
+  it("sends a test-clock Checkout with the site's choices", async () => {
+    const stripe = fakeStripe();
+    expect(await testClockCheckout(stripeFor(env))).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+    const [clock, customer, session] = posts(stripe).map((c) => Object.fromEntries(c.params));
+    expect(Number(clock.frozen_time)).toBeCloseTo(Date.now() / 1000, -2);
+    expect(customer).toEqual({ email: "test-clock@example.com", test_clock: stripe.testClocks[0].id });
+    expect(session).toEqual({
+      mode: "subscription", customer: stripe.customers[0].id, currency: "aud",
+      "line_items[0][price]": "price_yearly", "line_items[0][quantity]": "1",
+      "allowed_payment_method_types[0]": "card", "allowed_payment_method_types[1]": "link",
+      "adaptive_pricing[enabled]": "false", billing_address_collection: "required",
+      payment_method_collection: "always", "subscription_data[trial_period_days]": "7",
+      success_url: "https://example.com/",
+    });
+  });
+
   it("only uses a live key when told to", () => {
     for (const key of ["sk_live_x", "rk_live_x"]) {
       expect(keyProblem(key, false)).toContain("live");
       expect(keyProblem(key, true)).toBeNull();
     }
-    expect(keyProblem("sk_test_x", false)).toBeNull();
+    for (const key of ["sk_test_x", "rk_test_x"]) {
+      expect(keyProblem(key, false)).toBeNull();
+      expect(keyProblem(key, true)).toBeNull();
+    }
+    for (const key of ["pk_test_x", "whsec_x", "sk_x", " sk_test_x", "something"]) {
+      for (const allowLive of [false, true]) {
+        expect(keyProblem(key, allowLive)).toContain("nothing was done");
+        expect(keyProblem(key, allowLive)).not.toContain(key);
+      }
+    }
     expect(keyProblem(undefined, true)).toContain("STRIPE_SECRET_KEY");
     expect(keyProblem("sk_live_x", false)).not.toContain("sk_live_x");
   });
@@ -180,6 +248,22 @@ describe("the fake", () => {
     expect((await stripe.prices.retrieve("price_yearly")).currency_options).toBeUndefined();
     expect((await stripe.prices.retrieve("price_yearly", { expand: ["currency_options"] })).currency_options)
       .toMatchObject({ aud: { unit_amount: 5900 }, sgd: { unit_amount: 5000 } });
+  });
+  it("keeps a lookup key on an archived price until it is transferred", async () => {
+    const fake = fakeStripe();
+    fake.prices[0].active = false;
+    const make = (transfer: boolean) => stripeFor(env, 0).prices.create({
+      product: "prod_llama", currency: "aud", unit_amount: 1200, lookup_key: "premium_monthly",
+      recurring: { interval: "month" }, transfer_lookup_key: transfer,
+    });
+    await expect(make(false)).rejects.toMatchObject({ statusCode: 400 });
+    await make(true);
+    expect(fake.prices[0].lookup_key).toBeNull();
+  });
+  it("leaves the portal's products out unless asked", async () => {
+    fakeStripe();
+    const { data } = await stripeFor(env).billingPortal.configurations.list();
+    expect(data.map((c) => c.features?.subscription_update?.products)).toEqual([undefined, undefined]);
   });
   it("won't expire a session that isn't open", async () => {
     fakeStripe();

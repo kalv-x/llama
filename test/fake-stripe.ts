@@ -67,6 +67,9 @@ function catalogue() {
   }));
   const configurations: Obj[] = ["manage", "cancel_now"].map((use) => ({
     id: `bpc_${use}`, object: "billing_portal.configuration", active: true, metadata: { llama_portal: use },
+    features: use === "manage"
+      ? { subscription_update: { enabled: true, products: [{ product: "prod_llama", prices: prices.map((p) => p.id) }] } }
+      : {},
   }));
   return { products, prices, configurations };
 }
@@ -117,6 +120,13 @@ export function fakeStripe(): FakeStripe {
     object: "list", url: path, has_more: items.length > Number(limit), data: [...items].reverse().slice(0, Number(limit)),
   });
 
+  /** Stripe leaves the portal's product list out unless it is asked for. */
+  const showPortal = (config: Obj, asked: boolean): Obj => {
+    if (asked || !config.features?.subscription_update) return config;
+    const { products: _, ...update } = config.features.subscription_update;
+    return { ...config, features: { ...config.features, subscription_update: update } };
+  };
+
   const add = (list: Obj[], object: Obj) => {
     list.push(object);
     return object;
@@ -146,9 +156,12 @@ export function fakeStripe(): FakeStripe {
       return showPrice(byId(fake.prices, match[1], "price") as FakePrice, expand.includes("currency_options"));
     }
     if (route === "POST prices") {
-      if (p.lookup_key && fake.prices.some((price) => price.active && price.lookup_key === p.lookup_key)) {
+      // An archived price keeps its lookup key until another price takes it.
+      const holder = p.lookup_key ? fake.prices.find((price) => price.lookup_key === p.lookup_key) : undefined;
+      if (holder && p.transfer_lookup_key !== "true") {
         throw new StripeFailure(400, `A price already uses the lookup key ${p.lookup_key}`);
       }
+      if (holder) holder.lookup_key = null;
       const option = (o: Obj) => ({ unit_amount: Number(o.unit_amount), tax_behavior: o.tax_behavior ?? "unspecified" });
       const price: FakePrice = {
         id: newId("price"), object: "price", active: true, product: p.product, type: "recurring",
@@ -210,13 +223,22 @@ export function fakeStripe(): FakeStripe {
       });
     }
     if (route === "GET billing_portal/configurations") {
-      return listOf(fake.configurations.filter((c) => p.active === undefined || String(c.active) === p.active), path, p.limit);
+      const asked = expand.includes("data.features.subscription_update.products");
+      const found = fake.configurations.filter((c) => p.active === undefined || String(c.active) === p.active);
+      return listOf(found.map((c) => showPortal(c, asked)), path, p.limit);
     }
     if (route === "POST billing_portal/configurations") {
-      return add(fake.configurations, {
+      return showPortal(add(fake.configurations, {
         id: newId("bpc"), object: "billing_portal.configuration", active: true,
         metadata: p.metadata ?? {}, features: p.features,
-      });
+      }), expand.includes("features.subscription_update.products"));
+    }
+    if ((match = route.match(/^POST billing_portal\/configurations\/([^/]+)$/))) {
+      const config = byId(fake.configurations, match[1], "billing_portal.configuration");
+      for (const [name, changes] of Object.entries<Obj>(p.features ?? {})) {
+        config.features[name] = { ...config.features[name], ...changes };
+      }
+      return showPortal(config, expand.includes("features.subscription_update.products"));
     }
 
     if (route === "POST test_helpers/test_clocks") {

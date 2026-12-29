@@ -10,9 +10,16 @@ const INTERVALS = { monthly: "month", yearly: "year" } as const;
 /** Why a script must not run with this key, or null. The message never includes the key. */
 export function keyProblem(key: string | undefined, allowLive: boolean): string | null {
   if (!key) return "STRIPE_SECRET_KEY is missing. Put it in .dev.vars and run with --env-file=.dev.vars.";
-  if (!allowLive && /^(sk|rk)_live_/.test(key)) return "STRIPE_SECRET_KEY is a live key, so nothing was done.";
-  return null;
+  if (allowLive) {
+    return /^(sk|rk)_(test|live)_/.test(key) ? null
+      : "STRIPE_SECRET_KEY isn't a Stripe secret or restricted key, so nothing was done.";
+  }
+  if (/^(sk|rk)_test_/.test(key)) return null;
+  if (isLiveKey(key)) return "STRIPE_SECRET_KEY is a live key, so nothing was done.";
+  return "STRIPE_SECRET_KEY isn't a sandbox key (sk_test_ or rk_test_), so nothing was done.";
 }
+
+export const isLiveKey = (key: string | undefined) => /^(sk|rk)_live_/.test(key ?? "");
 
 /** An error message with anything that looks like a key taken out. */
 export const safeMessage = (error: unknown) =>
@@ -69,6 +76,7 @@ export async function setUpStripe(stripe: Stripe, log: (line: string) => void): 
     const price = prices[plan] ?? await stripe.prices.create({
       product: productId,
       lookup_key: LOOKUP_KEYS[plan],
+      transfer_lookup_key: true, // an archived price would otherwise keep the key
       currency: COUNTRIES.AU.currency,
       unit_amount: COUNTRIES.AU[plan],
       tax_behavior: "inclusive",
@@ -99,11 +107,25 @@ export async function setUpStripe(stripe: Stripe, log: (line: string) => void): 
     // For a failed payment: Stripe only stops collecting once the subscription has ended.
     cancel_now: { subscription_cancel: { enabled: true, mode: "immediately", proration_behavior: "none" } },
   };
-  const { data: existing } = await stripe.billingPortal.configurations.list({ active: true, limit: 100 });
+  const { data: existing } = await stripe.billingPortal.configurations.list({
+    active: true, limit: 100, expand: ["data.features.subscription_update.products"],
+  });
   for (const use of ["manage", "cancel_now"] as const) {
-    const config = existing.find((c) => c.metadata?.llama_portal === use)
+    const found = existing.find((c) => c.metadata?.llama_portal === use);
+    const { id } = found
       ?? await stripe.billingPortal.configurations.create({ features: portals[use], metadata: { llama_portal: use } });
-    log(`Portal configuration: ${use} (${config.id})`);
+    let note = "";
+    // A replaced price would leave the plan switch listing the old one.
+    if (found && use === "manage") {
+      const listed = found.features.subscription_update.products?.flatMap((p) => p.prices) ?? [];
+      if (listed.sort().join() !== [...priceIds].sort().join()) {
+        await stripe.billingPortal.configurations.update(id, {
+          features: { subscription_update: { products: portals.manage.subscription_update!.products } },
+        });
+        note = ", now listing the current prices";
+      }
+    }
+    log(`Portal configuration: ${use} (${id})${note}`);
   }
 }
 
