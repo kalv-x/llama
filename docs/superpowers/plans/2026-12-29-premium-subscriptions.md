@@ -892,7 +892,7 @@ Approved by the owner on 30 December 2026, as drawn in `docs/design/saved-cards.
 - The card in use is always shown, ticked or not, and can't be removed. An unticked card leaves the list once another is used.
 - An expired card says "Expired". It can be removed, but not used.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - **Buying in the pop-up:** the session has `saved_payment_method_options: { payment_method_save: "enabled", allow_redisplay_filters: ["always"] }`. The answer that gives `clientSecret` also gives `cards`, the usable saved ones. If they can't be read, `cards` is empty and buying still works. Reading them is asked for alongside what's asked already, so the pop-up isn't slower.
   - **With saved cards** the pop-up lists them, the newest chosen, then "Use a new card". Choosing that shows the card fields and the box. Without any, it looks as it does today, plus the box.
   - **Confirming:** a saved card is `confirm({ paymentMethod })`. A new one is `confirm({ savePaymentMethod: ticked })`. Link and wallets send neither. A declined saved card is explained in Llama's own problem line, because there's no card field to show it.
@@ -906,10 +906,10 @@ Approved by the owner on 30 December 2026, as drawn in `docs/design/saved-cards.
   - If Stripe can't be read in time, Account says so as it does today, and offers no Use or Remove.
   - Someone else's card, or an ID that isn't a card's, changes nothing. Forms from another site are refused. All of it works without JavaScript.
   - The privacy page says that saved cards are kept by Stripe, not Llama, until they're removed.
-- [ ] **Step 2: Run** `npm test -- saved-cards`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Seen in the real sandbox: `confirm({ paymentMethod })` works while the card fields aren't on the page; `getSession().savedPaymentMethods` was empty, so the list has to come from Llama; `elementsOptions: { savedPaymentMethod: { enableSave: "never", enableRedisplay: "never" } }` hides Stripe's own box and list.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Commit** as `feat: saved cards`.
+- [x] **Step 2: Run** `npm test -- saved-cards`. Expected: FAIL.
+- [x] **Step 3: Implement.** Seen in the real sandbox: `confirm({ paymentMethod })` works while the card fields aren't on the page; `getSession().savedPaymentMethods` was empty, so the list has to come from Llama; `elementsOptions: { savedPaymentMethod: { enableSave: "never", enableRedisplay: "never" } }` hides Stripe's own box and list.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Commit** as `feat: saved cards`.
 
 ---
 

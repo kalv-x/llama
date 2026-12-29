@@ -40,8 +40,13 @@ export type FakeStripe = {
   addDraft(subscription: Obj, amount: number): Obj;
   /** That hour passes. */
   chargeDrafts(): void;
-  /** What Stripe does when someone enters a card on the page of a session that only collects one. */
+  /**
+   * What Stripe does when someone enters a card on the page of a session that only collects one. It marks it as one to
+   * offer again, without anyone having agreed to that. The same digits are the same card.
+   */
   enterCard(session: Obj, last4?: string): Obj;
+  /** A card that a customer has, as Stripe marks one whose owner ticked the box to save it while buying. */
+  addCard(o: Obj & { customer: string; last4?: string }): Obj;
   /** How charging a card goes wrong, as Stripe's error says it. Null while cards work. */
   cardProblem: { code: string; decline_code?: string; param?: string; status?: number } | null;
   /** Matching requests are carried out, but Stripe's answer never arrives, `times` times or for the rest of the test. */
@@ -170,15 +175,17 @@ export function fakeStripe(): FakeStripe {
     },
     enterCard(session, last4 = "4444") {
       if (session.mode !== "setup" || session.status !== "open") throw new Error("Only an open session in setup mode takes a card");
-      const card = add(fake.paymentMethods, {
-        id: newId("pm"), object: "payment_method", type: "card", customer: session.customer, card: { brand: "mastercard", last4, exp_month: 12, exp_year: 2030 },
-      });
+      const card = fake.addCard({ customer: session.customer, last4 });
       const intent = add(fake.setupIntents, {
         id: newId("seti"), object: "setup_intent", status: "succeeded", customer: session.customer, payment_method: card.id,
       });
       Object.assign(session, { status: "complete", url: null, client_secret: null, setup_intent: intent.id });
       return card;
     },
+    addCard: ({ last4 = "4444", card, ...rest }) => add(fake.paymentMethods, {
+      id: newId("pm"), object: "payment_method", type: "card", created: now(), allow_redisplay: "always",
+      card: { brand: "mastercard", last4, exp_month: 12, exp_year: 2030, fingerprint: `fp_${last4}`, wallet: null, ...card }, ...rest,
+    }),
     loseAnswer: (route, times = Infinity) => void losses.push({ route, times }),
     fail: (path, status, times = Infinity) => void failures.push({ path, status, times }),
     holdNextAnswer(route) {
@@ -289,6 +296,10 @@ export function fakeStripe(): FakeStripe {
     }
     return shown;
   };
+
+  /** Stripe adds to what is there, and an empty value takes one away. */
+  const mergeMetadata = (now: Obj, changes: Obj): Obj =>
+    Object.fromEntries(Object.entries({ ...now, ...changes }).filter(([, value]) => value !== ""));
 
   const refuse = (message: string, code?: string) => { throw new StripeFailure(400, message, code); };
 
@@ -414,9 +425,10 @@ export function fakeStripe(): FakeStripe {
         ? { ...customer, test_clock: byId(fake.testClocks, customer.test_clock, "test clock") } : customer;
     }
     if ((match = route.match(/^POST customers\/([^/]+)$/))) {
-      const customer = byId(fake.customers, match[1], "customer"), { invoice_settings: settings, ...others } = p;
+      const customer = byId(fake.customers, match[1], "customer"), { invoice_settings: settings, metadata, ...others } = p;
       if (Object.keys(others).length) throw new Error(`The fake Stripe can't change ${Object.keys(others)} of a customer`);
-      customer.invoice_settings.default_payment_method = cardFor(customer.id, settings.default_payment_method);
+      if (settings) customer.invoice_settings.default_payment_method = cardFor(customer.id, settings.default_payment_method);
+      if (metadata) customer.metadata = mergeMetadata(customer.metadata, metadata);
       return customer;
     }
 
@@ -466,10 +478,15 @@ export function fakeStripe(): FakeStripe {
       }
       if (p.mode === "setup") {
         // Those tried in the sandbox. Anything about paying is refused.
+        // So is saved_payment_method_options.
         const known = ["mode", "customer", "client_reference_id", "currency", "metadata", "ui_mode", "return_url", "success_url", "cancel_url",
           "allowed_payment_method_types", "billing_address_collection", "customer_update", "wallet_options"];
         const unknown = Object.keys(p).filter((name) => !known.includes(name));
         if (unknown.length) refuse(`You can't use ${unknown} in setup mode.`);
+      }
+      const saving = p.saved_payment_method_options;
+      if (saving && (saving.payment_method_save !== "enabled" || saving.allow_redisplay_filters?.join() !== "always")) {
+        throw new Error("The fake Stripe only knows the saved_payment_method_options that were tried in the sandbox");
       }
       return add(fake.sessions, {
         id, object: "checkout.session", status: "open", created: now(), ui_mode: uiMode,
@@ -486,9 +503,19 @@ export function fakeStripe(): FakeStripe {
         .map((s) => (fake.listsSecrets ? s : { ...s, client_secret: null })), path, p.limit);
     }
     if ((match = route.match(/^GET checkout\/sessions\/([^/]+)$/))) {
-      const session = byId(fake.sessions, match[1], "checkout.session");
-      return session.setup_intent && expand.includes("setup_intent")
-        ? { ...session, setup_intent: byId(fake.setupIntents, session.setup_intent, "setup_intent") } : session;
+      const session = byId(fake.sessions, match[1], "checkout.session"), withCard = expand.includes("setup_intent.payment_method");
+      if (!session.setup_intent || !(withCard || expand.includes("setup_intent"))) return session;
+      const intent = byId(fake.setupIntents, session.setup_intent, "setup_intent");
+      return { ...session, setup_intent: withCard
+        ? { ...intent, payment_method: byId(fake.paymentMethods, intent.payment_method, "payment_method") } : intent };
+    }
+    if ((match = route.match(/^POST checkout\/sessions\/([^/]+)$/))) {
+      const session = byId(fake.sessions, match[1], "checkout.session"), { metadata, ...others } = p;
+      if (Object.keys(others).length || !metadata) throw new Error("The fake Stripe only changes the metadata of a session");
+      // What the real one does then wasn't tried.
+      if (session.status !== "open") throw new Error("The fake Stripe only changes a session that is open");
+      session.metadata = mergeMetadata(session.metadata, metadata);
+      return session;
     }
     if ((match = route.match(/^POST checkout\/sessions\/([^/]+)\/expire$/))) {
       const session = byId(fake.sessions, match[1], "checkout.session");
@@ -503,10 +530,24 @@ export function fakeStripe(): FakeStripe {
     if ((match = route.match(/^POST payment_methods\/([^/]+)\/attach$/))) {
       // One of Stripe's cards for testing, which becomes a new one for each customer.
       if (match[1] !== "pm_card_visa") throw new Error("The fake Stripe only attaches pm_card_visa");
-      return add(fake.paymentMethods, {
-        id: newId("pm"), object: "payment_method", type: "card", customer: byId(fake.customers, p.customer, "customer").id,
-        card: { brand: "visa", last4: "4242", exp_month: 12, exp_year: 2030 },
-      });
+      return fake.addCard({ customer: byId(fake.customers, p.customer, "customer").id, allow_redisplay: "unspecified", last4: "4242", card: { brand: "visa" } });
+    }
+    if (route === "GET payment_methods") {
+      return listOf(fake.paymentMethods.filter((m) => m.customer === p.customer && (!p.type || m.type === p.type)), path, p.limit);
+    }
+    if ((match = route.match(/^GET payment_methods\/([^/]+)$/))) return byId(fake.paymentMethods, match[1], "payment_method");
+    if ((match = route.match(/^POST payment_methods\/([^/]+)$/))) {
+      const method = byId(fake.paymentMethods, match[1], "payment_method"), { allow_redisplay: again, ...others } = p;
+      if (Object.keys(others).length) throw new Error(`The fake Stripe can't change ${Object.keys(others)} of a card`);
+      if (!["always", "limited"].includes(again)) refuse(`Invalid allow_redisplay: ${again}`);
+      if (!method.customer) refuse("This payment method isn't attached to a customer.");
+      return Object.assign(method, { allow_redisplay: again });
+    }
+    if ((match = route.match(/^POST payment_methods\/([^/]+)\/detach$/))) {
+      const method = byId(fake.paymentMethods, match[1], "payment_method");
+      if (!method.customer) refuse("This payment method isn't attached to a customer.");
+      // It doesn't mind if a subscription is using it.
+      return Object.assign(method, { customer: null });
     }
 
     if (route === "POST subscriptions") {

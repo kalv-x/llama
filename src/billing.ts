@@ -105,6 +105,8 @@ export type LiveSubscription = {
   latestBill: Bill | null;
   /** Whether the owner has paused its payments in Stripe. It carries on, but nothing is charged. */
   paymentsPaused: boolean;
+  /** The ID of its own card. Null if it's paid with the customer's. */
+  cardId: string | null;
 };
 
 /**
@@ -220,6 +222,7 @@ function forChanging(subscription: Stripe.Subscription): LiveSubscription {
     billDue: typeof bill === "string" ? null : bill !== null && isOwed(bill),
     latestBill: billOf(bill),
     paymentsPaused: subscription.pause_collection !== null,
+    cardId: subscription.default_payment_method && idOf(subscription.default_payment_method),
   };
 }
 

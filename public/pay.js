@@ -1,14 +1,14 @@
-// Opens a payment form in a pop-up, for any form with data-pay: to pay on the Premium page, or to change a card on the
-// Account page. Stripe provides the card fields and the buttons for Link and wallets. The rest is Llama's, and its words
-// come with the page. Without this file the same form leads to Stripe's own page, and it's also sent there if anything
-// here can't load.
+// Opens a payment form in a pop-up, for any form with data-pay: to pay on the Premium page, or to add a card on the Account
+// page. Stripe provides the card fields and the buttons for Link and wallets. The rest is Llama's, such as the list of saved
+// cards and the box to save one, and its words come with the page. Without this file the same form leads to Stripe's own
+// page, and it's also sent there if anything here can't load.
 //
 // Someone must never be able to pay in both places, so all of Stripe's is always taken away before the browser leaves.
 (() => {
   const popup = document.querySelector("[data-pay-popup]");
   const part = (name) => popup.querySelector(`[data-pay-${name}]`);
-  // Without that button, the page is from before Llama had its own form. Then this leaves it to Stripe's page.
-  if (!popup || !part("confirm")) return;
+  // Without that box, the page is from before Llama had this form. Then this leaves it to Stripe's page.
+  if (!popup || !part("save")) return;
 
   /** How long everything has to load, in milliseconds, before Stripe's own page is used instead. */
   const PATIENCE = 15_000;
@@ -21,8 +21,14 @@
   const outline = part("outline"), loading = part("loading"), progress = part("status");
   /** The card fields with all that goes below them, then the other ways to pay, which are the last part of that. */
   const main = part("form"), others = part("others");
+  /** The card fields and the box to save the card, which only go with a new one. */
+  const fields = part("fields"), saveBox = part("save");
+  /** The saved cards to choose from. Only for buying, so null when adding a card. */
+  const pick = part("pick"), newChoice = part("new");
   /** Where Stripe puts its fields and its buttons. */
   const cardPlace = part("card"), expressPlace = part("express");
+  /** Where Llama is told whether to save the card. Undefined when buying, because then Stripe is told with the payment. */
+  const agreeAt = popup.dataset.payAgree;
   const usualProblem = problem.textContent, usualButton = payButton.textContent;
   /** Hides something that Stripe is still working on. It must keep its width, so it can't be `hidden`. */
   const WAITING = "pay-waiting";
@@ -77,15 +83,21 @@
     const response = await fetch(form.action, {
       method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams(contents), signal,
     });
-    const { clientSecret, redirect } = (response.ok && await response.json()) || {};
+    const { clientSecret, redirect, cards } = (response.ok && await response.json()) || {};
     if (!clientSecret && !redirect) throw new Error(`Llama's answer had no session (${response.status})`);
-    return { clientSecret, redirect };
+    return { clientSecret, redirect, cards };
   }
 
   function open(form) {
     if (current) return;
     const attempt = current = {
       form, contents: contentsOf(form), button: form.querySelector("button"), request: new AbortController(), pieces: [],
+      /** The saved cards they have, and the ID of the one they've chosen. Null means a new card. */
+      cards: [], saved: null,
+      /** Whether Stripe's card fields can be used, and why they never will if they failed during a payment. */
+      fieldsReady: false, fieldsFailed: null,
+      /** What Llama has noted about saving the card. Null if that isn't known. */
+      agreed: false,
     };
     attempt.button.disabled = true;
     const plan = form.elements.plan?.value;
@@ -95,7 +107,11 @@
       if (!summary.hidden && summary.dataset.payButton) attempt.words = summary.dataset.payButton;
     }
     payButton.textContent = attempt.words;
+    // Nobody agrees to anything unless they tick it themselves, on this form.
+    saveBox.checked = false;
+    if (pick) offerSaved(attempt);
     setReady(false);
+    fields.classList.remove(WAITING);
     others.classList.add(WAITING);
     problem.hidden = true;
     popup.hidden = false;
@@ -111,6 +127,45 @@
   function setReady(ready) {
     outline.hidden = loading.hidden = ready;
     main.classList.toggle(WAITING, !ready);
+  }
+
+  /** Lists their saved cards, with the newest chosen. Without any there's nothing to choose. */
+  function offerSaved(attempt) {
+    for (const row of pick.querySelectorAll("[data-pay-row]")) row.remove();
+    const logos = [...pick.querySelectorAll("[data-pay-logo]")];
+    for (const { id, title, brand, expires } of attempt.cards) {
+      const row = part("saved").content.firstElementChild.cloneNode(true);
+      row.dataset.payRow = "";
+      const logo = logos.find((l) => l.dataset.payLogo === brand) ?? logos.find((l) => l.dataset.payLogo === "");
+      const [choice, name, date] = ["input", ".pay-name", ".pay-expires"].map((each) => row.querySelector(each));
+      name.textContent = title;
+      name.before(logo.content.cloneNode(true));
+      date.textContent = expires;
+      choice.checked = id === attempt.cards[0].id;
+      choice.addEventListener("change", () => choose(attempt, id));
+      part("last").before(row);
+    }
+    newChoice.checked = attempt.cards.length === 0;
+    pick.hidden = attempt.cards.length === 0;
+    attempt.saved = attempt.cards[0]?.id ?? null;
+  }
+
+  /** Chooses a saved card by its ID, or a new one with null. */
+  function choose(attempt, saved) {
+    if (attempt.over || attempt.paying) return;
+    attempt.saved = saved;
+    // It was about the other one.
+    problem.hidden = true;
+    if (saved === null && attempt.fieldsFailed) useStripesPage(attempt, attempt.fieldsFailed);
+    else showChosen(attempt);
+  }
+
+  /** A saved card can be used at once. A new one needs the card fields, which show as an outline until they're ready. */
+  function showChosen(attempt) {
+    const isSaved = attempt.saved !== null;
+    // They go on loading, so that they're there when someone wants them.
+    fields.classList.toggle(WAITING, isSaved);
+    setReady(isSaved || attempt.fieldsReady);
   }
 
   function close() {
@@ -144,8 +199,13 @@
   }
 
   function useStripesPage(attempt, error) {
-    // A payment that has begun may still go through, so it isn't cut off.
-    if (attempt.over || attempt.paying) return;
+    if (attempt.over) return;
+    if (attempt.paying) {
+      // It may still go through, so it isn't cut off. If it doesn't, they can read why, and a saved card can still be used.
+      attempt.fieldsFailed = error;
+      clearTimeout(attempt.timer);
+      return;
+    }
     console.error("Using Stripe's page instead of the pop-up:", error);
     attempt.leaving = true;
     end(attempt);
@@ -171,7 +231,7 @@
       if (/[?&](problem|change)=/.test(answer?.redirect)) answer = null;
     }
     answer ??= await ask(form, contents, attempt.request.signal);
-    const { clientSecret, redirect } = answer;
+    const { clientSecret, redirect, cards } = answer;
     if (attempt.over) throw new Error("The pop-up was closed");
     if (redirect) {
       attempt.leaving = true;
@@ -179,12 +239,17 @@
       location.assign(redirect);
       throw new Error("There's nothing to pay here");
     }
+    attempt.cards = cards ?? [];
     return clientSecret;
   }
 
   async function showForm(attempt, stripe, secret) {
     if (attempt.over) return;
-    const checkout = stripe.initCheckoutElementsSdk({ clientSecret: secret, elementsOptions: { appearance: appearance() } });
+    const checkout = stripe.initCheckoutElementsSdk({ clientSecret: secret, elementsOptions: {
+      appearance: appearance(),
+      // Llama has its own list and box. When adding a card, Stripe has neither.
+      ...(pick && { savedPaymentMethod: { enableSave: "never", enableRedisplay: "never" } }),
+    } });
     const loaded = await checkout.loadActions();
     if (attempt.over) return;
     if (loaded.type !== "success") throw new Error(loaded.error.message);
@@ -192,6 +257,10 @@
     // Stripe says it won't confirm unless the page has read the total, so that people are shown it. The page has already
     // said the price in Llama's words, and Llama makes no session at any other.
     void loaded.actions.getSession().total?.total?.amount;
+    if (attempt.cards.length > 0) {
+      offerSaved(attempt);
+      showChosen(attempt);
+    }
 
     // Llama's button is for the card alone, so nothing here offers to save it to Link.
     const card = addPiece(attempt, checkout.createPaymentElement({
@@ -204,15 +273,17 @@
     card.on("change", ({ complete }) => {
       if (attempt.over) return;
       attempt.complete = complete;
-      // It was about what they had entered before.
-      problem.hidden = true;
+      // It was about what they had entered before, unless it's about a saved card.
+      if (attempt.saved === null) problem.hidden = true;
     });
     card.mount(cardPlace);
     offerOthers(attempt, checkout);
     await ready;
     if (attempt.over) return;
     clearTimeout(attempt.timer);
-    setReady(true);
+    attempt.fieldsReady = true;
+    attempt.fieldsFailed = null; // They only took too long.
+    showChosen(attempt);
   }
 
   /** Notes something of Stripe's that goes on the page, to be taken away again. */
@@ -253,14 +324,19 @@
    */
   async function pay(attempt, express) {
     if (!attempt?.actions || attempt.over || attempt.paying) return stopWallet(express);
+    const saved = express ? null : attempt.saved, save = saveBox.checked;
     problem.hidden = true;
     setPaying(attempt, true);
     let why = usualProblem;
     try {
       const { actions } = attempt;
-      const result = await (express ? actions.confirm({ expressCheckoutConfirmEvent: express }) : actions.confirm());
-      if (result.type === "success") return;
-      why = whatToSay(attempt, result.error, express);
+      if (express || saved || !agreeAt || await noteChoice(attempt, save)) {
+        // Adding a card can't be sent the answer about saving it, which is why Llama has noted that.
+        const result = await actions.confirm(...(express ? [{ expressCheckoutConfirmEvent: express }]
+          : saved ? [{ paymentMethod: saved }] : agreeAt ? [] : [{ savePaymentMethod: save }]));
+        if (result.type === "success") return;
+        why = whatToSay(attempt, result.error, Boolean(express || saved));
+      } else why = save ? popup.dataset.payUnsaved : popup.dataset.payStillSaved;
     } catch (error) {
       console.error("Stripe couldn't confirm it:", error);
       stopWallet(express);
@@ -276,14 +352,39 @@
     if (document.activeElement === document.body) payButton.focus();
   }
 
-  /** Why it didn't work, or null if Stripe has already said so beside the card field that's wrong. */
-  function whatToSay(attempt, error, express) {
+  /**
+   * Has Llama note whether they ticked the box, before the card is sent. If it can't be sure, nothing may be sent, because
+   * then a card could be saved that they didn't agree to.
+   */
+  async function noteChoice(attempt, save) {
+    if (attempt.agreed === save) return true;
+    attempt.agreed = null;
+    try {
+      const response = await fetch(agreeAt, {
+        method: "POST", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(PATIENCE),
+        body: new URLSearchParams({ session: attempt.actions.getSession().id, save: save ? "1" : "" }),
+      });
+      const answer = response.ok && await response.json();
+      if (answer?.save !== save) throw new Error(`Llama's answer didn't say so (${response.status})`);
+      attempt.agreed = save;
+      return true;
+    } catch (error) {
+      console.error("Whether to save the card couldn't be noted:", error);
+      return false;
+    }
+  }
+
+  /**
+   * Why it didn't work, or null if Stripe has already said so beside the card field that's wrong. `noField` is whether it
+   * was paid some other way, so that there's none.
+   */
+  function whatToSay(attempt, error, noField) {
     // Another tab may have closed this page, or it ran out of time. Stripe suggests trying again, but that can't work, and
     // it only says so in words: the status it gives is still from before.
     if (/session is no longer active/i.test(error.message) || attempt.actions.getSession().status?.type === "expired") {
       return popup.dataset.payExpired;
     }
-    if (!express && (error.paymentFailed?.declineCode || attempt.complete === false)) return null;
+    if (!noField && (error.paymentFailed?.declineCode || attempt.complete === false)) return null;
     return error.message || usualProblem;
   }
 
@@ -299,7 +400,8 @@
   /** Closing half way through would hide whether they paid, and paying another way could pay twice, so both have to wait. */
   function setPaying(attempt, paying) {
     attempt.paying = paying;
-    closeButton.disabled = payButton.disabled = others.inert = paying;
+    closeButton.disabled = payButton.disabled = saveBox.disabled = others.inert = paying;
+    if (pick) pick.disabled = paying;
     const busy = payButton.dataset.payBusy;
     payButton.textContent = paying ? busy : attempt.words;
     progress.textContent = paying ? busy : "";
@@ -333,6 +435,10 @@
       open(form);
     });
   }
+  newChoice?.addEventListener("change", () => current && choose(current, null));
+  saveBox.addEventListener("change", () => {
+    if (current) problem.hidden = true;
+  });
   closeButton.addEventListener("click", close);
   payButton.addEventListener("click", () => void pay(current));
   addEventListener("keydown", (event) => {

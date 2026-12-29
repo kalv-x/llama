@@ -23,6 +23,13 @@ class El extends EventTarget {
   scrollIntoView = vi.fn();
   setAttribute(name: string, value: string) { this.attributes[name] = value; }
   removeAttribute(name: string) { delete this.attributes[name]; }
+  checked = false;
+  /** Presses a radio button or a box, as the browser tells of it. */
+  press(checked = true) {
+    if (this.disabled) return;
+    this.checked = checked;
+    this.dispatchEvent(new Event("change"));
+  }
   replaceChildren(...children: unknown[]) { this.children = children; }
   append(...children: unknown[]) { this.children.push(...children); }
 }
@@ -32,20 +39,38 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 const CLOSED = { opened: false, canPay: false };
 /** What the page says if Stripe doesn't say what went wrong. */
 const USUAL_PROBLEM = "Something went wrong.";
-const EXPIRED_WORDS = "This form has expired.";
+const EXPIRED_WORDS = "This form has expired.", UNSAVED = "Not saved, so untick it.", STILL_SAVED = "Not taken out, so start over.";
 const WAITING = "pay-waiting";
 
 /** Browsers ignore a press on a button that is disabled. */
+/** A saved card in the list, with the parts that public/pay.js fills in. */
+class Row extends El {
+  parts = { input: new El(), ".pay-name": new El(), ".pay-expires": new El() };
+  logo: unknown = null;
+  constructor(readonly rows: Row[]) {
+    super();
+    Object.assign(this.parts[".pay-name"], { before: (logo: unknown) => void (this.logo = logo) });
+  }
+  querySelector(selector: keyof Row["parts"]) { return this.parts[selector]; }
+  remove() { this.rows.splice(this.rows.indexOf(this), 1); }
+  /** What it says, and whether it's chosen. */
+  says = () => [this.logo, this.parts[".pay-name"].textContent, this.parts[".pay-expires"].textContent, this.parts.input.checked];
+}
+
 const click = (button: El) => void (button.disabled || button.dispatchEvent(new Event("click")));
 
 function makePage(address: string) {
-  const parts = Object.fromEntries(["close", "loading", "outline", "form", "card", "problem", "confirm", "status", "others", "express"]
+  const parts = Object.fromEntries(["close", "loading", "outline", "form", "card", "problem", "confirm", "status", "others", "express", "fields", "save", "pick", "new", "last", "saved"]
     .map((name) => [name, new El()]));
   parts.problem.textContent = USUAL_PROBLEM;
   Object.assign(parts.confirm, { textContent: "Start free trial", dataset: { payBusy: "Saving…" } });
   for (const part of [parts.form, parts.others]) part.classes.add(WAITING);
   const popup = new El(), panel = new El(), button = new El(), header = new El(), main = new El();
   const summaries = ["yearly", "monthly"].map((plan) => Object.assign(new El(), { dataset: { payPlan: plan }, hidden: true }));
+  const rows: Row[] = [], logos = ["", "visa"].map((brand) => Object.assign(new El(), { dataset: { payLogo: brand }, content: { cloneNode: () => `logo ${brand}` } }));
+  Object.assign(parts.saved, { content: { firstElementChild: { cloneNode: () => new Row(rows) } } });
+  Object.assign(parts.last, { before: (row: Row) => void rows.push(row) });
+  Object.assign(parts.pick, { hidden: true, querySelectorAll: (selector: string) => (selector === "[data-pay-row]" ? [...rows] : logos) });
   popup.hidden = true;
   popup.dataset = { key: "pk_test_fake", payExpired: EXPIRED_WORDS };
   const form = Object.assign(new El(), {
@@ -54,7 +79,7 @@ function makePage(address: string) {
     submit: vi.fn(() => { page.sentWith = page.canPay(); }),
   });
   Object.assign(popup, {
-    querySelector: (selector: string) => (selector === "[role=dialog]" ? panel : parts[selector.match(/^\[data-pay-(\w+)\]$/)![1]]),
+    querySelector: (selector: string) => (selector === "[role=dialog]" ? panel : parts[selector.match(/^\[data-pay-(\w+)\]$/)![1]] ?? null),
     querySelectorAll: () => summaries,
   });
   const scripts: (El & { src: string; onload(): void; onerror(): void })[] = [];
@@ -66,7 +91,7 @@ function makePage(address: string) {
     querySelectorAll: (selector: string) => (selector === "form[data-pay]" ? [form] : [header, main]),
   };
   const page = {
-    popup, panel, button, form, parts, summaries, behind: [header, main], documentElement, scripts,
+    popup, panel, button, form, parts, rows, summaries, behind: [header, main], documentElement, scripts,
     /** Whether the pop-up could take a payment when the browser was sent to Stripe's page. */
     sentWith: undefined as boolean | undefined,
     canPay: () => stripe.live().length > 0,
@@ -123,7 +148,7 @@ function makeStripe() {
         if (!fake.readTotal) throw new Error("The total wasn't read");
         return fake.confirm(...how);
       },
-      getSession: () => ({ total: { total: { get amount() { fake.readTotal = true; return "A$0.00"; } } }, status: { type: fake.status } }),
+      getSession: () => ({ id: fake.secrets.at(-1)!.replace("_secret", ""), total: { total: { get amount() { fake.readTotal = true; return "A$0.00"; } } }, status: { type: fake.status } }),
     },
     loadActions: vi.fn(async (): Promise<any> => ({ type: "success", actions: fake.actions })),
     makeExpress: vi.fn(maker("express")),
@@ -150,9 +175,16 @@ let errors: ReturnType<typeof vi.spyOn>;
 let listeners: Record<string, (event: any) => void>;
 
 /** Loads the page and its script. Stripe's script arrives too, unless told otherwise. */
-async function load({ address = "https://llama.test/premium", script = "loads", button = true } = {}) {
+async function load({ address = "https://llama.test/premium", script = "loads", box = true, adding = false } = {}) {
   page = makePage(address);
-  if (!button) delete page.parts.confirm;
+  if (!box) delete page.parts.save;
+  if (adding) {
+    // That form has only its button. Its pop-up has no plans, and no saved cards to choose from.
+    Object.assign(page.form, { action: "https://llama.test/account/card", elements: {} });
+    page.summaries.length = 0;
+    for (const name of ["pick", "new", "last", "saved"]) delete page.parts[name];
+    Object.assign(page.popup.dataset, { payAgree: "/account/card/agree", payUnsaved: UNSAVED, payStillSaved: STILL_SAVED });
+  }
   for (const name of ["document", "location", "history"] as const) vi.stubGlobal(name, page[name]);
   vi.resetModules();
   const file = "../public/pay.js";
@@ -281,8 +313,8 @@ describe("opening", () => {
     }
   });
 
-  it("does nothing on a page from before Llama had its own button, so its form leads to Stripe's page", async () => {
-    await load({ button: false, script: "isn't asked for" });
+  it("does nothing on a page from before Llama had this form, so its button leads to Stripe's page", async () => {
+    await load({ box: false, script: "isn't asked for" });
     expect(page.press().defaultPrevented).toBe(false);
     expect(page.scripts).toEqual([]);
   });
@@ -561,7 +593,7 @@ const refused = (declineCode: string | null = "generic_decline") =>
   ({ type: "error", error: { message: "Your card has been declined.", code: "paymentFailed", paymentFailed: { declineCode } } });
 
 describe.each<[string, () => unknown, unknown[]]>([
-  ["Llama's button", () => page.confirming(), []],
+  ["Llama's button", () => page.confirming(), [{ savePaymentMethod: false }]],
   ["Link or a wallet", () => void stripe.express.at(-1).emit("confirm", event), [{ expressCheckoutConfirmEvent: event }]],
 ])("paying with %s", (_, press, how) => {
   /** Presses it, and gives a way to finish it. */
@@ -1082,14 +1114,232 @@ describe("asking Llama before the button is pressed", () => {
   });
 });
 
-describe("changing a card", () => {
+const VISA = { id: "pm_visa", title: "Visa ending in 4242", brand: "visa", expires: "12/27" };
+const OTHER = { id: "pm_other", title: "Card ending in 4444", brand: "nobody_knows", expires: "01/30" };
+/** Chooses the saved card in this place. */
+const useSaved = (place: number) => page.rows[place].parts.input.press();
+const useNew = () => page.parts.new.press();
+/** Whether the card fields and their box can be seen, besides whatever else of the form can. */
+const showsFields = () => page.shows().form && !page.parts.fields.classes.has(WAITING);
+const says = () => !page.parts.problem.hidden && page.parts.problem.textContent;
+const declines = (message = "Your card has been declined.") => void stripe.confirm.mockResolvedValueOnce(
+  { type: "error", error: { message, code: "paymentFailed", paymentFailed: { declineCode: "generic_decline" } } });
+async function confirm() {
+  page.confirming();
+  await settle();
+}
+
+describe("saved cards", () => {
   beforeEach(async () => {
-    answer.mockImplementation(async () => Response.json({ clientSecret: "cs_card_secret" }));
+    answer.mockImplementation(async () => Response.json({ clientSecret: "cs_1_secret", cards: [VISA, OTHER] }));
+    await load();
+  });
+  /** Presses the button. Stripe's card fields have begun to load, and aren't ready. */
+  async function openList() {
+    page.press();
+    await settle();
+  }
+
+  it("are listed with the first chosen, and can be used before Stripe's card fields are ready", async () => {
+    page.press();
+    expect(page.parts.pick.hidden).toBe(true);
+    await settle();
+    expect(page.parts.pick.hidden).toBe(false);
+    expect(page.rows.map((row) => row.says())).toEqual([
+      ["logo visa", VISA.title, "12/27", true], ["logo ", OTHER.title, "01/30", false],
+    ]);
+    expect(page.parts.new.checked).toBe(false);
+    expect(page.shows()).toMatchObject({ outline: false, form: true });
+    expect(showsFields()).toBe(false);
+    // They load meanwhile, so that they're there at once if they're wanted.
+    expect(stripe.cards[0].place).toBe(page.parts.card);
+    await confirm();
+    expect(stripe.confirm.mock.calls).toEqual([[{ paymentMethod: "pm_visa" }]]);
+  });
+
+  it("hides Stripe's own list and box, because Llama has them", async () => {
+    await openList();
+    expect(stripe.options[0].elementsOptions.savedPaymentMethod).toEqual({ enableSave: "never", enableRedisplay: "never" });
+  });
+
+  it("sends the one that is chosen, and never the box", async () => {
+    await openForm();
+    page.parts.save.press();
+    useSaved(1);
+    await confirm();
+    expect(stripe.confirm.mock.calls).toEqual([[{ paymentMethod: "pm_other" }]]);
+  });
+
+  it("gives way to a new card at once, with its fields and box", async () => {
+    await openForm();
+    expect(showsFields()).toBe(false);
+    useNew();
+    expect([showsFields(), page.shows().outline]).toEqual([true, false]);
+    page.parts.save.press();
+    await confirm();
+    expect(stripe.confirm.mock.calls).toEqual([[{ savePaymentMethod: true }]]);
+  });
+
+  it("shows the outline for a new card until its fields are ready, and goes back to a saved one meanwhile", async () => {
+    await openList();
+    useNew();
+    expect(page.shows()).toMatchObject({ outline: true, form: false });
+    useSaved(0);
+    expect([page.shows().outline, page.shows().form, showsFields()]).toEqual([false, true, false]);
+    useNew();
+    stripe.cards[0].emit("ready");
+    await settle();
+    expect([page.shows().outline, showsFields()]).toEqual([false, true]);
+  });
+
+  it("aren't disturbed by the fields becoming ready, or by what Stripe says of them", async () => {
+    await openList();
+    declines();
+    await confirm();
+    stripe.cards[0].emit("change", { complete: false });
+    stripe.cards[0].emit("ready");
+    await settle();
+    expect([showsFields(), says()]).toEqual([false, "Your card has been declined."]);
+  });
+
+  it.each([undefined, true, false])("always has words for a refusal, because there's no field to show it beside (fields complete: %s)", async (complete) => {
+    await openForm();
+    if (complete !== undefined) stripe.cards[0].emit("change", { complete });
+    declines();
+    await confirm();
+    expect(says()).toBe("Your card has been declined.");
+    declines("");
+    await confirm();
+    expect(says()).toBe(USUAL_PROBLEM);
+  });
+
+  it("takes the last problem away when another is chosen", async () => {
+    await openForm();
+    for (const choose of [() => useSaved(1), useNew]) {
+      useSaved(0);
+      declines();
+      await confirm();
+      expect(says()).toBe("Your card has been declined.");
+      choose();
+      expect(says()).toBe(false);
+    }
+  });
+
+  it("can't be changed while paying, nor can the box", async () => {
+    await openForm();
+    const locked = () => [page.parts.pick.disabled, page.parts.save.disabled];
+    let finish = (_: unknown) => {};
+    stripe.confirm.mockReturnValueOnce(new Promise((resolve) => void (finish = resolve)));
+    await confirm();
+    expect(locked()).toEqual([true, true]);
+    // Even if a press was already on its way.
+    useSaved(1);
+    useNew();
+    expect(showsFields()).toBe(false);
+    finish({ type: "error", error: { message: "No", code: null } });
+    await settle();
+    expect(locked()).toEqual([false, false]);
+    await confirm();
+    expect(stripe.confirm.mock.calls.map(([how]) => how)).toEqual([{ paymentMethod: "pm_visa" }, { paymentMethod: "pm_visa" }]);
+  });
+
+  it("aren't sent with Link or a wallet, and nor is the box", async () => {
+    await openForm();
+    page.parts.save.press();
+    stripe.express[0].emit("confirm", event);
+    await settle();
+    expect(stripe.confirm.mock.calls).toEqual([[{ expressCheckoutConfirmEvent: event }]]);
+  });
+
+  it.each([["say that they failed", 0], ["take too long", 15_000]])("lead to Stripe's page if the card fields %s, as without any", async (how, wait) => {
+    await openList();
+    if (how.startsWith("say")) stripe.cards[0].emit("loaderror", { error: { message: "No" } });
+    await vi.advanceTimersByTimeAsync(wait);
+    await expectStripesPage();
+  });
+
+  it("aren't cut off by that while paying, and lead there afterwards only if a new card is wanted", async () => {
+    await openList();
+    let finish = (_: unknown) => {};
+    stripe.confirm.mockReturnValueOnce(new Promise((resolve) => void (finish = resolve)));
+    await confirm();
+    stripe.cards[0].emit("loaderror", { error: { message: "No" } });
+    await settle();
+    finish({ type: "error", error: { message: "Your card has been declined.", code: null } });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(says()).toBe("Your card has been declined.");
+    useSaved(1);
+    expect(page.form.submit).not.toHaveBeenCalled();
+    expect(page.canPay()).toBe(true);
+    useNew();
+    await expectStripesPage();
+  });
+
+  it("can still give way to a new card if its fields were only slow, during a payment", async () => {
+    await openList();
+    let finish = (_: unknown) => {};
+    stripe.confirm.mockReturnValueOnce(new Promise((resolve) => void (finish = resolve)));
+    await confirm();
+    await vi.advanceTimersByTimeAsync(15_000);
+    stripe.cards[0].emit("ready");
+    finish({ type: "error", error: { message: "No", code: null } });
+    await settle();
+    useNew();
+    expect(showsFields()).toBe(true);
+    expect(page.form.submit).not.toHaveBeenCalled();
+  });
+
+  it("start afresh each time it's opened, with the box empty", async () => {
+    await openForm();
+    useNew();
+    page.parts.save.press();
+    page.closing();
+    answer.mockImplementation(async () => Response.json({ clientSecret: "cs_2_secret", cards: [OTHER] }));
+    page.press();
+    expect([page.parts.pick.hidden, page.rows, page.parts.save.checked]).toEqual([true, [], false]);
+    await settle();
+    expect(page.rows.map((row) => row.says())).toEqual([["logo ", OTHER.title, "01/30", true]]);
+    expect(showsFields()).toBe(false);
+    await confirm();
+    expect(stripe.confirm.mock.calls).toEqual([[{ paymentMethod: "pm_other" }]]);
+  });
+
+  it("come with an answer asked for before the press too", async () => {
+    page.hover();
+    await openForm();
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(page.rows).toHaveLength(2);
+  });
+
+  it.each([[[]], [undefined]])("show nothing to choose from without any (%o)", async (cards) => {
+    answer.mockImplementation(async () => Response.json({ clientSecret: "cs_1_secret", cards }));
+    page.press();
+    await settle();
+    expect(page.shows()).toMatchObject({ outline: true, form: false });
+    stripe.cards[0].emit("ready");
+    await settle();
+    expect([page.parts.pick.hidden, page.rows, showsFields()]).toEqual([true, [], true]);
+    await confirm();
+    expect(stripe.confirm.mock.calls).toEqual([[{ savePaymentMethod: false }]]);
+  });
+});
+
+describe("adding a card", () => {
+  const AGREE = "/account/card/agree";
+  /** What Llama was asked to note about saving the card. */
+  const noted = () => answer.mock.calls.filter(([url]) => url === AGREE).map(([, init]) => String(init.body));
+  /** What Llama says to that, in turn. After those, it notes it. */
+  let replies: (() => Promise<Response>)[];
+  const fails = async () => new Response("No", { status: 500 }), lost = async () => { throw new TypeError("Network down"); };
+
+  beforeEach(async () => {
+    replies = [];
+    answer.mockImplementation(async (url, init) => {
+      if (url !== AGREE) return Response.json({ clientSecret: "cs_card_secret" });
+      return (replies.shift() ?? (async () => Response.json({ save: new URLSearchParams(String(init.body)).get("save") === "1" })))();
+    });
     vi.stubGlobal("FormData", class { *[Symbol.iterator]() {} });
-    await load({ address: "https://llama.test/account" });
-    // That form has only its button, and its pop-up has no plans.
-    Object.assign(page.form, { action: "https://llama.test/account/card", elements: {} });
-    page.summaries.length = 0;
+    await load({ address: "https://llama.test/account", adding: true });
   });
 
   it("opens the same way, and confirms with Stripe", async () => {
@@ -1098,9 +1348,103 @@ describe("changing a card", () => {
     expect(String(answer.mock.calls[0][1].body)).toBe("");
     expect(stripe.secrets).toEqual(["cs_card_secret"]);
     expect(page.state()).toEqual({ opened: true, canPay: true });
-    page.confirming();
+    expect(showsFields()).toBe(true);
+    // Only the options that were tried with such a session.
+    expect(stripe.options[0].elementsOptions).not.toHaveProperty("savedPaymentMethod");
+    await confirm();
+    expect(stripe.confirm.mock.calls).toEqual([[]]);
+    expect(noted()).toEqual([]);
+  });
+
+  it("has Llama note that the box is ticked, and only then confirms", async () => {
+    let arrive = () => {};
+    replies = [() => new Promise((resolve) => void (arrive = () => resolve(Response.json({ save: true }))))];
+    await openForm();
+    page.parts.save.press();
+    await confirm();
+    expect(noted()).toEqual(["session=cs_card&save=1"]);
+    expect(stripe.confirm).not.toHaveBeenCalled();
+    // Nor can anything be changed meanwhile.
+    expect([page.parts.confirm, page.parts.close, page.parts.save].map((part) => part.disabled)).toEqual([true, true, true]);
+    arrive();
     await settle();
     expect(stripe.confirm.mock.calls).toEqual([[]]);
+  });
+
+  it("notes it once however often it's tried, and takes it out if they untick the box", async () => {
+    await openForm();
+    page.parts.save.press();
+    for (let i = 0; i < 2; i++) {
+      declines();
+      await confirm();
+    }
+    expect(noted()).toHaveLength(1);
+    page.parts.save.press(false);
+    await confirm();
+    expect(noted()).toEqual(["session=cs_card&save=1", "session=cs_card&save="]);
+    expect(stripe.confirm).toHaveBeenCalledTimes(3);
+  });
+
+  it.each<[string, () => Promise<Response>]>([
+    ["fails", fails], ["is lost", lost], ["is refused", async () => Response.json({}, { status: 409 })],
+    ["leads somewhere else", async () => Response.json({ redirect: "/login" })], ["says the opposite", async () => Response.json({ save: false })],
+  ])("confirms nothing if that %s, and says so until the box changes", async (_, reply) => {
+    replies = [reply];
+    await openForm();
+    page.parts.save.press();
+    await confirm();
+    expect(stripe.confirm).not.toHaveBeenCalled();
+    expect(says()).toBe(UNSAVED);
+    expect(page.parts.confirm.disabled).toBe(false);
+    // It may have been noted, so taking it out is asked for too.
+    page.parts.save.press(false);
+    expect(says()).toBe(false);
+    await confirm();
+    expect(noted()).toEqual(["session=cs_card&save=1", "session=cs_card&save="]);
+    expect(stripe.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("never confirms if it can't be sure that it was taken out, and doesn't suggest to untick a box that isn't ticked", async () => {
+    replies = [lost, fails];
+    await openForm();
+    page.parts.save.press();
+    await confirm();
+    page.parts.save.press(false);
+    await confirm();
+    expect(stripe.confirm).not.toHaveBeenCalled();
+    expect(says()).toBe(STILL_SAVED);
+    await confirm();
+    expect(stripe.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up on an answer that never comes", async () => {
+    vi.stubGlobal("AbortSignal", { timeout: (ms: number) => ms });
+    await openForm();
+    page.parts.save.press();
+    await confirm();
+    expect(answer.mock.calls.at(-1)![1].signal).toBe(15_000);
+  });
+
+  it("starts without the box or what was noted for the last session", async () => {
+    await openForm();
+    page.parts.save.press();
+    declines();
+    await confirm();
+    page.closing();
+    await openForm();
+    expect(page.parts.save.checked).toBe(false);
+    page.parts.save.press();
+    await confirm();
+    expect(noted()).toHaveLength(2);
+  });
+
+  it("notes nothing for Link or a wallet", async () => {
+    await openForm();
+    page.parts.save.press();
+    stripe.express[0].emit("confirm", event);
+    await settle();
+    expect(noted()).toEqual([]);
+    expect(stripe.confirm.mock.calls).toEqual([[{ expressCheckoutConfirmEvent: event }]]);
   });
 
   it("asks before the press too", async () => {

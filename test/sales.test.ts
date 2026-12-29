@@ -15,7 +15,7 @@ import {
 const CLOSED_TEXT = "Premium isn't open to new members right now.";
 const CHECKING_TEXT = "We're still checking an earlier payment. If it went through, Premium will appear shortly.";
 const POLICY = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
-  + "form-action 'self' https://checkout.stripe.com";
+  + "form-action 'self' https://checkout.stripe.com https://invoice.stripe.com";
 const LIVE = { STRIPE_SECRET_KEY: "sk_live_x", STRIPE_PUBLISHABLE_KEY: "pk_live_x" };
 
 let stripe: FakeStripe;

@@ -30,7 +30,7 @@ const SHOWN_AGAIN = "What happens when you cancel has changed. Check it below, t
 const NOT_TAKEN = "Your next payment is about to be taken, so Premium ends today. You won't be charged for it."
   + " To keep Premium until 5 January 2028, come back to cancel once that payment has gone through.";
 const NO_STATE = "We can't show your membership right now";
-const NO_CARD = "We can't show your card right now.", NO_RECEIPTS = "We can't show your receipts right now.";
+const NO_CARD = "We can't show your cards right now.", NO_RECEIPTS = "We can't show your receipts right now.";
 
 let stripe: FakeStripe;
 let user: User;
@@ -909,9 +909,9 @@ describe("the card and receipts", () => {
 
   /** The part of the page about the card. */
   const cardPart = (main: string) => main.match(/<section class="account-card">(.*?)<\/section>/s)![1];
-  const VISA_CARD = { brand: "visa", name: "Visa", last4: "4242", expires: "12/30" };
-  const AMEX_CARD = { brand: "amex", name: "American Express", last4: "0005", expires: "03/28" };
-  const LINK_CARD = { brand: "link", name: "Link", last4: null, expires: null };
+  const VISA_CARD = { brand: "visa", name: "Visa", last4: "4242", expires: "12/30", expired: false };
+  const AMEX_CARD = { brand: "amex", name: "American Express", last4: "0005", expires: "03/28", expired: false };
+  const LINK_CARD = { brand: "link", name: "Link", last4: null, expires: null, expired: false };
 
   it.each([
     ["the subscription's own", "pm_visa", "pm_amex", VISA_CARD],
@@ -921,11 +921,11 @@ describe("the card and receipts", () => {
   ])("shows the card: %s", async (_, own, theirs, expected) => {
     const subscription = await subscriber({ default_payment_method: own });
     customer().invoice_settings.default_payment_method = theirs;
-    expect((await membershipDetails(env, await row()))!.card).toEqual(expected);
+    expect((await membershipDetails(env, await row()))!.card).toEqual(expected && expect.objectContaining(expected));
     const { main, part } = await visit("/account");
     expect(part("account-card")).toBe(expected?.last4
-      ? `Payment card ${expected.name} ending in ${expected.last4} Expires ${expected.expires} Change card`
-      : expected ? "Payment card Link Change card" : "Payment card There's no card on your account. Change card");
+      ? `Payment cards ${expected.name} ending in ${expected.last4} Expires ${expected.expires} In use Add a new card`
+      : expected ? "Payment cards Link In use Add a new card" : "Payment cards There's no card on your account. Add a new card");
     // The words beside the logo say which it is, so it isn't read out as well.
     expect(cardPart(main).match(/<svg class="card-logo"[^>]*>/)?.[0] ?? null).toEqual(expected && expect.stringContaining('aria-hidden="true"'));
     expect(main).not.toContain("pm_");
@@ -936,11 +936,11 @@ describe("the card and receipts", () => {
     await subscriber({ default_payment_method: "pm_new" });
     const method = { id: "pm_new", type: "card", card: { brand: "unknown", last4: "1111", exp_month: 1, exp_year: 2031 } };
     stripe.paymentMethods.push(method);
-    expect((await membershipDetails(env, await row()))!.card).toEqual({ brand: "unknown", name: "Card", last4: "1111", expires: "01/31" });
-    expect((await visit("/account")).part("account-card")).toBe("Payment card Card ending in 1111 Expires 01/31 Change card");
+    expect((await membershipDetails(env, await row()))!.card).toMatchObject({ brand: "unknown", name: "Card", last4: "1111", expires: "01/31" });
+    expect((await visit("/account")).part("account-card")).toBe("Payment cards Card ending in 1111 Expires 01/31 In use Add a new card");
     method.card.brand = "link";
-    expect((await membershipDetails(env, await row()))!.card).toEqual(LINK_CARD);
-    expect((await visit("/account")).part("account-card")).toBe("Payment card Link Change card");
+    expect((await membershipDetails(env, await row()))!.card).toMatchObject(LINK_CARD);
+    expect((await visit("/account")).part("account-card")).toBe("Payment cards Link In use Add a new card");
   });
 
   it("has a logo of its own for every brand it knows", async () => {
@@ -1059,19 +1059,19 @@ describe("the card and receipts", () => {
     expect(page.text).toContain("Yearly plan Your next payment is on 5 January 2028. Switch to monthly");
     expect(page.main).toContain(CANCEL_LINK);
     expect(page.part("account-card"))
-      .toBe(`Payment card ${NO_CARD} Change card You can still change it, and you won't be charged when you do.`);
+      .toBe(`Payment cards ${NO_CARD} Add a new card You can still add a card, and you won't be charged when you do.`);
     expect(page.part("account-receipts")).toBe(`Receipts ${NO_RECEIPTS}`);
     expectLogged(customer().id, "StripeAPIError 500");
     // One quick retry.
     expect(stripe.calls.filter((c) => (typeof path === "string" ? c.path === path : path.test(c.path)))).toHaveLength(2);
   });
 
-  it("says that their receipts can't be shown if Stripe can't be asked about someone who has left", async () => {
+  it("says that their cards and receipts can't be shown if Stripe can't be asked about someone who has left", async () => {
     await subscriber({ status: "canceled" });
     stripe.fail("/v1/invoices", 500);
     const page = await visit("/account");
     expect(page.part("account-receipts")).toBe(`Receipts ${NO_RECEIPTS}`);
-    expect(page.part("account-card")).toBeUndefined();
+    expect(page.part("account-card")).toBe(`Payment cards ${NO_CARD}`);
   });
 
   it("waits no more than 5 seconds", async () => {

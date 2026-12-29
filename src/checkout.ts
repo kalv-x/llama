@@ -3,7 +3,9 @@ import type { User } from "./auth";
 import { type Billing, byCustomer, findCustomer, getBilling, idOf, isLive, type Synced, syncCustomer } from "./billing";
 import { COUNTRIES, type CountryCode, type Env, LOOKUP_KEYS, type PlanName, TRIAL_DAYS } from "./config";
 import { syncAndWelcome } from "./emails";
+import { startLimit } from "./membership";
 import { premiumPath } from "./premium";
+import { type Card, savedCards, titleOf } from "./saved-cards";
 import { askTogether, errorForLog, findPrice, RETRIES, stripeFor } from "./stripe";
 
 /**
@@ -12,7 +14,22 @@ import { askTogether, errorForLog, findPrice, RETRIES, stripeFor } from "./strip
  * - checking: another payment page couldn't be closed, or was paid but its subscription hasn't started yet.
  * - failed: anything else.
  */
-type Started = { url: string } | { clientSecret: string } | { problem: "subscribed" | "changed" | "checking" | "failed" };
+type Started = { url: string } | { clientSecret: string; cards: PayCard[] } | { problem: "subscribed" | "changed" | "checking" | "failed" };
+
+/** A saved card to pay with, as public/pay.js shows it. */
+export type PayCard = { id: string; title: string } & Pick<Card, "brand" | "expires">;
+
+/** Those that can be used, newest first. None if Stripe can't say in time, because a new card will do. */
+async function cardsToPayWith(stripe: Stripe, customer: string): Promise<PayCard[]> {
+  const limit = startLimit();
+  try {
+    return (await limit(() => savedCards(stripe, customer))).filter((card) => !card.expired)
+      .map((card) => ({ id: card.id, title: titleOf(card), brand: card.brand, expires: card.expires }));
+  } catch (error) {
+    console.error(`The saved cards of customer ${customer} couldn't be read, so they weren't offered:`, errorForLog(error));
+    return [];
+  }
+}
 
 /**
  * What the Premium page offers in a country, as one word: the days of trial, then both prices. The page's form sends
@@ -22,8 +39,8 @@ export const offerTerms = (country: CountryCode, trial: boolean): string =>
   [trial ? TRIAL_DAYS : 0, COUNTRIES[country].monthly, COUNTRIES[country].yearly].join("-");
 
 /**
- * Makes a payment page for the plan at the price that was shown. Gives its secret, to open it in the pop-up, or its
- * address at Stripe. The order of the steps is there to stop someone paying twice, whatever other clicks do meanwhile: a
+ * Makes a payment page for the plan at the price that was shown. Gives its secret, to open it in the pop-up with their
+ * saved cards, or its address at Stripe. The order of the steps is there to stop someone paying twice, whatever other clicks do meanwhile: a
  * page is only given out once every other payment page Stripe has listed is closed, or was for a subscription that is over.
  * A page made after that list was read is found by the click that made it, which lists them after making its own.
  */
@@ -45,6 +62,8 @@ export async function startCheckout(
     // is made before that. Earlier pages are closed once the price is known to be right, or if the first can't be told.
     // A customer that this very request has just saved had nothing until then, so only the price is waited for. If another
     // click finds the same customer from then on, it's like any two clicks at once, which the check after making a page is for.
+    // On its own page, Stripe shows them itself.
+    const cards = isNew || !o.inPage ? Promise.resolve([]) : cardsToPayWith(stripe, id);
     const [syncing, listing] = await askTogether(
       isNew ? Promise.resolve(null) : sync(), isNew ? Promise.resolve([]) : openSessions(stripe, id), pricing,
     );
@@ -89,6 +108,8 @@ export async function startCheckout(
       // Otherwise Stripe keeps what they enter with this session only. Bills and watching tax thresholds need it.
       customer_update: { address: "auto", name: "auto" },
       ...waysToPay(o.inPage), adaptive_pricing: { enabled: false },
+      // Asks whether to save the card, and only offers those whose owner said yes. In the pop-up, Llama shows both itself.
+      saved_payment_method_options: { payment_method_save: "enabled", allow_redisplay_filters: ["always"] },
       subscription_data: {
         billing_mode: { type: "flexible" }, metadata: { user_id: user.id },
         ...(trial && { trial_period_days: TRIAL_DAYS }),
@@ -143,7 +164,7 @@ export async function startCheckout(
       // Stripe's list may leave the secret out. The answer to making this one had it.
       const known = kept.client_secret ? kept : kept.id === session.id ? session : null;
       const { client_secret: clientSecret } = known ?? await stripe.checkout.sessions.retrieve(kept.id);
-      if (clientSecret) return { clientSecret };
+      if (clientSecret) return { clientSecret, cards: await cards };
     }
     console.error(`Checkout ${session.id} for customer ${id} has no page to send them to`);
     return { problem: "failed" };

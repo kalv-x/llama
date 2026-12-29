@@ -1,10 +1,11 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { getBilling, idOf, isLive, isOwed, syncCustomer } from "./billing";
+import { type Billing, getBilling, idOf, isLive, isOwed, syncCustomer } from "./billing";
 import { expireAll, findSession, isTheirs, openSessions, SESSION_ID, waysToPay } from "./checkout";
 import type { Env } from "./config";
 import { billsShown, isStripeLink, logFor, syncAfter } from "./membership";
-import { askTogether, errorForLog, RETRIES, stripeFor } from "./stripe";
+import { cardFrom, cardsOf, describeCard, isSameCard, isSaved, keepToTheirChoice, SAVE, tagOf, WITH_CARD } from "./saved-cards";
+import { askTogether, errorForLog, isUnclear, RETRIES, stripeFor } from "./stripe";
 import { refusalOf } from "./switching";
 
 /**
@@ -32,20 +33,14 @@ export async function startCardChange(
     const stripe = stripeFor(env, RETRIES);
     // A page that couldn't tell what they owe said that nothing would be charged, so then no bill goes with it.
     const unread = o.owed === billsShown(null);
-    const billsOf = async (subscription: string | null) => (unread || !subscription ? [] : openBills(stripe, subscription));
-    const [syncing, listing] = await askTogether(syncCustomer(env, customer, RETRIES), billsOf(stored.stripeSubscriptionId));
-    const synced = await syncing;
-    // Without a membership, there's nothing for a card to pay for.
-    if (!synced || !isLive(synced.billing.status)) return { problem: "failed" };
-    const { stripeSubscriptionId: subscription, currency } = synced.billing;
-    // Stripe may have just named another subscription than the one that was saved.
-    const open = await (subscription === stored.stripeSubscriptionId ? listing : billsOf(subscription));
-    const bills = open.map((b) => ({ id: b.id, amount: b.amount_due }));
+    const now = await whatTheyOwe(env, stripe, stored, !unread);
+    if (!now) return { problem: "failed" };
+    const { bills, currency } = now;
     if (!unread && o.owed !== billsShown(bills)) return { problem: "changed" };
 
     const session = await stripe.checkout.sessions.create({
       mode: "setup", customer, client_reference_id: user.id, currency: currency ?? undefined,
-      ...(bills.length > 0 && { metadata: Object.fromEntries(bills.map((b) => [b.id, b.amount])) }),
+      ...(bills.length > 0 && { metadata: amountsOf(bills) }),
       // The same choices as when they subscribed.
       billing_address_collection: "auto", customer_update: { address: "auto", name: "auto" },
       ...waysToPay(o.inPage),
@@ -62,6 +57,28 @@ export async function startCardChange(
     logFor(customer, "The card form couldn't be opened", error);
   }
   return { problem: "failed" };
+}
+
+type OpenBill = { id: string; amount: number };
+const amountsOf = (bills: OpenBill[]) => Object.fromEntries(bills.map((b) => [b.id, String(b.amount)]));
+
+/**
+ * Their live subscription as Stripe has it now, with its open bills unless those aren't to be read. Null without one,
+ * because then there's nothing for a card to pay for.
+ */
+async function whatTheyOwe(
+  env: Env, stripe: Stripe, stored: Billing, readBills = true,
+): Promise<{ subscription: string; currency: string | null; bills: OpenBill[]; /** The ID of its own card, if it has one. */ cardId: string | null } | null> {
+  const billsOf = async (id: string | null) => (readBills && id ? openBills(stripe, id) : []);
+  const [syncing, listing] = await askTogether(syncCustomer(env, stored.stripeCustomerId, RETRIES), billsOf(stored.stripeSubscriptionId));
+  const synced = await syncing, subscription = synced?.billing.stripeSubscriptionId;
+  if (!subscription || !isLive(synced.billing.status)) return null;
+  // Stripe may have just named another subscription than the one that was saved.
+  const open = await (subscription === stored.stripeSubscriptionId ? listing : billsOf(subscription));
+  return {
+    subscription, currency: synced.billing.currency, bills: open.map((b) => ({ id: b.id, amount: b.amount_due })),
+    cardId: synced.subscriptions.find((s) => s.id === subscription)?.cardId ?? null,
+  };
 }
 
 /** What can be paid now for a subscription, newest first. */
@@ -84,38 +101,63 @@ async function closeOlder(stripe: Stripe, customer: string, { id, created }: Str
 }
 
 /**
+ * Notes with the session whether they ticked the box to save the card they are about to enter on it. False if that isn't
+ * certain, and then the card mustn't be sent. Stripe only takes this answer itself when someone buys.
+ */
+export async function agreeToSave(env: Env, user: User, sessionId: string, save: boolean): Promise<boolean> {
+  if (!SESSION_ID.test(sessionId)) return false;
+  try {
+    const stripe = stripeFor(env, RETRIES);
+    const [finding, reading] = await askTogether(findSession(stripe, sessionId), getBilling(env, user.id));
+    const session = await finding, stored = await reading;
+    if (!session || !stored || !isTheirs(session, user, stored) || session.mode !== "setup" || session.status !== "open") return false;
+    // Stripe takes out anything that is set to nothing.
+    await stripe.checkout.sessions.update(sessionId, { metadata: { [SAVE]: save ? "1" : "" } });
+    return true;
+  } catch (error) {
+    console.error(`Whether to save the card of ${sessionId} couldn't be noted:`, errorForLog(error));
+    return false;
+  }
+}
+
+/**
  * - done: the card is in use, and nothing was charged. Something may be owed that the page didn't show.
  * - paid: the card is in use, and all that is owed has been paid with it.
  * - partly: the card is in use and has paid something, but not all that is owed.
  * - declined: the card is in use, but couldn't be charged for what is owed.
  * - approve: the same, but their bank wants them to approve the payment, at this address at Stripe.
- * - replaced: they've entered a newer card since, so nothing was done.
+ * - replaced: they've changed to another card since, so nothing was done.
  * - open: there was nothing to do. No card was entered, or the membership has ended.
  * - unknown: it isn't a card page of theirs.
  * - later: something failed, so we can't tell how far it got.
  */
 type CardChanged = "done" | "paid" | "partly" | "declined" | "replaced" | "open" | "unknown" | "later" | { approve: string };
+type PutToUse = Exclude<CardChanged, "replaced" | "unknown">;
 
 /** Puts the card that someone has just entered to use, and pays the bills they were shown with it. Safe to run again. */
 export async function finishCardChange(env: Env, user: User, sessionId: string): Promise<CardChanged> {
   if (!SESSION_ID.test(sessionId)) return "unknown";
   try {
     const stripe = stripeFor(env, RETRIES);
-    const session = await findSession(stripe, sessionId, ["setup_intent"]);
+    const session = await findSession(stripe, sessionId, WITH_CARD);
     const stored = await getBilling(env, user.id);
     if (!session || !stored || !isTheirs(session, user, stored) || session.mode !== "setup") return "unknown";
     if (session.status !== "complete") return "open";
     const customer = stored.stripeCustomerId;
-    if (await hasNewer(stripe, customer, session)) return "replaced";
+    const [correcting, checking] = await askTogether(keepToTheirChoice(stripe, session), hasChosenSince(stripe, customer, session));
+    // The webhook does this too, and is sent again until it works.
+    await correcting.catch((error) => logFor(customer, `Whether to offer the card of ${sessionId} again couldn't be corrected`, error));
+    if (await checking) return "replaced";
 
     const synced = await syncCustomer(env, customer, RETRIES);
     const subscription = synced?.billing.stripeSubscriptionId;
     if (!subscription || !isLive(synced.billing.status)) return "open";
-    const intent = session.setup_intent;
-    const card = intent && typeof intent !== "string" ? intent.payment_method : null;
+    const card = cardFrom(session);
     if (!card) throw new Error("it's complete, but has no card");
 
-    const result = await putToUse(stripe, { customer, subscription, card: idOf(card), shown: session.metadata ?? {} });
+    // The answer about saving the card is beside the bills, and isn't one.
+    const { [SAVE]: _, ...shown } = session.metadata ?? {};
+    const result = await putToUse(stripe, { customer, subscription, card: card.id, shown });
     await syncAfter(env, customer);
     return result;
   } catch (error) {
@@ -124,10 +166,139 @@ export async function finishCardChange(env: Env, user: User, sessionId: string):
   }
 }
 
-/** Whether they have entered a card on a later page. Then this one is from an old link, and its card mustn't come back. */
-async function hasNewer(stripe: Stripe, customer: string, { created }: Stripe.Checkout.Session): Promise<boolean> {
-  const { data } = await stripe.checkout.sessions.list({ customer, status: "complete", limit: 100 });
-  return data.some((other) => other.created > created);
+/**
+ * Where a customer in Stripe says when the newest card page was made that there was when they last chose a saved card. In
+ * Stripe's time, so that no two clocks are compared.
+ */
+const CHOSEN_AFTER = "card_chosen_after";
+
+/**
+ * Whether they have entered a card on a later page, or chosen a saved one since. Then this page is from an old link, and its
+ * card mustn't come back.
+ */
+async function hasChosenSince(stripe: Stripe, customer: string, { created }: Stripe.Checkout.Session): Promise<boolean> {
+  const [{ data }, owner] = await Promise.all([
+    stripe.checkout.sessions.list({ customer, status: "complete", limit: 100 }), stripe.customers.retrieve(customer),
+  ]);
+  return data.some((other) => other.created > created) || (!owner.deleted && created <= Number(owner.metadata[CHOSEN_AFTER] ?? NaN));
+}
+
+const CARD_ID = /^pm_\w{1,250}$/;
+
+/**
+ * Puts a saved card to use, and pays the bills that its button said it would. `owed` is those, as billsShown writes them.
+ * The rest of the results are the same as for a new card:
+ * - changed: they owe something else than the page showed, so they must be asked again.
+ * - unusable: it isn't a card that they've saved, or it has expired.
+ * - failed: nothing was changed.
+ */
+export async function useCard(
+  env: Env, user: User, o: { card: string; owed: string; later: (work: Promise<void>) => void },
+): Promise<PutToUse | "changed" | "unusable" | "failed"> {
+  if (!CARD_ID.test(o.card)) return "unusable";
+  const stripe = stripeFor(env, RETRIES);
+  let customer: string | undefined, subscription: string, bills: OpenBill[];
+  try {
+    const stored = await getBilling(env, user.id);
+    if (!stored) return "unusable";
+    customer = stored.stripeCustomerId;
+    const [asking, reading, listing] = await askTogether(
+      whatTheyOwe(env, stripe, stored), cardsOf(stripe, customer), stripe.checkout.sessions.list({ customer, limit: 100 }),
+    );
+    const now = await asking;
+    if (!now) return "open";
+    ({ subscription, bills } = now);
+    const card = (await reading).find(({ id }) => id === o.card);
+    if (!card || !isSaved(card) || describeCard(card)?.expired !== false) return "unusable";
+    if (o.owed !== billsShown(bills)) {
+      // An earlier press of the same button has done it all.
+      return bills.length === 0 && now.cardId === card.id ? "done" : "changed";
+    }
+
+    // First, because afterwards it could be too late to stop an old link from undoing this.
+    const pages = (await listing).data.filter((s) => s.mode === "setup" && s.status !== "expired");
+    if (pages.length > 0) {
+      await stripe.customers.update(customer, { metadata: { [CHOSEN_AFTER]: Math.max(...pages.map((s) => s.created)) } });
+      // A card entered on one of these would now be ignored.
+      o.later(expireAll(stripe, pages.filter((s) => s.status === "open")).then(() => {}));
+    }
+  } catch (error) {
+    logFor(customer, "The card wasn't changed, because what it depends on couldn't be read or saved", error);
+    return "failed";
+  }
+  try {
+    const result = await putToUse(stripe, { customer, subscription, card: o.card, shown: amountsOf(bills) });
+    await syncAfter(env, customer);
+    return result;
+  } catch (error) {
+    logFor(customer, `Card ${o.card} couldn't be put to use`, error);
+    return "later";
+  }
+}
+
+/**
+ * - removed: it's no longer theirs, and this is what it was called, as tagOf writes it.
+ * - nothing: it isn't a card that they've saved.
+ * - in-use: a subscription is paid with it.
+ * - failed: nothing has changed.
+ * - unknown: something failed, and it can't be told what that did.
+ */
+type CardRemoved = { removed: string } | "nothing" | "in-use" | "failed" | "unknown";
+
+/** Removes a saved card, however often it was entered. Stripe would also remove one that a subscription is paid with. */
+export async function removeCard(env: Env, user: User, id: string): Promise<CardRemoved> {
+  if (!CARD_ID.test(id)) return "nothing";
+  const stripe = stripeFor(env, RETRIES);
+  let customer: string | undefined, card: Stripe.PaymentMethod | undefined, copies: Stripe.PaymentMethod[];
+  try {
+    customer = (await getBilling(env, user.id))?.stripeCustomerId;
+    if (!customer) return "nothing";
+    const [syncing, reading, asking] = await askTogether(
+      syncCustomer(env, customer, RETRIES), cardsOf(stripe, customer), stripe.customers.retrieve(customer),
+    );
+    const synced = await syncing, cards = await reading, owner = await asking;
+    if (!synced || owner.deleted) return "nothing";
+    card = cards.find((c) => c.id === id);
+    if (!card) return await wasRemoved(stripe, id);
+    copies = cards.filter((c) => isSameCard(c, card!));
+    const { default_payment_method: usual } = owner.invoice_settings;
+    // Each is paid with its own card, or else the customer's.
+    const used = synced.subscriptions.map((s) => s.cardId ?? (usual && idOf(usual)));
+    if (copies.some((c) => used.includes(c.id))) return "in-use";
+    if (!isSaved(card)) return "nothing";
+  } catch (error) {
+    logFor(customer, `Card ${id} wasn't removed, because what it depends on couldn't be read`, error);
+    return "failed";
+  }
+  const results = await Promise.all(copies.map((c) => detach(stripe, customer!, c.id)));
+  if (results.every((result) => result === "gone")) return { removed: tagFor(card) };
+  return results.every((result) => result === "refused") ? "failed" : "unknown";
+}
+
+const tagFor = (card: Stripe.PaymentMethod): string => tagOf(describeCard(card)!);
+
+/** For a card that isn't theirs: whether that's because it has been removed, such as by an earlier press. */
+async function wasRemoved(stripe: Stripe, id: string): Promise<CardRemoved> {
+  try {
+    const card = await stripe.paymentMethods.retrieve(id);
+    return card.card && !card.customer ? { removed: tagFor(card) } : "nothing";
+  } catch (error) {
+    if ((error as Partial<Stripe.errors.StripeError>).statusCode === 404) return "nothing";
+    throw error;
+  }
+}
+
+async function detach(stripe: Stripe, customer: string, id: string): Promise<"gone" | "refused" | "unclear"> {
+  try {
+    await stripe.paymentMethods.detach(id);
+    return "gone";
+  } catch (error) {
+    // Another click may have done it first, or only Stripe's answer was lost.
+    logFor(customer, `Card ${id} couldn't be removed`, error);
+    const now = await stripe.paymentMethods.retrieve(id).catch(() => null);
+    if (now && !now.customer) return "gone";
+    return now && !isUnclear(error) ? "refused" : "unclear";
+  }
 }
 
 async function putToUse(
@@ -135,7 +306,7 @@ async function putToUse(
   { customer, subscription, card, shown }: {
     customer: string; subscription: string; card: string; /** The amounts of the bills they were shown, by ID. */ shown: Stripe.Metadata;
   },
-): Promise<CardChanged> {
+): Promise<PutToUse> {
   try {
     await stripe.subscriptions.update(subscription, { default_payment_method: card });
   } catch (error) {
@@ -160,7 +331,7 @@ async function putToUse(
   if (!isLive(status)) return "open";
   // Nothing that they weren't shown, and nothing that now costs more. Written so that no amount at all also fails.
   const agreed = bills.filter((bill) => bill.amount_due <= Number(shown[bill.id] ?? NaN));
-  let paid = false, stopped: CardChanged | null = null;
+  let paid = false, stopped: PutToUse | null = null;
   // Newest first, because that's the one that puts the subscription right.
   for (const bill of agreed) {
     const result = await payBill(stripe, customer, bill, card);

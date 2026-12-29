@@ -25,8 +25,8 @@ flowchart TD
     M --> A["/account"]
     A --> X["Cancel or keep<br/>(diagram 6)"]
     A --> Y["Switch plan<br/>(diagram 7)"]
-    A --> Z["Change card<br/>(diagram 8)"]
-    A --> R["Card and receipts"]
+    A --> Z["Add, use or remove a card<br/>(diagrams 8 and 9)"]
+    A --> R["Cards and receipts"]
     ST["Stripe: renewals, failed payments,<br/>changes"] -- "webhook (diagram 4)" --> M
 
     classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
@@ -69,14 +69,16 @@ flowchart TD
 In code: `public/pay.js`. Stripe provides the card fields, and Llama provides the button and all the wording.
 
 - **Card comes first.** Link, Apple Pay and Google Pay are separate buttons below it, shown only where they work. Nobody's card is saved to Link unless they choose Link.
-- **It opens in about 2 seconds** when buying and 1.3 when changing card (it was nearly 3, and 2.3). Llama starts as soon as someone reaches the button.
+- **Saved cards are listed first,** with the newest chosen, then "Use a new card". A saved card can be used before the card fields have loaded. If they fail to load, the pop-up still gives way to Stripe's own page, which lists saved cards itself.
+- **A new card is only saved if they tick the box.** It's never ticked for them, and says nothing about Link, Apple Pay or Google Pay.
+- **It opens in about 2 seconds** when buying and 1.3 when adding a card (it was nearly 3, and 2.3). Llama starts as soon as someone reaches the button.
 - **If the form has expired,** it says "This form has expired. Close it and start again." This happens if another tab opened a newer one, or it was left for a day.
 
 ```mermaid
 flowchart TD
     O["Pop-up opens with the price<br/>and an outline of the form"] --> T{"Card fields loaded<br/>within 15 seconds?"}
     T -- No --> H["Close it for good, then use<br/>Stripe's own payment page"]
-    T -- Yes --> D["They enter a card"]
+    T -- Yes --> D["They enter a card, or keep<br/>a saved one chosen"]
     D --> CL{"Closed first?"}
     CL -- Yes --> N["Nothing happens, choices kept.<br/>A late payment signal is ignored"]
     CL -- No --> PAY["Start trial or pay"]
@@ -124,12 +126,13 @@ flowchart TD
     G5 -- Yes --> KP["Keep the newer answer"]
     G5 -- No --> SV["Save status, plan, price and dates"]
     CH --> OB["Void any open bill of a<br/>subscription that has ended"]
+    G4 -- "Yes, and a card<br/>was added" --> LC["Don't offer that card again,<br/>unless they ticked the box"]
 
     U["Welcome, Account and<br/>membership changes"] --> SY
 
     classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
     classDef stop fill:#fbd9d9,stroke:#a11,color:#111
-    class E,G1,G2,G3,SY,G4,CH,G5,KP,SV,U,OB built
+    class E,G1,G2,G3,SY,G4,CH,G5,KP,SV,U,OB,LC built
     class E503,E400,E200,E500 stop
 ```
 
@@ -235,7 +238,7 @@ flowchart TD
 
 Two tabs switching at the same moment can't charge twice: in the sandbox, the second bill was zero.
 
-## 8. A failed payment, and changing card
+## 8. A failed payment, and changing to another card
 
 ```mermaid
 flowchart TD
@@ -244,14 +247,17 @@ flowchart TD
     P -- "Retries run out" --> E["Subscription ends, back to Free.<br/>The bill can't be paid any more"]
     A --> C1["Cancel: ends today,<br/>the card isn't tried again"]
     A --> C2["Approve or pay this bill:<br/>Stripe's page for that one bill"]
-    A --> C3["Change card"]
-    N["Any member: Change card"] --> C3
+    A --> C3["Add a new card,<br/>or Use this card"]
+    N["Any member"] --> C3
     C3 --> Q0{"Is the amount owed still<br/>what the page showed?"}
     Q0 -- No --> X["Show the new amount,<br/>charge nothing"]
-    Q0 -- Yes --> FM["Card form in a pop-up. Older open<br/>card pages are closed"]
-    FM --> Q1{"Is it theirs, finished, and<br/>the newest card they entered?"}
+    Q0 -- "Yes, a new card" --> FM["Card form in a pop-up. Older open<br/>card pages are closed"]
+    Q0 -- "Yes, a saved card" --> QS{"Is it theirs, saved,<br/>and not expired?"}
+    QS -- No --> OLD
+    QS -- Yes --> SV
+    FM --> Q1{"Is it theirs, finished, and<br/>the last card they chose?"}
     Q1 -- No --> OLD["Nothing changes. An old link<br/>can't bring back an old card"]
-    Q1 -- Yes --> SV["New card saved for the membership<br/>and any switch that's waiting"]
+    Q1 -- Yes --> SV["That card is used for the membership<br/>and any switch that's waiting"]
     SV --> Q{"Was a bill shown?"}
     Q -- No --> S1["Nothing charged"]
     Q -- Yes --> PAY["Pay only that bill,<br/>never more than was shown"]
@@ -263,13 +269,40 @@ flowchart TD
 
     classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
     classDef stop fill:#fbd9d9,stroke:#a11,color:#111
-    class F,P,A,N,C1,C2,C3,Q0,FM,Q1,SV,Q,S1,PAY,OK,E built
+    class F,P,A,N,C1,C2,C3,Q0,QS,FM,Q1,SV,Q,S1,PAY,OK,E built
     class X,OLD,D,PT stop
 ```
 
-In code: `src/card.ts`. The button names the amount: "Save card and pay A$12". Stripe's page for one bill is the only time a member leaves Llama. It has no link back, so they return by themselves.
+In code: `src/card.ts`. The button names the amount: "Add this card and pay A$12", or "Use this card and pay A$12". Stripe's page for one bill is the only time a member leaves Llama. It has no link back, so they return by themselves.
 
-## 9. Emails
+## 9. Saved cards
+
+In code: `src/saved-cards.ts` reads them, and `src/card.ts` changes them. Stripe keeps the cards, and whether each may be offered again. Llama stores neither.
+
+```mermaid
+flowchart TD
+    B["Buying: a new card is entered"] --> T1{"Box ticked?"}
+    T1 -- "The answer goes to Stripe<br/>with the payment" --> K["Stripe keeps the card and the answer"]
+    AD["Account: Add a new card"] --> T2{"Box ticked?"}
+    T2 -- Yes --> NT["Llama notes it with<br/>the session first"]
+    NT -- "Can't confirm it" --> ST["Nothing is sent. Try again,<br/>or untick the box"]
+    NT -- Noted --> K2["Stripe marks every card added<br/>here as one to offer again"]
+    T2 -- No --> K2
+    K2 --> FX["Llama takes that back unless the box was ticked:<br/>when they return, and from the webhook"]
+    K --> L["Offered again in the pop-up<br/>and on Account, only if ticked"]
+    FX --> L
+    L --> RM["Remove"]
+    RM --> Q{"Is a live subscription<br/>paid with it?"}
+    Q -- Yes --> NO["Refused. Use another card first"]
+    Q -- No --> GO["Every copy of it is removed"]
+
+    classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
+    classDef stop fill:#fbd9d9,stroke:#a11,color:#111
+    class B,T1,K,AD,T2,NT,K2,FX,L,RM,Q,GO built
+    class ST,NO stop
+```
+
+## 10. Emails
 
 Every 10 minutes, Llama looks for people who need one, a few at a time.
 
@@ -281,7 +314,7 @@ Every 10 minutes, Llama looks for people who need one, a few at a time.
 
 The amount is Stripe's own figure for the next charge, so credit and a waiting switch are right. Each email goes out once. Test sites only show them. On your computer, **See the emails** in the dark bar shows them all.
 
-## 10. Edge cases at a glance
+## 11. Edge cases at a glance
 
 **Closing new sales:** set `PREMIUM_SALES` to `"closed"` in `wrangler.jsonc` and publish. New people see "Premium isn't open to new members right now." Members keep Premium, their account and Stripe's updates. Never remove the Stripe keys instead: members would lose their Account page and any way to cancel, while Stripe kept charging them.
 
@@ -307,8 +340,12 @@ The amount is Stripe's own figure for the next charge, so credit and a waiting s
 | Switch costs a cent more than shown | Asks again before charging | Built |
 | Cancel and a switch to monthly pressed together | The cancel wins | Built |
 | Cancel and a switch to yearly at the same instant | They could pay for a year that's also set to end | Known limit |
-| A new bill appears while changing card | Isn't charged, and the new amount is shown | Built |
-| Old card-change link reopened | The newer card stays | Built |
+| A new bill appears while adding a card | Isn't charged, and the new amount is shown | Built |
+| Old link from adding a card reopened | The card they chose since stays, new or saved | Built |
+| Card added, then the browser is closed before coming back | The card isn't used, and Stripe's update stops it from being offered again unless they ticked the box | Built |
+| Removing the card in use, or a copy of it | Refused, because Stripe wouldn't | Built |
+| "Use this card" or "Remove" pressed twice | Charged once at most, and both say it worked | Built |
+| Saved cards can't be read when buying | The pop-up opens without them | Built |
 | An older bill is still unpaid when they cancel | Premium ends today, so it can't be charged later. The page says so first | Built |
 | A bill's emailed link is opened after Premium has ended | The bill was voided, so it can't be paid. If someone paid just before that, the owner is told to refund them | Built |
 | The owner sets a later end date in Stripe | Account shows the next payment and the end date, and Cancel still works | Built |
@@ -325,7 +362,7 @@ The amount is Stripe's own figure for the next charge, so credit and a waiting s
 | Live key used on a computer or open test site | Refused | Built |
 | Refund or dispute | Premium stays on | Owner to decide |
 
-## 11. Testing tools, on your computer only
+## 12. Testing tools, on your computer only
 
 - **New customer:** signs in as someone new who has never subscribed.
 - **Past member:** signs in as someone new whose free trial is used and has ended, so they pay straight away.
@@ -336,12 +373,12 @@ The amount is Stripe's own figure for the next charge, so credit and a waiting s
 
 None of these buttons exist on a site online.
 
-## 12. What's left
+## 13. What's left
 
 1. **Finish the review of everything,** then Stop 5: merge, and put it on GitHub.
 2. **Before launch, for the owner to start:** a regular check for lost updates from Stripe, what refunds and disputes do to Premium, separate AI plan limits for free and Premium, and the features that aren't built yet.
 
-## 13. Where things are in the code
+## 14. Where things are in the code
 
 | File | What it does |
 |---|---|
@@ -354,9 +391,10 @@ None of these buttons exist on a site online.
 | `src/emails.ts` | The emails, and the job that sends them |
 | `src/legal.ts` | Terms, privacy and refunds |
 | `docs/setup-guide.md` | How to set everything up |
-| `src/membership.ts` | Cancel, keep, card and receipts |
+| `src/membership.ts` | Cancel, keep, and what Account shows |
 | `src/switching.ts` | Switching plan |
-| `src/card.ts` | Changing card, and paying a bill with the new one |
+| `src/saved-cards.ts` | Which cards are saved, and what each is called |
+| `src/card.ts` | Adding, using and removing cards, and paying a bill with one |
 | `src/premium-pages.tsx`, `src/account-pages.tsx` | The pages people see |
 | `scripts/stripe-setup.ts` | Creates the product and prices in Stripe |
 | `.superpowers/sdd/2026-12-29-premium-subscriptions/progress.md` | Build log: every decision, sandbox fact and leftover (not in git) |

@@ -132,7 +132,7 @@ export const LEGAL: Record<LegalName, LegalPage> = {
       },
       {
         heading: "Your card",
-        text: "You enter your card details in a form that comes from Stripe, so the full number never reaches Llama. If you have Premium, your Account page shows the type of card, its last four digits, when it expires and your receipts. We ask Stripe for these when you open the page, and don't store them.",
+        text: "You enter your card details in a form that comes from Stripe, so the full number never reaches Llama. If you save a card, Stripe keeps it, not Llama, until you remove it on your Account page. Your Account page shows the cards you've saved and, if you have Premium, the one you pay with: the type of card, its last four digits and when it expires. It also shows your receipts. We ask Stripe for these when you open the page, and don't store them.",
       },
       {
         heading: "Stripe, for payments",

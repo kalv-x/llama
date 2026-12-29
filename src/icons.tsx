@@ -51,3 +51,8 @@ export const CardLogo = ({ brand }: { brand: string }) => (
     {LOGOS.get(brand) ?? <><path d="M0 7h48v6H0z" fill="#1b2559" /><path d="M6 20h12M6 25h7" stroke="#8a92ab" stroke-width="2" /></>}
   </svg>
 );
+
+/** Every logo, for public/pay.js to copy beside a saved card. The one with no brand is for any other card. */
+export const CardLogos = () => (
+  <>{["", ...LOGOS.keys()].map((brand) => <template data-pay-logo={brand}><CardLogo brand={brand} /></template>)}</>
+);

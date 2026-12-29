@@ -15,7 +15,7 @@ A trip planner. People sign in with their email, say where they're going and whe
 | Directions in Google Maps | Premium | Yes |
 | Optimised routes, offline trips | Premium | Placeholder |
 | Buying Premium in Australia, New Zealand or Singapore, by the month or year | | Yes |
-| Account page: switch plan, cancel, change card, receipts | | Yes |
+| Account page: switch plan, cancel, cards, receipts | | Yes |
 | Emails when Premium starts, before a trial ends and before a yearly renewal | | Yes |
 | Terms, privacy and refund pages | | Placeholder text |
 
@@ -50,7 +50,7 @@ Answer yes if it asks to update the local database, then open http://localhost:8
 - `src/premium.ts`: who has Premium, and what it unlocks
 - `src/checkout.ts`, `public/pay.js`: buying Premium, and the payment pop-up
 - `src/billing.ts`, `src/webhook.ts`: staying in step with Stripe
-- `src/membership.ts`, `src/switching.ts`, `src/card.ts`: cancelling, switching plan and changing card
+- `src/membership.ts`, `src/switching.ts`, `src/card.ts`, `src/saved-cards.ts`: cancelling, switching plan, and adding, using and removing cards
 - `src/stripe.ts`: which Stripe keys may be used, and when Premium is on sale
 - `src/emails.ts`: the emails, and the job that sends them. `src/dev-emails.tsx` shows them all on your own computer
 - `src/legal.ts`: the terms, privacy policy and refund policy

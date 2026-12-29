@@ -8,7 +8,7 @@ import {
 } from "./config";
 import { money, PLAN_NAMES, priceOf, saving } from "./countries";
 import { localDate } from "./dates";
-import { MapPin, NewPlan, Phone, Route } from "./icons";
+import { CardLogos, MapPin, NewPlan, Phone, Route } from "./icons";
 import { FeaturePitch, FreePlan, Layout, PremiumList, Problem, SignOut, type Site } from "./pages";
 import { type Feature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
 import type { Trip } from "./trips";
@@ -157,6 +157,25 @@ const PayOutline = () => (
 );
 
 /**
+ * The saved cards to choose from, which public/pay.js adds before "Use a new card". Hidden unless there are any. Whatever is
+ * in a template isn't on the page until it's copied.
+ */
+const CardChoice = () => (
+  <fieldset class="pay-pick" data-pay-pick hidden>
+    <legend class="unseen">Choose a card</legend>
+    <label data-pay-last><input type="radio" name="pay-card" autocomplete="off" data-pay-new />Use a new card</label>
+    <template data-pay-saved>
+      <label>
+        <input type="radio" name="pay-card" autocomplete="off" />
+        <span class="pay-name"></span>
+        <small><span class="unseen">Expires </span><span class="pay-expires"></span></small>
+      </label>
+    </template>
+    <CardLogos />
+  </fieldset>
+);
+
+/**
  * Llama's payment form, around the card fields and other buttons that Stripe puts in it. It stays hidden without
  * public/pay.js, which opens it for any form that has data-pay.
  */
@@ -170,12 +189,16 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, b
   or?: string;
   /** For when Stripe doesn't say what went wrong. */
   problem: string; children?: Child;
-  /** Whether this is to buy something, which has terms. */
+  /** Whether this is to buy something, which has terms and can be paid with a saved card. If not, it adds a card. */
   buying?: boolean;
 }) => (
   <div
     class="pay" data-pay-popup data-key={stripeKey} hidden
     data-pay-expired="This form has expired. Close it and start again."
+    // Stripe only takes the answer about saving a card itself when someone buys. Otherwise it's sent to Llama first.
+    data-pay-agree={buying ? undefined : "/account/card/agree"}
+    data-pay-unsaved={buying ? undefined : "We couldn't save that choice. Try again, or untick the box."}
+    data-pay-still-saved={buying ? undefined : "We couldn't save that choice. Try again, or close this and start over."}
   >
     <div class="pay-panel" role="dialog" aria-modal="true" aria-labelledby="pay-title" tabindex={-1}>
       <div class="pay-top">
@@ -185,10 +208,17 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, b
       {children}
       <p class="unseen" role="status" data-pay-loading>Loading</p>
       <p class="unseen" role="status" data-pay-status></p>
+      {buying && <CardChoice />}
       <div class="pay-body">
         <PayOutline />
         <div class="pay-form pay-waiting" data-pay-form>
-          <div data-pay-card></div>
+          <div class="pay-fields" data-pay-fields>
+            <div data-pay-card></div>
+            <label class="pay-save">
+              <input type="checkbox" autocomplete="off" data-pay-save />
+              Save this card to my account, so I can use it again
+            </label>
+          </div>
           <p class="problem" role="alert" data-pay-problem hidden>{problem}</p>
           <button type="button" class="button" data-pay-confirm data-pay-busy={busy}>{button}</button>
           {buying && <TermsLinks newTab />}

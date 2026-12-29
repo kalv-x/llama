@@ -170,7 +170,7 @@ A **sandbox** is a practice copy of Stripe. Cards are pretend and no money moves
 
    **To see one payment after another,** press **Paying member**, then **Skip to the next payment** a few times. Each one adds a receipt to the Account page.
 
-   **To see a failed payment,** press **Paying member**. On the Account page, click **Change card** and enter `4000 0000 0000 0341`, any future date and any security code. That card saves, but can't be charged. Then press **Skip to the next payment**. The Account page says what's owed. If you skip again before paying it, Premium ends, because Stripe has given up by then.
+   **To see a failed payment,** press **Paying member**. On the Account page, click **Add a new card** and enter `4000 0000 0000 0341`, any future date and any security code. That card saves, but can't be charged. Then press **Skip to the next payment**. The Account page says what's owed. If you skip again before paying it, Premium ends, because Stripe has given up by then.
 
    After a skip, if a switch of plan is declined or undone, skip again before you try it again.
 
@@ -621,7 +621,7 @@ Your real account has its own keys, settings and prices. Nothing carries over fr
 
 ## 6. Day to day
 
-Members can switch plan, cancel, change card and see receipts by themselves on their Account page. For the rest, use the Stripe Dashboard. Check first that you're in your real account. Llama hears about changes within seconds.
+Members can switch plan, cancel, change or remove cards and see receipts by themselves on their Account page. For the rest, use the Stripe Dashboard. Check first that you're in your real account. Llama hears about changes within seconds.
 
 ### Find a customer
 

@@ -4,6 +4,7 @@ import { type Billing, getBilling, givesPremium, isEnding, isLive, isOwed, type 
 import { DAY, type Env, type PlanName } from "./config";
 import { PLAN_NAMES } from "./countries";
 import { type PremiumState, premiumState } from "./premium";
+import { cardsOf, describeCard, savedAmong, type SavedCard, tagOf } from "./saved-cards";
 import { errorForLog, isUnclear, RETRIES, stripeFor } from "./stripe";
 
 /** How long the Account page waits for Stripe, in milliseconds. */
@@ -281,6 +282,7 @@ const CHANGE_RESULTS = [
   "declined", "approve", "set-to-end",
   "kept-plan", "not-kept-plan", "keep-plan-unknown",
   "card-changed", "card-paid", "card-partly-paid", "card-declined", "card-unknown", "card-not-opened", "card-replaced", "card-amount-changed",
+  "card-not-changed", "card-unusable", "card-removed", "card-in-use", "card-not-removed", "card-removal-unknown",
 ] as const;
 export type ChangeResult = (typeof CHANGE_RESULTS)[number];
 export const isChangeResult = (value: string | undefined): value is ChangeResult =>
@@ -288,10 +290,10 @@ export const isChangeResult = (value: string | undefined): value is ChangeResult
 
 /**
  * What the page can say about it. "still-on" is a cancellation that turned out not to have worked, and "card-owing" is a
- * new card while something is still owed. The last two are for when a card wasn't changed because what they owe had, and
- * there's no amount on the page: nothing is owed any more, or it can't be read.
+ * new card while something is still owed. "card-nothing-owed" is for when a card wasn't changed because what they owe had,
+ * and now it's nothing. If it can't be read, that's "card-not-changed".
  */
-export type Said = ChangeResult | "still-on" | "card-owing" | "card-nothing-owed" | "card-not-changed";
+export type Said = ChangeResult | "still-on" | "card-owing" | "card-nothing-owed";
 
 /**
  * What the Account page should say about a change, if anything, and whether the row can be shown beside it. The address
@@ -299,9 +301,10 @@ export type Said = ChangeResult | "still-on" | "card-owing" | "card-nothing-owed
  * change, and then it's hidden rather than saying the opposite.
  */
 export function sayChange(
-  result: ChangeResult, { billing, live }: Latest, details?: MembershipDetails | null,
+  result: ChangeResult, { billing, live }: Latest, details?: MembershipDetails | null, /** The card it was about, as tagOf writes it. */ card?: string,
 ): { say: Said | null; showRow: boolean } {
   const { kind } = premiumState(billing);
+  if (isRemoval(result)) return { say: sayRemoval(result, kind, details, card), showRow: true };
   if (result.startsWith("card-")) return sayCard(result, kind, live !== null, details);
   const rowCancelled = kind === "ending" || billing?.status === "canceled";
   const rowKept = kind !== "offer" && !isEnding(billing!);
@@ -351,6 +354,17 @@ export const chargesAreOver = ({ live }: Latest, details: MembershipDetails | nu
   (live?.length === 0 || (live && details ? live.every((s) => s.ending && !details.owing.has(s.id))
     : justCancelled && !details?.owing.size));
 
+const REMOVALS = ["card-removed", "card-in-use", "card-not-removed", "card-removal-unknown"] as const;
+type Removal = (typeof REMOVALS)[number];
+const isRemoval = (result: ChangeResult): result is Removal => (REMOVALS as readonly string[]).includes(result);
+
+/** The same, about removing a saved card, which people without a membership can do too. */
+function sayRemoval(result: Removal, kind: PremiumState["kind"], details: MembershipDetails | null | undefined, card?: string): Removal | null {
+  // They may have added it again since.
+  if (result === "card-removed" && [details?.card, ...details?.saved ?? []].some((c) => c && tagOf(c) === card)) return null;
+  return result === "card-in-use" && kind === "offer" ? null : result;
+}
+
 /**
  * The same, about a change of card. Whether anything is still owed goes by all the open bills. The state doesn't tell:
  * Stripe calls a subscription active once its latest bill is paid, even if an older one isn't.
@@ -378,15 +392,11 @@ function sayCard(
 
 const MOST_RECEIPTS = 12;
 
-/**
- * What a subscription is paid with. `brand` is Stripe's word for it and `name` is what people call it, or "Card" if Llama
- * doesn't know it. `expires` is like "12/30". Link has no digits or date.
- */
-export type Card = { brand: string; name: string; last4: string | null; expires: string | null };
-
 export type MembershipDetails = {
-  /** Null if there is none to show. */
-  card: Card | null;
+  /** The one they pay with, saved or not. Null if there is none to show. */
+  card: SavedCard | null;
+  /** The others that they've saved, newest first. */
+  saved: SavedCard[];
   receipts: { date: number; /** Such as "Yearly plan". */ what: string; amount: number; currency: string; url: string }[];
   /** What Stripe will add to the next bill it makes. Below zero, it's credit that comes off it. Null if that isn't known. */
   balance: number | null;
@@ -411,7 +421,7 @@ type OpenBill = { id: string; amount: number; date: number; url: string | null }
 export const billsShown = (bills: Pick<OpenBill, "id" | "amount">[] | null): string =>
   (bills ? bills.map(({ id, amount }) => `${id}.${amount}`).sort().join() : "unknown");
 
-/** The card they pay with and their latest payments, as Stripe has them now. Null if Stripe can't say, or is too slow. */
+/** The card they pay with, the others they've saved and their latest payments, as Stripe has them now. Null if Stripe can't say, or is too slow. */
 export async function membershipDetails(env: Env, billing: Billing, limit: Limit = startLimit()): Promise<MembershipDetails | null> {
   try {
     return await limit(() => readDetails(stripeFor(env, RETRIES), billing));
@@ -424,9 +434,11 @@ export async function membershipDetails(env: Env, billing: Billing, limit: Limit
 async function readDetails(
   stripe: Stripe, { stripeCustomerId: customer, stripeSubscriptionId: subscription, status, currency }: Billing,
 ): Promise<MembershipDetails> {
-  const [{ card, balance, paymentsPaused }, invoices] = await Promise.all([
+  const [{ method, balance, paymentsPaused }, cards, invoices] = await Promise.all([
     // Without a subscription, no card is going to be charged.
-    subscription && isLive(status) ? readPayment(stripe, subscription, currency) : { card: null, balance: null, paymentsPaused: false },
+    subscription && isLive(status) ? readPayment(stripe, subscription, currency) : { method: null, balance: null, paymentsPaused: false },
+    // People who have left can still remove theirs.
+    cardsOf(stripe, customer),
     // By customer, so that people who have left keep theirs. All of them, because any could still be unpaid.
     invoicesOf(stripe, customer),
   ]);
@@ -452,7 +464,7 @@ async function readDetails(
     };
   });
   return {
-    card, paymentsPaused, billDue: due.length > 0, owing: owingIn(invoices), dueNow, owed, receipts: receipts.sort((a, b) => b.date - a.date).slice(0, MOST_RECEIPTS),
+    card: method && describeCard(method), saved: savedAmong(cards, method), paymentsPaused, billDue: due.length > 0, owing: owingIn(invoices), dueNow, owed, receipts: receipts.sort((a, b) => b.date - a.date).slice(0, MOST_RECEIPTS),
     // Stripe only takes it off a draft once that is finished, so what will be left for the next bill isn't known yet.
     balance: drafts.some((invoice) => invoice.total > 0) ? null : balance,
   };
@@ -475,35 +487,19 @@ export function isStripeLink(link: string | null | undefined): link is string {
   return protocol === "https:" && (hostname === "stripe.com" || hostname.endsWith(".stripe.com"));
 }
 
-const BRANDS: Record<string, string> = {
-  amex: "American Express", cartes_bancaires: "Cartes Bancaires", diners: "Diners Club", discover: "Discover",
-  eftpos_au: "eftpos", jcb: "JCB", mastercard: "Mastercard", unionpay: "UnionPay", visa: "Visa",
-};
-
 /** What a subscription is paid with, which is its own card or else the customer's, the customer's balance in its currency, and whether it's paused. */
 async function readPayment(
   stripe: Stripe, id: string, currency: string | null,
-): Promise<Pick<MembershipDetails, "card" | "balance" | "paymentsPaused">> {
+): Promise<Pick<MembershipDetails, "balance" | "paymentsPaused"> & { method: Stripe.PaymentMethod | null }> {
   const { default_payment_method: own, customer, pause_collection: paused } = await stripe.subscriptions.retrieve(id, {
     expand: ["default_payment_method", "customer.invoice_settings.default_payment_method"],
   });
   const known = typeof customer === "string" || customer.deleted ? null : customer;
+  const method = own ?? known?.invoice_settings.default_payment_method ?? null;
   return {
-    card: describeCard(own ?? known?.invoice_settings.default_payment_method ?? null),
+    // Both were asked for in full, so an ID alone would mean that something is wrong.
+    method: typeof method === "string" ? null : method,
     balance: known && known.currency === currency ? known.balance : null,
     paymentsPaused: paused !== null,
-  };
-}
-
-function describeCard(method: string | Stripe.PaymentMethod | null): Card | null {
-  // Both were asked for in full, so an ID alone would mean that something is wrong.
-  if (!method || typeof method === "string") return null;
-  const { type, card } = method;
-  if (type === "link" || card?.brand === "link") return { brand: "link", name: "Link", last4: null, expires: null };
-  if (!card) return null;
-  const { brand, last4, exp_month: month, exp_year: year } = card;
-  return {
-    brand, name: Object.hasOwn(BRANDS, brand) ? BRANDS[brand] : "Card", last4,
-    expires: `${String(month).padStart(2, "0")}/${String(year).slice(-2)}`,
   };
 }

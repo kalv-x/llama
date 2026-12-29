@@ -22,10 +22,10 @@ const orLine = (html: string) => popupOf(html).match(/<p class="pay-or">([^<]*)<
 const busy = (html: string) => popupOf(html).match(/data-pay-busy="([^"]*)"/)?.[1];
 /** The button, and what its form says was shown. It only stands out when a payment has failed. */
 const button = ({ owed = "", quiet = true, popup = true } = {}) => `${FORM}${popup ? ' data-pay="true"' : ""}><input type="hidden" name="owed" value="${owed}"/>`
-  + `<button class="${quiet ? "button pale" : "button"}">Change card</button></form>`;
+  + `<button class="${quiet ? "button pale" : "button"}">Add a new card</button></form>`;
 const OWING = "Card changed, but a payment is still due.";
 const PARTLY = "Card changed and a payment made, but another is still due.";
-const REPLACED = "You've added a newer card since then, so nothing has changed.";
+const REPLACED = "You've changed your card since then, so we left it as it is.";
 const AMOUNT_CHANGED = "What you owe has changed. Check it below, then change your card.";
 const NOTHING_OWED = "You don't owe anything now, so your card wasn't changed.";
 const NOT_CHANGED = "Your card wasn't changed. Try again in a minute.";
@@ -113,7 +113,8 @@ async function finish(path: string, o: Partial<Env> = {}) {
 
 const cardsInUse = (subscription: Record<string, any>) =>
   [subscription.default_payment_method, customer().invoice_settings.default_payment_method];
-const writes = () => stripe.calls.filter((c) => c.method !== "GET");
+/** What was changed, apart from whether a card may be offered again. That's in saved-cards.test.ts. */
+const writes = () => stripe.calls.filter((c) => c.method !== "GET" && !/^\/v1\/payment_methods\/\w+$/.test(c.path));
 const changes = () => writes().map((c) => `${c.path.replace("/v1/", "")} ${decodeURIComponent(String(c.params))}`);
 const payments = () => writes().filter((c) => c.path.endsWith("/pay"));
 
@@ -157,7 +158,7 @@ describe("starting", () => {
     expect(stripe.sessions).toEqual([]);
     const page = await visit(back);
     expect(page.text).toContain("Premium ended on 29 December");
-    expect(page.main).not.toMatch(/role="(status|alert)"|Change card/);
+    expect(page.main).not.toMatch(/role="(status|alert)"|Add a new card/);
   });
 
   it.each([LIST, SESSIONS])("says so if %s fails", async (path) => {
@@ -428,7 +429,7 @@ describe("what the page showed is all that is paid", () => {
   it("charges nothing for a bill that failed while they entered their card", async () => {
     const subscription = await member(), page = await visit("/account");
     expect(page.hidden(FORM)).toEqual({ owed: "" });
-    expect(payButton(page.html)).toBe("Save card");
+    expect(payButton(page.html)).toBe("Add and use this card");
     const { card, path } = await enter();
     subscription.status = "past_due";
     const bill = openBill(subscription);
@@ -526,7 +527,7 @@ describe("what the page showed is all that is paid", () => {
     const page = await visit("/account");
     expect(page.text).toContain(FAILED_UNREAD);
     expect(popupOf(page.html)).toContain("<p>This only changes your card. It doesn't take a payment.</p>");
-    expect([payButton(page.html), orLine(page.html)]).toEqual(["Save card", "or"]);
+    expect([payButton(page.html), orLine(page.html)]).toEqual(["Add and use this card", "or"]);
     expect(page.hidden(FORM)).toEqual({ owed: "unknown" });
     const session = await start(page.hidden(FORM));
     expect(session.metadata).toEqual({});
@@ -804,7 +805,7 @@ describe("the Account page", () => {
   ])("offers it once, in a pop-up (%s, %o)", async (status, o) => {
     await member({ status, ...o });
     const { main, html } = await visit("/account");
-    expect(main.split("Change card</button>")).toHaveLength(2);
+    expect(main.split("Add a new card</button>")).toHaveLength(2);
     expect(main).toContain(button({ quiet: !["past_due", "unpaid"].includes(status) }));
     expect(html).toContain('<script src="/pay.js" defer=""></script>');
     const [security, opener] = await policy();
@@ -817,8 +818,8 @@ describe("the Account page", () => {
     const { html } = await visit("/account");
     const popup = popupOf(html);
     expect(popup).toMatch(/^<\/footer><div class="pay" data-pay-popup="true" data-key="pk_test_fake" hidden=""/);
-    expect(popup).toContain('<h2 id="pay-title">Change card</h2>');
-    expect(payButton(html)).toBe("Save card");
+    expect(popup).toContain('<h2 id="pay-title">Add a new card</h2>');
+    expect(payButton(html)).toBe("Add and use this card");
     expect([orLine(html), busy(html)]).toEqual(["or", "Saving…"]);
     // The title and the button say it all.
     expect(popup.split('<p class="unseen"')[0]).not.toContain("<p");
@@ -838,7 +839,7 @@ describe("the Account page", () => {
     const says = (what: string, amount: string, pay: string) => (!failed ? owes(amount) : `You owe ${amount} for ${what}`
       + `${status === "unpaid" ? `, so Premium is off. Change your card to pay ${pay} and get Premium back.` : `. Change your card to pay ${pay} and keep Premium.`}`);
     expect(text).toContain(says("your yearly plan", "A$59", "it"));
-    expect(payButton(html)).toBe("Save card and pay A$59");
+    expect(payButton(html)).toBe("Add this card and pay A$59");
     // Link pays it too.
     expect([orLine(html), busy(html)]).toEqual(["or pay A$59 another way", "Paying…"]);
     expect(popupOf(html)).not.toMatch(/owe/);
@@ -850,7 +851,7 @@ describe("the Account page", () => {
     expect(page.text.split("A$71.50")).toHaveLength(2);
     // The same as the bills that the form sends, which are all that may be charged.
     const sent = page.hidden(FORM).owed.split(",").reduce((sum, each) => sum + Number(each.split(".")[1]), 0);
-    expect([payButton(page.html), orLine(page.html), sent]).toEqual(["Save card and pay A$71.50", "or pay A$71.50 another way", 7150]);
+    expect([payButton(page.html), orLine(page.html), sent]).toEqual(["Add this card and pay A$71.50", "or pay A$71.50 another way", 7150]);
   });
 
   it.each(["active", "past_due"])("leads to every bill that is due, to approve or pay it (%s)", async (status) => {
@@ -893,7 +894,7 @@ describe("the Account page", () => {
       stripe.fail(/^\/v1\//, 500);
       const { text, main } = await visit("/account");
       expect(text).toContain(FAILED_UNREAD);
-      expect(main).toContain("Change card</button>");
+      expect(main).toContain("Add a new card</button>");
       expectLogged("StripeAPIError 500");
     });
 
@@ -929,7 +930,7 @@ describe("the Account page", () => {
     for (const arrange of [() => {}, () => member({ status: "canceled" })]) {
       await arrange();
       const { html } = await visit("/account");
-      expect(html).not.toMatch(/Change card|pay\.js|data-pay|pk_test|js\.stripe\.com/);
+      expect(html).not.toMatch(/Add a new card|pay\.js|data-pay|pk_test|js\.stripe\.com/);
       expect(await policy()).toEqual([usual, "same-origin"]);
     }
   });
@@ -982,7 +983,7 @@ describe("the Account page", () => {
     const { main, text } = await visit(CARD_UNKNOWN);
     expect(text).toContain(UNKNOWN);
     expect(text).toContain("We can't show your membership right now");
-    expect(main).not.toContain("Change card");
+    expect(main).not.toContain("Add a new card");
   });
 });
 

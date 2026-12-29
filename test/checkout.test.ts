@@ -47,7 +47,7 @@ async function choose(form: Record<string, string> = {}, o: Parameters<typeof po
   }
   expect(response.status).toBe(200);
   const answer = await response.json() as Record<string, string>;
-  expect(Object.keys(answer)).toHaveLength(1);
+  expect(Object.keys(answer)).toEqual(answer.redirect ? ["redirect"] : ["clientSecret", "cards"]);
   return answer.clientSecret ?? answer.redirect;
 }
 
@@ -133,6 +133,7 @@ bothWays("starting checkout", () => {
       "adaptive_pricing[enabled]": "false", "subscription_data[trial_period_days]": "7",
       "subscription_data[billing_mode][type]": "flexible", "subscription_data[metadata][user_id]": user.id,
       "customer_update[address]": "auto", "customer_update[name]": "auto",
+      "saved_payment_method_options[payment_method_save]": "enabled", "saved_payment_method_options[allow_redisplay_filters][0]": "always",
       ...(inPage ? {
         "allowed_payment_method_types[1]": "link", ui_mode: "elements", return_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}`,
       } : {
@@ -371,7 +372,8 @@ bothWays("asking Stripe several things at once", () => {
     expect(await click).toBe(wayInto(open()[0]));
     expect(subscriptionChecks()).toBe(2);
     expect(stripe.calls.map((c) => `${c.method} ${c.path}`).sort())
-      .toEqual(["POST /v1/customers", `POST ${SESSIONS}`, ...ASKED, ASKED[0], ASKED[2]].sort());
+      // In the pop-up, their saved cards are asked for beside the first of these. saved-cards.test.ts has the details.
+      .toEqual(["POST /v1/customers", `POST ${SESSIONS}`, ...ASKED, ASKED[0], ASKED[2], ...(inPage ? ["GET /v1/payment_methods"] : [])].sort());
   });
 
   it("asks once more about subscriptions if another page turned up, after closing it", async () => {
@@ -1215,7 +1217,7 @@ describe("asking from the page", () => {
     const response = await ask();
     expect(response.headers.get("content-type")).toContain("application/json");
     expect(response.headers.get("cache-control")).toBe("private, no-store");
-    expect(await response.json()).toEqual({ clientSecret: stripe.sessions[0].client_secret });
+    expect(await response.json()).toEqual({ clientSecret: stripe.sessions[0].client_secret, cards: [] });
   });
 
   it.each(["*/*", "text/html,application/json", "application/json, text/html", "application/json;q=0.9", "text/html"])(
@@ -1372,6 +1374,6 @@ describe("who can use these pages", () => {
 
   it("lets forms lead to Stripe's pages, and nowhere else", async () => {
     const policy = (await get("/")).headers.get("content-security-policy")!;
-    expect(policy.split(/;\s*/)).toContain("form-action 'self' https://checkout.stripe.com");
+    expect(policy.split(/;\s*/)).toContain("form-action 'self' https://checkout.stripe.com https://invoice.stripe.com");
   });
 });

@@ -1,7 +1,9 @@
 import Stripe from "stripe";
 import { type Billing, idOf, isLive, sayPaidTooLate } from "./billing";
+import { findSession } from "./checkout";
 import { COUNTRIES, type Env } from "./config";
 import { syncAndWelcome } from "./emails";
+import { keepToTheirChoice, WITH_CARD } from "./saved-cards";
 import { errorForLog, membersOn, RETRIES, salesProblem, stripeFor } from "./stripe";
 
 /** What the webhook in Stripe must send. */
@@ -66,6 +68,7 @@ export async function handleWebhook(
     const billing = await syncAndWelcome(env, customerId, later);
     if (!billing) console.error(`Webhook ${event.type} ${event.id} is for customer ${customerId}, who isn't here`);
     else if (event.type === "invoice.paid") await notePaidTooLate(env, event.data.object, billing);
+    else if (event.type === "checkout.session.completed" && event.data.object.mode === "setup") await correctCard(env, object.id, billing);
   } catch (error) {
     console.error(`Webhook ${event.type} ${event.id} failed for customer ${customerId}:`,
       errorForLog(error));
@@ -88,6 +91,16 @@ async function notePaidTooLate(env: Env, { id, parent }: Stripe.Invoice, billing
   if (bill.status === "paid" && bill.amount_paid > 0 && paidAt !== null && paidAt >= subscription.ended_at) {
     sayPaidTooLate(billing.stripeCustomerId, bill.id);
   }
+}
+
+/**
+ * Makes sure that a card added on the Account page is only offered again if they agreed. That's also done when they come
+ * back, but they may not. If it fails this throws, so that the event is sent again.
+ */
+async function correctCard(env: Env, sessionId: string, { userId }: Billing): Promise<void> {
+  const stripe = stripeFor(env, RETRIES), session = await findSession(stripe, sessionId, WITH_CARD);
+  // The owner can also collect a card in other ways, and what was agreed there isn't known here.
+  if (session?.client_reference_id === userId) await keepToTheirChoice(stripe, session);
 }
 
 /** Tells the owner about a sale to someone outside the countries Premium is sold in. */

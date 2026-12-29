@@ -6,10 +6,11 @@ import { COUNTRIES, DAY, type PlanName } from "./config";
 import { money, PLAN_NAMES, priceOf, yearlySaving } from "./countries";
 import { localDate, localFullDate, yearAfter } from "./dates";
 import { CardLogo } from "./icons";
-import { billsShown, type Cancelling, cancellingShown, type Card, type Ending, type MembershipDetails, type Said } from "./membership";
+import { billsShown, type Cancelling, cancellingShown, type Ending, type MembershipDetails, type Said } from "./membership";
 import { Layout, Problem, SignOut, type Site } from "./pages";
 import { type PremiumState, premiumState } from "./premium";
 import { PayPopup } from "./premium-pages";
+import { type SavedCard, titleOf } from "./saved-cards";
 import type { SwitchQuote } from "./switching";
 
 const UNKNOWN = "We couldn't check if that went through. Check again in a minute.";
@@ -27,8 +28,8 @@ const switched = (to: PlanName, billing: Billing | null): string =>
 /** Nobody on a trial has been charged before. */
 const notCharged = (billing: Billing | null) => `You won't be charged${billing?.status === "trialing" ? "" : " again"}.`;
 
-/** What to say after someone has tried to change their membership. */
-const CHANGES: Record<Said, { worked: boolean; text: Child | ((billing: Billing | null, chargesOver: boolean) => string) }> = {
+/** What to say after someone has tried to change their membership or their cards. `removed` is what a card that's gone was called. */
+const CHANGES: Record<Said, { worked: boolean; text: Child | ((billing: Billing | null, chargesOver: boolean, removed?: string | null) => string) }> = {
   // While Premium runs on, what is below says that they won't be charged. Either way, only if that's certain.
   cancelled: {
     worked: true,
@@ -62,7 +63,7 @@ const CHANGES: Record<Said, { worked: boolean; text: Child | ((billing: Billing 
   "card-paid": { worked: true, text: "Card changed and payment made." },
   "card-partly-paid": { worked: false, text: "Card changed and a payment made, but another is still due." },
   "card-owing": { worked: true, text: "Card changed, but a payment is still due." },
-  "card-replaced": { worked: true, text: "You've added a newer card since then, so nothing has changed." },
+  "card-replaced": { worked: true, text: "You've changed your card since then, so we left it as it is." },
   "card-amount-changed": { worked: false, text: "What you owe has changed. Check it below, then change your card." },
   "card-nothing-owed": { worked: true, text: "You don't owe anything now, so your card wasn't changed." },
   "card-not-changed": { worked: false, text: "Your card wasn't changed. Try again in a minute." },
@@ -73,12 +74,17 @@ const CHANGES: Record<Said, { worked: boolean; text: Child | ((billing: Billing 
   "card-unknown": {
     worked: false, text: "We couldn't check if that went through. Check your card and plan in a minute, and try again if they're wrong.",
   },
+  "card-unusable": { worked: false, text: "You can't use that card, so nothing has changed." },
+  "card-removed": { worked: true, text: (_billing, _chargesOver, removed) => `${removed} removed.` },
+  "card-in-use": { worked: false, text: "You can't remove the card that pays for Premium. Use another card first." },
+  "card-not-removed": { worked: false, text: FAILED },
+  "card-removal-unknown": { worked: false, text: UNKNOWN },
   "card-not-opened": { worked: false, text: "We couldn't open the card form. Try again in a minute." },
   "still-on": { worked: false, text: "We couldn't cancel Premium. Try again in a minute." },
 };
 
-const Changed = ({ result, billing, chargesOver }: { result: Said; billing: Billing | null; chargesOver: boolean }) => {
-  const { worked, text } = CHANGES[result], said = typeof text === "function" ? text(billing, chargesOver) : text;
+const Changed = ({ result, billing, chargesOver, removed }: { result: Said; billing: Billing | null; chargesOver: boolean; removed?: string | null }) => {
+  const { worked, text } = CHANGES[result], said = typeof text === "function" ? text(billing, chargesOver, removed) : text;
   return worked ? <p class="notice" role="status">{said}</p> : <Problem>{said}</Problem>;
 };
 
@@ -106,11 +112,49 @@ function howToFix({ status, plan }: Billing, details: MembershipDetails | null |
 }
 
 /** public/pay.js opens the pop-up for it, if there is one. If not, it leads to Stripe's own page. */
-const ChangeCard = ({ popup, details, urgent }: { popup: boolean; details: MembershipDetails | null | undefined; urgent?: boolean }) => (
+const AddCard = ({ popup, details, urgent }: { popup: boolean; details: MembershipDetails | null | undefined; urgent?: boolean }) => (
   <form method="post" action="/account/card" data-pay={popup || undefined}>
     <input type="hidden" name="owed" value={billsShown(details ? details.owed?.bills ?? [] : null)} />
-    <button class={urgent ? "button" : "button pale"}>Change card</button>
+    <button class={urgent ? "button" : "button pale"}>Add a new card</button>
   </form>
+);
+
+/** Their cards, the one they pay with first. */
+const Cards = ({ details: { card, saved, owed }, canUse, canRemove }: {
+  details: MembershipDetails; /** Whether there's a membership to pay for. */ canUse: boolean; canRemove: boolean;
+}) => (
+  // Safari forgets that it's a list without its bullets, unless it's told.
+  <ul role="list" class="account-cards">
+    {card && <CardRow card={card}><span class="in-use">In use</span></CardRow>}
+    {saved.map((other) => (
+      <CardRow card={other}>
+        {canRemove && (
+          <form method="post" action="/account/card/remove">
+            <input type="hidden" name="card" value={other.id} />
+            <button class="link">Remove<span class="unseen"> {titleOf(other)}</span></button>
+          </form>
+        )}
+        {canUse && !other.expired && (
+          <form method="post" action="/account/card/use">
+            <input type="hidden" name="card" value={other.id} />
+            <input type="hidden" name="owed" value={billsShown(owed?.bills ?? [])} />
+            {/* The total of those bills, because they're all that may be charged. */}
+            <button class="button pale">
+              Use this card{owed && ` and pay ${money(owed.amount, owed.currency)}`}<span class="unseen">, {titleOf(other)}</span>
+            </button>
+          </form>
+        )}
+      </CardRow>
+    ))}
+  </ul>
+);
+
+const CardRow = ({ card, children }: { card: SavedCard; children?: Child }) => (
+  <li>
+    <CardLogo brand={card.brand} />
+    <p>{titleOf(card)}{card.expires && <>{" "}<span>{card.expired ? "Expired" : "Expires"} {card.expires}</span></>}</p>
+    <div>{children}</div>
+  </li>
 );
 
 /** The way to each open bill at Stripe, to approve it or to pay it with another card. */
@@ -129,12 +173,14 @@ const BillLinks = ({ billing, details }: { billing: Billing; details: Membership
 /** Whether a payment has failed. One that is paused isn't waiting for a payment, so nothing blames one. */
 const hasFailed = (billing: Billing): boolean => premiumState(billing).kind === "failed" && billing.status !== "paused";
 
-export const AccountPage = ({ site, user, billing, details, change, showRow = true, chargesOver = false, selling, popupKey }: {
+export const AccountPage = ({ site, user, billing, details, change, removed, showRow = true, chargesOver = false, selling, popupKey }: {
   site: Site; user: User; billing: Billing | null;
   /** Null if they can't be shown, and undefined if there are none to ask for. */
   details?: MembershipDetails | null;
   /** How something they have just changed went. */
   change?: Said | null;
+  /** What a card that has just been removed was called. */
+  removed?: string | null;
   /** False if the row may be from before that change. */
   showRow?: boolean;
   /** Whether it's known that nothing can charge them any more. */
@@ -146,14 +192,15 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
 }) => {
   const { kind } = premiumState(billing), popup = Boolean(popupKey), owed = details?.owed;
   const member = kind !== "offer", failed = member && hasFailed(billing!);
-  // After a failed payment, the way to change the card is beside what it's for instead of beside the card.
-  const canChange = member && showRow && !failed;
+  const current = member && showRow, cards = details && (details.card || details.saved.length > 0);
+  // After a failed payment, the way to add a card is beside what it's for instead of below the others.
+  const canAdd = current && !failed;
   return (
     <Layout site={site} title="Account | Llama" wide popup={popupKey && (
       <PayPopup
-        stripeKey={popupKey} title="Change card"
+        stripeKey={popupKey} title="Add a new card"
         // The total of the bills that the form sends, because those are all that may be charged.
-        button={owed ? `Save card and pay ${money(owed.amount, owed.currency)}` : "Save card"}
+        button={owed ? `Add this card and pay ${money(owed.amount, owed.currency)}` : "Add and use this card"}
         busy={owed ? "Paying…" : "Saving…"} or={owed ? `or pay ${money(owed.amount, owed.currency)} another way` : undefined}
         problem="Something went wrong while saving your card, so try again, or close this and start over."
       >
@@ -162,7 +209,7 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
     )}>
       <div class="account">
         <div class="account-top"><div><h1>Account</h1><p>{user.email}</p></div><SignOut user={user} /></div>
-        {change && <Changed result={change} billing={billing} chargesOver={chargesOver} />}
+        {change && <Changed result={change} billing={billing} chargesOver={chargesOver} removed={removed} />}
         {!showRow ? (
             // If they've just been told that a change can't be checked, that says when to look again.
             <Highlight title="We can't show your membership right now">{!change?.includes("unknown") && <p>Check again in a minute.</p>}</Highlight>
@@ -170,16 +217,15 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
           : !member ? <NoSubscription billing={billing} selling={selling} />
           : failed ? <FailedPayment billing={billing!} details={details} popup={popup} />
           : <Subscription billing={billing!} kind={kind} details={details} chargesOver={chargesOver} />}
-        {member && (
+        {/* Someone who has left can still remove the cards they saved. */}
+        {(member || details === null || cards) && (
           <section class="account-card">
-            <h2>Payment card</h2>
-            <div>
-              {!details ? <p>We can't show your card right now.</p>
-                : details.card ? <CardInUse card={details.card} /> : <p>There's no card on your account.</p>}
-              {canChange && <ChangeCard popup={popup} details={details} />}
-            </div>
-            {canChange && !details && <p>You can still change it, and you won't be charged when you do.</p>}
-            {canChange && owed && (
+            <h2>Payment cards</h2>
+            {cards ? <Cards details={details} canUse={current} canRemove={showRow} />
+              : <p>{details ? "There's no card on your account." : "We can't show your cards right now."}</p>}
+            {canAdd && <AddCard popup={popup} details={details} />}
+            {canAdd && !details && <p>You can still add a card, and you won't be charged when you do.</p>}
+            {canAdd && owed && (
               <>
                 <p>You owe {money(owed.amount, owed.currency)}. Change your card to pay it.</p>
                 <div class="account-bills"><BillLinks billing={billing!} details={details} /></div>
@@ -212,13 +258,6 @@ const Highlight = ({ title, owing, children }: { title: string; /** Whether a pa
     <h2>{title}</h2>
     {children}
   </section>
-);
-
-const CardInUse = ({ card: { brand, name, last4, expires } }: { card: Card }) => (
-  <>
-    <CardLogo brand={brand} />
-    <p>{last4 === null ? name : `${name} ending in ${last4}`}{expires && <>{" "}<span>Expires {expires}</span></>}</p>
-  </>
 );
 
 const Receipts = ({ receipts, timeZone }: { receipts: MembershipDetails["receipts"]; timeZone: string }) => (
@@ -413,7 +452,7 @@ const FailedPayment = ({ billing, details, popup }: {
 }) => (
   <Highlight owing title={`We couldn't take your payment${details?.owed && details.owed.bills.length > 1 ? "s" : ""}`}>
     <p>{[howToFix(billing, details), dueNow(details)].filter(Boolean).join(" ")}</p>
-    <div class="membership-actions"><ChangeCard urgent popup={popup} details={details} /><BillLinks billing={billing} details={details} /></div>
+    <div class="membership-actions"><AddCard urgent popup={popup} details={details} /><BillLinks billing={billing} details={details} /></div>
   </Highlight>
 );
 

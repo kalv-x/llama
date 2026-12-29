@@ -4,7 +4,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { AccountPage, CancelPage, NoSwitchPage, SwitchPage } from "./account-pages";
 import { checkCode, cleanEmail, endSession, sendCode, startSession, type User, userFromToken } from "./auth";
 import { getBilling, givesPremium } from "./billing";
-import { finishCardChange, startCardChange } from "./card";
+import { agreeToSave, finishCardChange, removeCard, startCardChange, useCard } from "./card";
 import { finishCheckout, startCheckout } from "./checkout";
 import { DAY, type Env, isDev, MAX_TRIP_DAYS, MINUTE, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
@@ -26,6 +26,7 @@ import {
 import { blankPlan, makePlan } from "./planner";
 import { hasPremium, isFeature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
 import { OtherAccountPage, PremiumPage, SoonPage, WelcomePage } from "./premium-pages";
+import { titleFromTag } from "./saved-cards";
 import { errorForLog, isLive, membersOn, publishableKey, SANDBOX_ONLINE, sandboxOnline, salesOn, salesProblem } from "./stripe";
 import { keepPlan, quoteSwitch, switchPlan } from "./switching";
 import { addTrip, claimPlan, deleteTrip, getTrip, isTripId, listTrips, plansLeft, plansReset, refundPlan, saveDay, type Trip } from "./trips";
@@ -53,7 +54,7 @@ const headers = (stripe?: StripeSources) => secureHeaders({
   contentSecurityPolicy: {
     defaultSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'none'"], frameAncestors: ["'none'"],
     // Some browsers also check where a form's answer redirects to.
-    formAction: ["'self'", "https://checkout.stripe.com"],
+    formAction: ["'self'", "https://checkout.stripe.com", "https://invoice.stripe.com"],
     ...stripe,
   },
   referrerPolicy: "strict-origin-when-cross-origin",
@@ -336,7 +337,7 @@ app.get("/premium/start", whenSelling, (c) => {
 });
 
 app.get("/account", whenMembers, signedIn, async (c) => {
-  const user = c.get("user")!, { change, at, updated } = c.req.query();
+  const user = c.get("user")!, { change, at, updated, card } = c.req.query();
   // If this can't be read the page fails, because a subscriber mustn't be told that they have nothing.
   const stored = await getBilling(c.env, user.id);
   // They may have just changed something here, or paid a failed bill on its page at Stripe, before the webhook arrives.
@@ -347,15 +348,16 @@ app.get("/account", whenMembers, signedIn, async (c) => {
   const limit = changed ? undefined : startLimit();
   const latest = refresh ? await refreshBilling(c.env, user, limit) : { billing: stored, live: null };
   const { billing } = latest, details = billing ? await membershipDetails(c.env, billing, limit) : undefined;
-  const { say, showRow } = isChangeResult(change) ? sayChange(change, latest, details) : { say: null, showRow: true };
+  const { say, showRow } = isChangeResult(change) ? sayChange(change, latest, details, card) : { say: null, showRow: true };
+  const removed = titleFromTag(card);
   // Not from an old address, such as a page opened again. It's compared this way so that no time at all counts as old.
   const justCancelled = say === "cancelled" && Math.abs(Date.now() - Number(at ?? NaN)) < MINUTE;
   // Only someone with a membership can change their card, whether or not anyone new can buy.
   const popupKey = showRow && premiumState(billing).kind !== "offer" ? keyForPopup(c) : undefined;
   return page(c, (
     <AccountPage
-      site={site(c)} user={user} billing={billing} change={say} showRow={showRow} selling={salesOn(c.env)} popupKey={popupKey}
-      details={details} chargesOver={chargesAreOver(latest, details, justCancelled)}
+      site={site(c)} user={user} billing={billing} change={say === "card-removed" && !removed ? null : say} showRow={showRow} selling={salesOn(c.env)} popupKey={popupKey}
+      removed={removed} details={details} chargesOver={chargesAreOver(latest, details, justCancelled)}
     />
   ));
 });
@@ -432,15 +434,38 @@ app.post("/account/card", whenMembers, signedIn, async (c) => {
   return goTo(c, `/account?change=${started.problem === "changed" ? "card-amount-changed" : "card-not-opened"}`);
 });
 
-/** Where Stripe sends someone who has entered a new card. */
-app.get("/account/card/done", whenMembers, signedIn, async (c) => {
-  const result = await finishCardChange(c.env, c.get("user")!, c.req.query("session_id") ?? "");
-  if (result === "unknown") return c.notFound();
+/** What is shown once a card has been put to use, or couldn't be. */
+function afterCard(c: Ctx, result: Exclude<Awaited<ReturnType<typeof finishCardChange | typeof useCard>>, "unknown">) {
   if (result === "open") return c.redirect("/account", 303);
   if (typeof result === "object") return c.redirect(result.approve, 303);
   return afterChange(c, ({
     done: "card-changed", paid: "card-paid", partly: "card-partly-paid", declined: "card-declined", replaced: "card-replaced",
-    later: "card-unknown",
+    later: "card-unknown", changed: "card-amount-changed", unusable: "card-unusable", failed: "card-not-changed",
+  } as const)[result]);
+}
+
+/** Where Stripe sends someone who has entered a new card. */
+app.get("/account/card/done", whenMembers, signedIn, async (c) => {
+  const result = await finishCardChange(c.env, c.get("user")!, c.req.query("session_id") ?? "");
+  return result === "unknown" ? c.notFound() : afterCard(c, result);
+});
+
+/** Only sent by public/pay.js, just before it sends Stripe the card. It goes by what this says was noted. */
+app.post("/account/card/agree", whenMembers, signedIn, async (c) => {
+  const save = await field(c, "save") === "1";
+  return await agreeToSave(c.env, c.get("user")!, await field(c, "session"), save) ? c.json({ save }) : c.json({}, 409);
+});
+
+app.post("/account/card/use", whenMembers, signedIn, async (c) => {
+  const result = await useCard(c.env, c.get("user")!, { card: await field(c, "card"), owed: await field(c, "owed"), later: afterwards(c) });
+  return afterCard(c, result);
+});
+
+app.post("/account/card/remove", whenMembers, signedIn, async (c) => {
+  const result = await removeCard(c.env, c.get("user")!, await field(c, "card"));
+  if (typeof result === "object") return c.redirect(`/account?change=card-removed&card=${result.removed}`, 303);
+  return afterChange(c, ({
+    nothing: "unchanged", "in-use": "card-in-use", failed: "card-not-removed", unknown: "card-removal-unknown",
   } as const)[result]);
 });
 
