@@ -169,7 +169,7 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, c
 }) => (
   <div
     class="pay" data-pay-popup data-key={stripeKey} hidden
-    data-pay-expired="This form was closed because you opened another one. Close it and start over."
+    data-pay-expired="This form has expired. Close it and start again."
   >
     <div class="pay-panel" role="dialog" aria-modal="true" aria-labelledby="pay-title" tabindex={-1}>
       <div class="pay-top">

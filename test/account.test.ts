@@ -1,11 +1,11 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
-import { ensureCustomer, getBilling } from "../src/billing";
+import { getBilling } from "../src/billing";
 import type { CountryCode } from "../src/config";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import {
-  brokenDb, catchLogs, editBilling, from, get, IN_A_WEEK, NEXT_YEAR, NOW, type Page, readPage, resetDb, signIn, stopClock, subscribe, switching,
+  brokenDb, catchLogs, ensureCustomer, editBilling, from, get, IN_A_WEEK, NEXT_YEAR, NOW, type Page, readPage, resetDb, signIn, stopClock, subscribe, switching,
 } from "./helpers";
 
 const CHANGE_CARD = 'action="/account/card"';

@@ -3,12 +3,12 @@ import { env } from "cloudflare:workers";
 import Stripe from "stripe";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
-import { ensureCustomer, getBilling } from "../src/billing";
+import { getBilling } from "../src/billing";
 import type { Env } from "../src/config";
 import worker from "../src/index";
 import { WEBHOOK_EVENTS } from "../src/webhook";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { catchLogs, ORIGIN, post, resetDb, send, signIn } from "./helpers";
+import { catchLogs, ensureCustomer, ORIGIN, post, resetDb, send, signIn } from "./helpers";
 
 let stripe: FakeStripe;
 let user: User;

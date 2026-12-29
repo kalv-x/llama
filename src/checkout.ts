@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { type Billing, ensureCustomer, getBilling, idOf, isLive, type Synced, syncCustomer } from "./billing";
+import { type Billing, findCustomer, getBilling, idOf, isLive, type Synced, syncCustomer } from "./billing";
 import { COUNTRIES, type CountryCode, type Env, LOOKUP_KEYS, type PlanName, TRIAL_DAYS } from "./config";
 import { premiumPath } from "./premium";
 import { askTogether, errorForLog, findPrice, RETRIES, stripeFor } from "./stripe";
@@ -30,15 +30,22 @@ export async function startCheckout(
   o: { plan: PlanName; country: CountryCode; terms: string; origin: string; tripId?: string; inPage: boolean },
 ): Promise<Started> {
   const { currency, [o.plan]: shown } = COUNTRIES[o.country];
-  let customer: string | undefined;
+  let customer: string | undefined, made: Stripe.Checkout.Session | undefined;
+  const stripe = stripeFor(env, RETRIES);
   try {
-    const stripe = stripeFor(env, RETRIES);
-    const id = customer = await ensureCustomer(env, user, o.country, RETRIES);
+    const pricing = findPrice(stripe, o.plan, currency);
+    pricing.catch(() => {}); // Only matters once it's read, and it isn't if something else stops them first.
+    const { id, isNew } = await findCustomer(env, user, o.country, RETRIES);
+    customer = id;
     const sync = () => syncCustomer(env, id, RETRIES);
 
     // Each answer takes a while, so all are asked for now. They're read in the order that decides what happens, and no page
     // is made before that. Earlier pages are closed once the price is known to be right, or if the first can't be told.
-    const [syncing, pricing, listing] = await askTogether(sync(), findPrice(stripe, o.plan, currency), openSessions(stripe, id));
+    // A customer that this very request has just made has nothing yet, so then only the price is waited for. If another
+    // click finds the same customer meanwhile, it's like any two clicks at once, which the check after making a page is for.
+    const [syncing, listing] = await askTogether(
+      isNew ? Promise.resolve(null) : sync(), isNew ? Promise.resolve([]) : openSessions(stripe, id), pricing,
+    );
     const before = await syncing.catch(async (error) => {
       console.error(`Customer ${id} couldn't be synced before checkout:`, errorForLog(error));
       // Earlier pages are closed here too. One that can't be may have just been paid, so then it's being checked, not a
@@ -70,7 +77,7 @@ export async function startCheckout(
     const mode = o.inPage ? "elements" : "hosted_page";
     // Stripe fills in the braces, so they must stay as they are.
     const welcome = `${o.origin}/premium/welcome?session_id={CHECKOUT_SESSION_ID}${o.tripId ? `&trip=${o.tripId}` : ""}`;
-    const session = await stripe.checkout.sessions.create({
+    const session = made = await stripe.checkout.sessions.create({
       mode: "subscription", customer: id, client_reference_id: user.id, currency,
       // Read below, to tell which plan a session is for.
       metadata: { plan: o.plan },
@@ -123,6 +130,8 @@ export async function startCheckout(
     return { problem: "failed" };
   } catch (error) {
     console.error(`Checkout failed for ${customer ? `customer ${customer}` : "someone with no customer yet"}:`, errorForLog(error));
+    // Nobody has been given it, and whether it may be paid couldn't be checked.
+    if (made) await expireAll(stripe, [made]);
     return { problem: "failed" };
   }
 }

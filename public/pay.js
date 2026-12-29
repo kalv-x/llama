@@ -43,6 +43,8 @@
   let current = null;
   /** What Llama was last asked for before a press, until a press uses it or asks for something else. */
   let early = null;
+  /** The last answer asked for early, until it arrives. Closing the pop-up doesn't stop Llama working on it. */
+  let unanswered = null;
   /** The contents that Llama has been asked for early, so that it's only done once for each. */
   const askedEarly = new Set();
   /** Whether the focus is only going back to where it was. */
@@ -59,14 +61,19 @@
     const contents = contentsOf(form);
     if (askedEarly.has(contents)) return;
     askedEarly.add(contents);
-    const request = new AbortController(), answer = ask(form, contents, request.signal, early?.answer);
-    answer.catch(() => {}); // Asked again if they press.
-    early = { form, contents, request, answer, at: Date.now() };
+    const answer = ask(form, contents);
+    unanswered = answer;
+    // If it failed, it's asked again if they press.
+    answer.catch(() => {}).then(() => {
+      if (unanswered === answer) unanswered = null;
+    });
+    early = { form, contents, answer, at: Date.now() };
   }
 
-  /** Asks Llama for a session. Two made at once could each close the other's page, so one still on its way goes first. */
-  async function ask(form, contents, signal, before) {
-    if (before) await before.catch(() => {});
+  /** Asks Llama for a session. Two made at once could each close the other's page, so one asked for early goes first. */
+  async function ask(form, contents, signal) {
+    if (unanswered) await unanswered.catch(() => {});
+    signal?.throwIfAborted(); // They may have closed the pop-up meanwhile.
     const response = await fetch(form.action, {
       method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams(contents), signal,
     });
@@ -159,14 +166,11 @@
     early = null;
     let answer = null;
     if (asked && asked.form === form && asked.contents === contents && Date.now() - asked.at < FRESH) {
-      attempt.request = asked.request;
       answer = await asked.answer.catch(() => null);
       // One that says something went wrong may not be so any more, and nobody was told about it.
       if (/[?&](problem|change)=/.test(answer?.redirect)) answer = null;
-      answer ??= await ask(form, contents, attempt.request.signal);
-    } else {
-      answer = await ask(form, contents, attempt.request.signal, asked?.answer);
     }
+    answer ??= await ask(form, contents, attempt.request.signal);
     const { clientSecret, redirect } = answer;
     if (attempt.over) throw new Error("The pop-up was closed");
     if (redirect) {
@@ -274,7 +278,11 @@
 
   /** Why it didn't work, or null if Stripe has already said so beside the card field that's wrong. */
   function whatToSay(attempt, error, express) {
-    if (attempt.actions.getSession().status?.type === "expired") return popup.dataset.payExpired;
+    // Another tab may have closed this page, or it ran out of time. Stripe suggests trying again, but that can't work, and
+    // it only says so in words: the status it gives is still from before.
+    if (/session is no longer active/i.test(error.message) || attempt.actions.getSession().status?.type === "expired") {
+      return popup.dataset.payExpired;
+    }
     if (!express && (error.paymentFailed?.declineCode || attempt.complete === false)) return null;
     return error.message || usualProblem;
   }

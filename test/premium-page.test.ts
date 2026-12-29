@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
-import { type Billing, ensureCustomer, getBilling } from "../src/billing";
+import { type Billing, getBilling } from "../src/billing";
 import { offerTerms } from "../src/checkout";
 import type { CountryCode } from "../src/config";
 import { blankPlan } from "../src/planner";
@@ -9,7 +9,7 @@ import { premiumState } from "../src/premium";
 import { addTrip } from "../src/trips";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import {
-  brokenDb, catchLogs, editBilling, from, get, IN_A_WEEK, NEXT_YEAR, NOW, type Page, post, readPage, resetDb, signIn, stopClock,
+  brokenDb, catchLogs, ensureCustomer, editBilling, from, get, IN_A_WEEK, NEXT_YEAR, NOW, type Page, post, readPage, resetDb, signIn, stopClock,
   subscribe,
 } from "./helpers";
 

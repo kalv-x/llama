@@ -32,7 +32,7 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 const CLOSED = { opened: false, canPay: false };
 /** What the page says if Stripe doesn't say what went wrong. */
 const USUAL_PROBLEM = "Something went wrong.";
-const EXPIRED_WORDS = "You opened this somewhere else.";
+const EXPIRED_WORDS = "This form has expired.";
 const WAITING = "pay-waiting";
 
 /** Browsers ignore a press on a button that is disabled. */
@@ -642,13 +642,17 @@ describe.each<[string, () => unknown, unknown[]]>([
     expect(page.parts.problem.hidden).toBe(true);
   });
 
-  it("says that the form was opened somewhere else if Stripe has closed it, and works once opened again", async () => {
+  // The first is what the real Stripe says once another tab has closed its page. It doesn't change the status.
+  it.each([
+    ["open", { message: "The checkout session is no longer active, please try again.", code: null }],
+    ["expired", { message: "Something.", code: null }],
+  ])("says that the form has expired if Stripe has closed it, and works once opened again (status %s, %o)", async (status, error) => {
     await load();
     await openForm();
     stripe.cards[0].emit("change", { complete: false });
     const paying = await pressPay();
-    stripe.status = "expired";
-    await paying.finish(declined("Something."));
+    stripe.status = status;
+    await paying.finish({ type: "error", error });
     expect(page.parts.problem).toMatchObject({ hidden: false, textContent: EXPIRED_WORDS });
     stripe.status = "open";
     page.closing();
@@ -951,6 +955,32 @@ describe("asking Llama before the button is pressed", () => {
     expect(stripe.secrets).toEqual(["cs_1_secret"]);
   });
 
+  it("still waits for it after they press, close and press again", async () => {
+    let arrive = (_: Response) => {};
+    await load();
+    answer.mockReturnValueOnce(new Promise((resolve) => void (arrive = resolve)));
+    page.hover();
+    choosePlan("monthly");
+    for (let i = 0; i < 2; i++) {
+      page.press();
+      await settle();
+      page.closing();
+    }
+    page.press();
+    await settle();
+    expect(bodies()).toEqual(["plan=yearly"]);
+    arrive(Response.json({ clientSecret: "cs_yearly_secret" }));
+    await settle();
+    // Only the press that is still open asks.
+    expect(bodies()).toEqual(["plan=yearly", "plan=monthly"]);
+    expect(stripe.secrets).toEqual(["cs_1_secret"]);
+    expect(errors).not.toHaveBeenCalled();
+    // Once it has been answered, nothing waits for it.
+    page.closing();
+    page.press();
+    expect(bodies()).toHaveLength(3);
+  });
+
   it.each([[59_999, 1], [60_000, 2]])("uses it for less than a minute (%s ms)", async (age, times) => {
     await load();
     page.hover();
@@ -1025,14 +1055,20 @@ describe("asking Llama before the button is pressed", () => {
     await expectStripesPage();
   });
 
-  it("is stopped by closing the pop-up", async () => {
+  it("isn't lost if they press and close before it's answered, so the next press waits for it", async () => {
+    let arrive = (_: Response) => {};
     await load();
-    answer.mockReturnValueOnce(new Promise(() => {}));
+    answer.mockReturnValueOnce(new Promise((resolve) => void (arrive = resolve)));
     page.hover();
     page.press();
     page.closing();
-    expect(answer.mock.calls[0][1].signal!.aborted).toBe(true);
-    await openForm();
+    page.press();
+    await settle();
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(answer.mock.calls[0][1].signal).toBeUndefined();
+    arrive(Response.json({ clientSecret: "cs_first_secret" }));
+    await settle();
+    expect(answer).toHaveBeenCalledTimes(2);
     expect(stripe.secrets).toEqual(["cs_1_secret"]);
   });
 

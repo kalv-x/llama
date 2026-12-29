@@ -2,14 +2,14 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../src/auth";
-import { ensureCustomer, getBilling } from "../src/billing";
+import { getBilling } from "../src/billing";
 import { startCardChange } from "../src/card";
 import type { CountryCode, Env } from "../src/config";
 import worker from "../src/index";
 import { stripeFor } from "../src/stripe";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import {
-  brokenDb, catchLogs, get, IN_A_WEEK, NEXT_YEAR, NOW, ORIGIN, post, readPage, resetDb, signIn, stopClock, subscribe, switching,
+  brokenDb, catchLogs, ensureCustomer, get, IN_A_WEEK, NEXT_YEAR, NOW, ORIGIN, post, readPage, resetDb, signIn, stopClock, subscribe, switching,
 } from "./helpers";
 
 const SESSIONS = "/v1/checkout/sessions", LIST = "/v1/subscriptions";

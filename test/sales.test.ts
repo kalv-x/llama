@@ -2,14 +2,14 @@ import { env } from "cloudflare:workers";
 import Stripe from "stripe";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
-import { ensureCustomer, getBilling, syncCustomer } from "../src/billing";
+import { getBilling, syncCustomer } from "../src/billing";
 import { offerTerms } from "../src/checkout";
 import type { Env } from "../src/config";
 import { blankPlan } from "../src/planner";
 import { addTrip } from "../src/trips";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import {
-  catchLogs, get, NOW, ORIGIN, post, readPage, resetDb, send, signIn, stopClock, subscribe,
+  catchLogs, ensureCustomer, get, NOW, ORIGIN, post, readPage, resetDb, send, signIn, stopClock, subscribe,
 } from "./helpers";
 
 const CLOSED_TEXT = "Premium isn't open to new members right now.";

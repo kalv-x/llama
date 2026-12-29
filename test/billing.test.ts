@@ -1,11 +1,11 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { User } from "../src/auth";
-import { ensureCustomer, getBilling, givesPremium, isLive, syncCustomer } from "../src/billing";
+import { findCustomer, getBilling, givesPremium, isLive, syncCustomer } from "../src/billing";
 import type { CountryCode, Env } from "../src/config";
 import { hasPremium } from "../src/premium";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { resetDb, signIn, stopClock } from "./helpers";
+import { ensureCustomer, resetDb, signIn, stopClock } from "./helpers";
 
 const DAY = 86_400;
 /** A time in seconds, as Stripe gives them. */
@@ -102,9 +102,11 @@ describe("the Stripe customer", () => {
 
   it("is only one for two clicks at once", async () => {
     stopClock(Date.UTC(2026, 11, 29, 9, 30));
-    const [first, second] = await Promise.all([customerIn(), customerIn()]);
-    expect(first).toBe(second);
-    expect((await row()).stripeCustomerId).toBe(first);
+    const [first, second] = await Promise.all([findCustomer(env, user, "AU"), findCustomer(env, user, "SG")]);
+    expect(first.id).toBe(second.id);
+    // Only the one that saved it can know that nothing else has used it yet.
+    expect([first.isNew, second.isNew].sort()).toEqual([false, true]);
+    expect(await row()).toMatchObject({ stripeCustomerId: first.id });
     const keys = stripe.calls.filter((c) => c.path === "/v1/customers").map((c) => c.idempotencyKey);
     expect(keys).toEqual(Array(2).fill(`llama-customer-${user.id}-2026-12-29T09`));
   });
@@ -115,7 +117,7 @@ describe("the Stripe customer", () => {
     await syncCustomer(env, id);
     const before = await row();
     stripe.calls.length = 0;
-    expect(await customerIn("SG")).toBe(id);
+    expect(await findCustomer(env, user, "SG")).toEqual({ id, isNew: false });
     expect(await row()).toEqual({ ...before, country: "SG" });
     expect(stripe.calls).toEqual([]);
   });
@@ -124,14 +126,14 @@ describe("the Stripe customer", () => {
     // Either side of the hour, two clicks send different keys.
     stopClock(Date.UTC(2026, 11, 29, 9, 59, 59));
     const slow = stripe.holdNextAnswer("/v1/customers");
-    const slowClick = customerIn("NZ");
+    const slowClick = findCustomer(env, user, "NZ");
     await slow.answered;
     vi.setSystemTime(Date.UTC(2026, 11, 29, 10));
     const first = await customerIn("AU");
     slow.arrive();
-    expect(await slowClick).toBe(first);
+    expect(await slowClick).toEqual({ id: first, isNew: false });
     expect(stripe.customers).toHaveLength(2);
-    expect((await row()).stripeCustomerId).toBe(first);
+    expect(await row()).toMatchObject({ stripeCustomerId: first, country: "NZ" });
   });
 
   it("can be made an hour after Stripe failed, though Stripe repeats the failure until then", async () => {

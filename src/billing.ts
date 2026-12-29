@@ -47,13 +47,17 @@ export const isLive = (status: string | null): boolean =>
 export const givesPremium = (status: string | null): boolean =>
   status !== null && ["trialing", "active", "past_due"].includes(status);
 
-/** The person's customer in Stripe, made the first time. Also saves the country they chose. */
-export async function ensureCustomer(
+/**
+ * The person's customer in Stripe, made the first time. Also saves the country they chose. `isNew` is whether this very
+ * call saved it, so that nothing can have been sold to it before.
+ */
+export async function findCustomer(
   env: Env, user: User, country: CountryCode, maxRetries?: number,
-): Promise<string> {
-  const stored = await env.DB.prepare("UPDATE billing SET country = ? WHERE user_id = ? RETURNING stripe_customer_id AS id")
+): Promise<{ id: string; isNew: boolean }> {
+  const findStored = () => env.DB.prepare("UPDATE billing SET country = ? WHERE user_id = ? RETURNING stripe_customer_id AS id")
     .bind(country, user.id).first<{ id: string }>();
-  if (stored) return stored.id;
+  const stored = await findStored();
+  if (stored) return { id: stored.id, isNew: false };
 
   // With this key, Stripe gives the same customer to two clicks at once, or if saving it below fails. It repeats its
   // own errors for a key too, so the key changes each hour. At worst that leaves an unused customer in Stripe.
@@ -66,9 +70,9 @@ export async function ensureCustomer(
   // If another request stored one first, that one is kept and returned.
   const saved = await env.DB.prepare(
     `INSERT INTO billing (user_id, stripe_customer_id, country) VALUES (?, ?, ?)
-     ON CONFLICT (user_id) DO UPDATE SET country = excluded.country RETURNING stripe_customer_id AS id`,
+     ON CONFLICT (user_id) DO NOTHING RETURNING stripe_customer_id AS id`,
   ).bind(user.id, customer.id, country).first<{ id: string }>();
-  return saved!.id;
+  return saved ? { id: saved.id, isNew: true } : { id: (await findStored())!.id, isNew: false };
 }
 
 /** An invoice, and what was to be paid for it. */

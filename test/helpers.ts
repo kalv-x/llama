@@ -2,7 +2,7 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers";
 import { expect, onTestFinished, vi } from "vitest";
 import type { User } from "../src/auth";
-import { ensureCustomer, syncCustomer } from "../src/billing";
+import { findCustomer, syncCustomer } from "../src/billing";
 import { type CountryCode, type Env, SESSION_LIFETIME } from "../src/config";
 import worker from "../src/index";
 import type { FakeStripe } from "./fake-stripe";
@@ -65,6 +65,10 @@ export const post = (path: string, form: Record<string, string>, o: Options = {}
 
 /** Options for a request sent from this country. */
 export const from = (country: string) => ({ headers: { "cf-ipcountry": country } });
+
+/** The person's customer in Stripe, made the first time. */
+export const ensureCustomer = async (env: Env, user: User, country: CountryCode): Promise<string> =>
+  (await findCustomer(env, user, country)).id;
 
 /** Gives someone a subscription that the database has heard about. */
 export async function subscribe(stripe: FakeStripe, user: User, o: Record<string, unknown> = {}, country: CountryCode = "AU") {

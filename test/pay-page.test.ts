@@ -1,9 +1,8 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
-import { ensureCustomer } from "../src/billing";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { catchLogs, from, get, NOW, readPage, resetDb, signIn, stopClock, subscribe } from "./helpers";
+import { catchLogs, ensureCustomer, from, get, NOW, readPage, resetDb, signIn, stopClock, subscribe } from "./helpers";
 
 // The page that the pop-up opens on, as the server sends it. What public/pay.js does with it is in pay-script.test.ts.
 
@@ -43,6 +42,7 @@ describe("the pop-up", () => {
     expect(popup).toMatch(/^<\/footer><div class="pay" data-pay-popup="true" [^>]*hidden=""/);
     expect(popup).toMatch(/<div class="pay-panel" role="dialog" aria-modal="true" aria-labelledby="pay-title" tabindex="-1">/);
     expect(popup).toContain('<h2 id="pay-title">Start your free trial</h2>');
+    expect(popup).toContain('data-pay-expired="This form has expired. Close it and start again."');
     expect(popup).toMatch(/<button type="button" [^>]*data-pay-close="true">Close<\/button>/);
     expect(popup).toMatch(/<p class="problem" role="alert" data-pay-problem="true" hidden="">[^<]+<\/p>/);
     // <dialog> would cover the bank's approval step.

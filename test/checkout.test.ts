@@ -1,14 +1,14 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../src/auth";
-import { ensureCustomer, getBilling, syncCustomer } from "../src/billing";
+import { getBilling, syncCustomer } from "../src/billing";
 import { offerTerms } from "../src/checkout";
 import { COUNTRIES, type CountryCode, type Env, type PlanName } from "../src/config";
 import { isCountry } from "../src/countries";
 import { blankPlan } from "../src/planner";
 import { addTrip } from "../src/trips";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { brokenDb, catchLogs, get, ORIGIN, post, resetDb, signIn, stopClock } from "./helpers";
+import { brokenDb, catchLogs, ensureCustomer, get, ORIGIN, post, resetDb, signIn, stopClock } from "./helpers";
 
 const SESSIONS = "/v1/checkout/sessions";
 /** Where someone is sent back to when `choose(form)` can't open a payment page, with what they had chosen. */
@@ -192,6 +192,7 @@ bothWays("someone who already has a subscription", () => {
   });
 
   it("isn't sent to a second page if they pay on another click's page and the saved row is from a clock that runs ahead", async () => {
+    await ensureCustomer(env, user, "AU");
     // Listed before that page was made, so this click can only learn of it from the subscriptions, after making its own.
     const slow = stripe.holdNextAnswer(`GET ${SESSIONS}`);
     const click = choose();
@@ -314,6 +315,9 @@ bothWays("when checkout can't start", () => {
 });
 
 bothWays("asking Stripe several things at once", () => {
+  // Someone who has been here before. For the first time, see "the first time someone buys".
+  beforeEach(async () => void await ensureCustomer(env, user, "AU"));
+
   const ASKED = ["GET /v1/subscriptions", "GET /v1/prices", `GET ${SESSIONS}`];
   const subscriptionChecks = () => requests("GET", "/v1/subscriptions").length;
   /** Holds the next answer to each, and gives a way to wait until Stripe has been asked all of them. */
@@ -411,7 +415,130 @@ describe("a page from before Llama had its own payment form", () => {
   });
 });
 
+bothWays("the first time someone buys", () => {
+  const asked = () => stripe.calls.map((c) => `${c.method} ${c.path}`);
+  const FIRST = ["POST /v1/customers", "GET /v1/prices"], AFTER = [`GET ${SESSIONS}`, "GET /v1/subscriptions"];
+
+  it("asks for the price while their customer is made, and what they have only after making the page", async () => {
+    const held = FIRST.map((route) => stripe.holdNextAnswer(route)), making = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    const click = choose();
+    await Promise.all(held.map((h) => h.answered));
+    for (const h of held) h.arrive();
+    await making.answered;
+    expect(asked().sort()).toEqual([...FIRST, `POST ${SESSIONS}`].sort());
+    making.arrive();
+    expect(await click).toBe(wayInto(open()[0]));
+    expect(asked()).toHaveLength(5);
+    expect(asked().slice(3).sort()).toEqual([...AFTER].sort());
+    expect(created()[0].params.get("subscription_data[trial_period_days]")).toBe("7");
+    expect(logs.text()).toBe("");
+  });
+
+  it("asks everything before making a page the next time", async () => {
+    await choose();
+    stripe.calls.length = 0;
+    await choose();
+    const making = asked().indexOf(`POST ${SESSIONS}`);
+    expect(asked().slice(0, making)).toEqual(expect.arrayContaining([...AFTER, "GET /v1/prices"]));
+  });
+
+  it("still finds out if they have subscribed by the time the page is made", async () => {
+    const making = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    const click = choose();
+    await making.answered;
+    stripe.addSubscription({ customer: stripe.customers[0].id });
+    making.arrive();
+    expect(await click).toBe("/account");
+    expect(open()).toEqual([]);
+  });
+
+  it("leaves no page open if that can't be checked", async () => {
+    stripe.fail("/v1/subscriptions", 500);
+    expect(await choose()).toBe(PROBLEM);
+    expect(stripe.sessions.map((s) => s.status)).toEqual(["expired"]);
+  });
+
+  it("makes no page if the price is wrong", async () => {
+    stripe.prices.find((p) => p.id === "price_yearly")!.currency_options.aud.unit_amount += 100;
+    expect(await choose()).toBe(PROBLEM);
+    expect(created()).toEqual([]);
+  });
+
+  it.each([[["/v1/customers"]], [["/v1/customers", "/v1/prices"]]])("makes nothing if %j fails", async (paths) => {
+    for (const path of paths) stripe.fail(path, 500);
+    expect(await choose()).toBe(PROBLEM);
+    expect(created()).toEqual([]);
+    expect(await getBilling(env, user.id)).toBeNull();
+    expectLogged();
+  });
+
+  /** Two first clicks, both given the same customer by Stripe. The first saves it, so only the second asks what exists. */
+  async function bothFirst() {
+    const slowFirst = stripe.holdNextAnswer("/v1/customers"), slowPrice = stripe.holdNextAnswer("/v1/prices");
+    const first = choose();
+    await Promise.all([slowFirst.answered, slowPrice.answered]);
+    const slowSecond = stripe.holdNextAnswer("/v1/customers");
+    const second = choose();
+    await slowSecond.answered;
+    slowFirst.arrive();
+    await vi.waitFor(async () => expect(await getBilling(env, user.id)).not.toBeNull());
+    return { first, second, makeFirst: slowPrice.arrive, startSecond: slowSecond.arrive };
+  }
+
+  it("leaves one page if the second click asks before the first has made its own", async () => {
+    const { first, second, makeFirst, startSecond } = await bothFirst();
+    const looked = stripe.holdNextAnswer(`GET ${SESSIONS}`), madeSecond = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    startSecond();
+    await looked.answered;
+    looked.arrive();
+    await madeSecond.answered;
+    const madeFirst = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    makeFirst();
+    await madeFirst.answered;
+    stripe.sessions[1].created += 10;
+    madeFirst.arrive();
+    madeSecond.arrive();
+    const kept = stripe.sessions[1];
+    expect(await Promise.all([first, second])).toEqual([wayInto(kept), wayInto(kept)]);
+    expect(open()).toEqual([kept]);
+    expect(stripe.customers).toHaveLength(1);
+  });
+
+  it("leaves one page if the second click asks once the first has made its own", async () => {
+    const { first, second, makeFirst, startSecond } = await bothFirst();
+    const madeFirst = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    makeFirst();
+    await madeFirst.answered;
+    startSecond();
+    const kept = await second;
+    // It asked before making a page, and closed the one it found.
+    expect(stripe.sessions[0].status).toBe("expired");
+    madeFirst.arrive();
+    expect([await first, open().map(wayInto)]).toEqual([kept, [kept]]);
+  });
+
+  it("stops the first click if the second one's page was paid meanwhile", async () => {
+    const { first, second, makeFirst, startSecond } = await bothFirst();
+    startSecond();
+    await second;
+    pay(stripe.sessions[0]);
+    makeFirst();
+    expect(await first).toBe("/account");
+    expect(open()).toEqual([]);
+  });
+
+  it("leaves one page that can be paid when nothing holds the clicks apart", async () => {
+    const locations = await Promise.all([choose(), choose(), choose()]);
+    expect(stripe.customers).toHaveLength(1);
+    expect(open()).toHaveLength(1);
+    expect(locations).toContain(wayInto(open()[0]));
+  });
+});
+
 bothWays("two clicks at once", () => {
+  // Someone who has been here before. For the first time, see "the first time someone buys".
+  beforeEach(async () => void await ensureCustomer(env, user, "AU"));
+
   /**
    * Two clicks that each make a session before either looks for the other's, then both see both. `newest` is the one
    * whose session is kept: Stripe counts in whole seconds, so in real life either could be.
@@ -577,6 +704,9 @@ bothWays("two clicks at once", () => {
 });
 
 bothWays("a session still open in another tab", () => {
+  // Someone who has been here before. For the first time, see "the first time someone buys".
+  beforeEach(async () => void await ensureCustomer(env, user, "AU"));
+
   /** Leaves a session open, then clicks again and stops once Stripe has listed it as open. */
   async function clickAgain() {
     await choose();

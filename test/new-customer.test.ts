@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { fakeStripe } from "./fake-stripe";
-import { ensureCustomer, syncCustomer } from "../src/billing";
-import { get, post, resetDb, signIn } from "./helpers";
+import { syncCustomer } from "../src/billing";
+import { ensureCustomer, get, post, resetDb, signIn } from "./helpers";
 
 const DEV = { DEV_MODE: "true" };
 const BUTTON = 'action="/dev/new-customer"';
