@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import Stripe from "stripe";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../src/auth";
 import { getBilling, syncCustomer } from "../src/billing";
 import { runEmailJob } from "../src/emails";
@@ -116,6 +116,26 @@ describe("the open bills of a subscription that has ended", () => {
     expect(logs.text()).toContain(subscription.customer);
     expect(logs.text()).not.toMatch(/@|told to fail/);
     await ended(subscription);
+    expect(bill.status).toBe("void");
+  });
+
+  it("don't hold up saving that it has ended, but are dealt with before the sync is over", async () => {
+    const subscription = await subscriber({ status: "past_due" }), bill = owes(end(subscription));
+    const held = stripe.holdNextRequest(`POST /v1/invoices/${bill.id}/void`);
+    let over = false;
+    const syncing = syncCustomer(env, subscription.customer).then(() => void (over = true));
+    await held.sent;
+    await vi.waitFor(async () => expect((await getBilling(env, user.id))!.status).toBe("canceled"));
+    expect([bill.status, over]).toEqual(["open", false]);
+    held.arrive();
+    await syncing;
+    expect(bill.status).toBe("void");
+  });
+
+  it("are dealt with before a sync that fails is over, so that nothing is left running", async () => {
+    const subscription = await subscriber(), bill = owes(end(subscription));
+    stripe.fail(/^GET \/v1\/prices\//, 500);
+    await expect(syncCustomer(env, subscription.customer, 0)).rejects.toThrow();
     expect(bill.status).toBe("void");
   });
 

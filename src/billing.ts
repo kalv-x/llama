@@ -1,7 +1,7 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
 import type { CountryCode, Env, PlanName } from "./config";
-import { askTogether, errorForLog, stripeFor } from "./stripe";
+import { errorForLog, stripeFor } from "./stripe";
 
 /** A person's row in the billing table. Times are in milliseconds and amounts in cents. */
 export type Billing = {
@@ -136,12 +136,21 @@ export async function syncCustomer(
   });
   const chosen = choose(subscriptions, stored);
   const ended = new Set(subscriptions.filter((s) => s.status === "canceled").map((s) => s.id));
-  // Every time, so that one that couldn't be voided is tried again.
-  const [describing] = await askTogether(
-    chosen ? describe(stripe, chosen) : Promise.resolve(null),
-    voidOldBills && ended.size > 0 ? voidBillsOf(stripe, customerId, ended) : Promise.resolve(),
-  );
-  const now = await describing;
+  // Every time, so that one that couldn't be voided is tried again. Saving who has Premium doesn't wait for it, but this does,
+  // so that nothing is left running.
+  const voiding = voidOldBills && ended.size > 0 ? voidBillsOf(stripe, customerId, ended) : null;
+  try {
+    return await saveBilling(env, stored, subscriptions, chosen, chosen ? await describe(stripe, chosen) : null, began);
+  } finally {
+    await voiding;
+  }
+}
+
+/** Writes down what Stripe said about a customer's subscriptions when it was asked at `began`, and gives what is saved then. */
+async function saveBilling(
+  env: Env, { stripeCustomerId: customerId }: Billing, subscriptions: Stripe.Subscription[], chosen: Stripe.Subscription | undefined,
+  now: Awaited<ReturnType<typeof describe>> | null, began: number,
+): Promise<Synced | null> {
   const trials = subscriptions.flatMap((s) => s.trial_start ?? []);
 
   const saved = await env.DB.prepare(

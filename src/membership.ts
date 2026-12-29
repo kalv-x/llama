@@ -4,7 +4,7 @@ import { type Billing, getBilling, givesPremium, isEnding, isLive, isOwed, type 
 import { DAY, type Env, type PlanName } from "./config";
 import { PLAN_NAMES } from "./countries";
 import { type PremiumState, premiumState } from "./premium";
-import { errorForLog, noAnswer, RETRIES, stripeFor } from "./stripe";
+import { errorForLog, isUnclear, RETRIES, stripeFor } from "./stripe";
 
 /** How long the Account page waits for Stripe, in milliseconds. */
 const PATIENCE = 5_000;
@@ -156,7 +156,7 @@ export async function previewCancel(env: Env, user: User): Promise<{ billing: Bi
  * - done: it's as they asked.
  * - nothing: it no longer applies, such as when the subscription has ended.
  * - failed: nothing has changed.
- * - unknown: something failed, and it can't be told what that did. Stripe never answered, or couldn't then be asked.
+ * - unknown: something failed, and it can't be told what that did. Stripe's answer wasn't clear, or it couldn't then be asked.
  */
 export type Changed = "done" | "nothing" | "failed" | "unknown";
 
@@ -208,7 +208,7 @@ export async function cancelMembership(env: Env, user: User, shown: string): Pro
   if (shown !== cancellingShown(cancelling)) return "different";
 
   const stripe = stripeFor(env, RETRIES);
-  let failures = 0, unanswered = false;
+  let failures = 0, unclear = false;
   for (const { id, ends, scheduleId } of endings) {
     try {
       // Stripe refuses to end one with the period while a schedule is attached.
@@ -219,7 +219,7 @@ export async function cancelMembership(env: Env, user: User, shown: string): Pro
       // Another click may have done it first, or only Stripe's answer was lost. The sync below tells.
       logFor(customer, `Subscription ${id} couldn't be cancelled`, error);
       failures++;
-      unanswered ||= noAnswer(error);
+      unclear ||= isUnclear(error);
     }
   }
 
@@ -233,7 +233,7 @@ export async function cancelMembership(env: Env, user: User, shown: string): Pro
   if (left.length < endings.length) return "partly";
   const released = endings.some(({ id, scheduleId }) =>
     scheduleId && after.subscriptions.some((s) => s.id === id && s.scheduleId === null));
-  return released ? "switch-removed" : unanswered ? "unknown" : "failed";
+  return released ? "switch-removed" : unclear ? "unknown" : "failed";
 }
 
 /** Takes a schedule off its subscription. It's fine if something else has done so already. */
@@ -268,7 +268,7 @@ export async function keepMembership(env: Env, user: User): Promise<Changed> {
   if (!after) return "unknown";
   if (!isLive(after.billing.status)) return "nothing";
   if (!isEnding(after.billing)) return "done";
-  return noAnswer(failure.error) ? "unknown" : "failed";
+  return isUnclear(failure.error) ? "unknown" : "failed";
 }
 
 /** Whether they are on this plan, or will be once a switch that is waiting happens. */
@@ -326,7 +326,8 @@ export function sayChange(
     if (to) return kind === "offer" || result.startsWith("switched") ? null : result;
     if (aboutKeepingPlan) return result === "kept-plan" ? null : result;
     if (result === "set-to-end") return kind === "ending" ? result : null;
-    if (result === "not-kept" || result === "keep-unknown") return rowKept ? "kept" : kind === "offer" ? null : "not-kept";
+    // One that still looks set to end may yet be kept, if Stripe hadn't finished.
+    if (result === "not-kept" || result === "keep-unknown") return rowKept ? "kept" : kind === "offer" ? null : result;
     // The rest are about cancelling. The row is about one subscription, and there may be another.
     if (rowCancelled) {
       // A cancellation that has just worked was checked against all their bills. If those can't be read again, the latest

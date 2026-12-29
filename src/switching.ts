@@ -5,7 +5,7 @@ import { type Currency, type Env, HOUR, LOOKUP_KEYS, MINUTE, type PlanName } fro
 import { countryOf } from "./countries";
 import { type Changed, logFor, readOwing, release, syncAfter, syncBefore } from "./membership";
 import { premiumState } from "./premium";
-import { findPrice, RETRIES, stripeFor } from "./stripe";
+import { findPrice, isUnclear, RETRIES, stripeFor } from "./stripe";
 
 /**
  * What switching would do if it were done now. Times are in milliseconds and amounts in cents.
@@ -185,11 +185,11 @@ export async function switchPlan(
 
 /**
  * What Stripe's refusal of a switch or a payment means. Null if its answer isn't clear, so it may still go through or
- * already has: none came, it failed, it was too busy (429), or another click is still being answered (409).
+ * already has: see isUnclear.
  */
 export function refusalOf(error: unknown): "declined" | "approve" | "refused" | null {
   const { statusCode, code, decline_code: reason, param } = error as Partial<Stripe.errors.StripeError>;
-  if (!statusCode || statusCode < 400 || statusCode >= 500 || statusCode === 409 || statusCode === 429) return null;
+  if (isUnclear(error)) return null;
   // Such as subscription_payment_intent_requires_action. Nothing has been billed.
   if (/requires_action|action_required|authentication_required/.test(`${code} ${reason}`)) return "approve";
   // Stripe names what it couldn't find, except when there is no card.

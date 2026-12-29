@@ -24,6 +24,7 @@ const UNCHANGED = "There was nothing to change.";
 const FAILED = "That didn't work. Nothing has changed.";
 const SWITCH_REMOVED = "We couldn't cancel Premium, but your plan change was called off. Try again in a minute.";
 const UNKNOWN = "We couldn't check if that went through. Check again in a minute.";
+const STILL_ON = "We couldn't cancel Premium. Try again in a minute.";
 const PARTLY = "Not everything is cancelled, so you could still be charged.";
 const SHOWN_AGAIN = "What happens when you cancel has changed. Check it below, then try again.";
 const NOT_TAKEN = "Your next payment is about to be taken, so Premium ends today. You won't be charged for it."
@@ -199,12 +200,12 @@ describe("cancelling", () => {
       expect(subscription.cancel_at_period_end).toBe(true);
     });
 
-    it("changes nothing if it can't be removed", async () => {
+    it.each([[400, FAILED], [500, STILL_ON]])("changes nothing if it can't be removed (%s)", async (status, sentence) => {
       const subscription = await subscriber();
       switching(stripe, subscription, "monthly", NEXT_YEAR);
-      stripe.fail(/release$/, 500);
+      stripe.fail(/release$/, status);
       const page = await visit(await cancel());
-      expect(page.text).toContain(FAILED);
+      expect(page.text).toContain(sentence);
       expect(page.text).toContain("Yearly plan You'll move to the monthly plan on 5 January 2028. Your next payment is A$12 that day. Keep yearly");
       expect(subscription.cancel_at_period_end).toBe(false);
     });
@@ -700,6 +701,22 @@ describe("when Stripe fails", () => {
     expect(await button(shown)).toBe(`/account?change=${name}-unknown`);
   });
 
+  // Stripe says 409 to the retry while it's still working on the first try.
+  it.each(both.flatMap(([name, button, o]) => [409, 429, 500].map((status) => [name, status, button, o] as const)))(
+    "%s doesn't say so either if the retry after a timeout gets a %s", async (name, status, button, o) => {
+      const { id, customer } = await subscriber(o), shown = await shownFor(button), faked = globalThis.fetch;
+      let tries = 0;
+      vi.stubGlobal("fetch", async (input: RequestInfo, init?: RequestInit) => {
+        if (init?.method === "POST" && String(input).endsWith(id) && ++tries === 1) throw new TypeError("The connection was lost");
+        return faked(input, init);
+      });
+      stripe.fail(`POST ${LIST}/${id}`, status);
+      const back = await button(shown);
+      expect([tries, back]).toEqual([2, `/account?change=${name}-unknown`]);
+      expectLogged(customer, String(status));
+      expect((await visit(back)).text).not.toMatch(/nothing has changed/i);
+    });
+
   it("believes a sync over an error, since the change may have gone through", async () => {
     const subscription = await subscriber();
     const shown = await shownNow(), asked = stripe.holdNextAnswer(`GET ${LIST}`);
@@ -734,14 +751,21 @@ describe("when Stripe fails", () => {
 
   it.each<[string, Record<string, unknown>, string, string]>([
     ["cancel-unknown", { cancel_at_period_end: true }, CANCELLED, ends("5 January 2028")],
-    ["cancel-unknown", {}, "We couldn't cancel Premium. Try again in a minute.", NEXT],
+    ["cancel-unknown", {}, STILL_ON, NEXT],
     ["keep-unknown", {}, KEPT, NEXT],
-    ["keep-unknown", { cancel_at_period_end: true }, FAILED, ends("5 January 2028")],
   ])("a later sync settles it (%s, %o)", async (change, o, sentence, state) => {
     await subscriber(o);
     const page = await visit(`/account?change=${change}`);
     expect(page.text).toContain(sentence);
     expect(page.text).toContain(state);
+  });
+
+  it("still can't tell whether Premium will be kept while it looks set to end, because Stripe may not have finished", async () => {
+    await subscriber({ cancel_at_period_end: true });
+    const page = await visit("/account?change=keep-unknown");
+    expect(page.text).toContain(UNKNOWN);
+    expect(page.text).not.toMatch(/nothing has changed/i);
+    expect(page.text).toContain(ends("5 January 2028"));
   });
 
   it("notices that a change of plan was called off, though Stripe's answer was lost", async () => {

@@ -16,7 +16,7 @@ export async function askTogether<T extends Promise<unknown>[]>(...asked: T): Pr
 
 /**
  * How long Stripe gets to answer each try, in milliseconds. It may still do what it was asked after that, so a try that
- * runs out counts as a lost answer, not as a refusal: see noAnswer.
+ * runs out counts as a lost answer, not as a refusal: see isUnclear.
  */
 const PATIENCE = 20_000;
 
@@ -27,8 +27,14 @@ export const stripeFor = (env: Env, maxRetries = 2) =>
     timeout: PATIENCE,
   });
 
-/** Whether Stripe never answered, so that what it was asked for may have happened, or still might. */
-export const noAnswer = (error: unknown): boolean => !(error as Partial<Stripe.errors.StripeError>).statusCode;
+/**
+ * Whether what Stripe was asked for may still have happened, or still might: it never answered, it failed, it was too busy
+ * (429), or it's still working on another click or on an earlier try of the same request (409). Anything else is a refusal.
+ */
+export function isUnclear(error: unknown): boolean {
+  const { statusCode: status } = error as Partial<Stripe.errors.StripeError>;
+  return !status || status < 400 || status >= 500 || status === 409 || status === 429;
+}
 
 /** What went wrong, for the log. Stripe's own words are left out, because they can repeat an email address or part of a key. */
 export function errorForLog(error: unknown): string {

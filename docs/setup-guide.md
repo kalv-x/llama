@@ -439,7 +439,7 @@ It's in five sections, and each one ends by saying whether you can stop there.
 
   | Service | What the free plan allows | What happens at the limit | Paid plan |
   |---|---|---|---|
-  | [Resend](https://resend.com/pricing) | 100 emails a day and 3,000 a month. Sign-in codes and the emails about Premium share it | **Nobody can sign in** until midnight UTC, which is 10 or 11 am in Sydney, so members who are signed out can't reach their account to cancel. Emails about Premium stop too | Pro, from US$20 a month: 50,000 emails a month and no daily limit |
+  | [Resend](https://resend.com/pricing) | 100 emails a day and 3,000 a month. Sign-in codes and the emails about Premium share it | **Nobody can sign in** until midnight UTC, which is 10 or 11 am in Sydney, so members who are signed out can't reach their account to cancel. Emails about Premium stop too. At the monthly limit, all that lasts until the limit resets, which can be weeks | Pro, from US$20 a month: 50,000 emails a month and no daily limit |
   | [Cloudflare Workers](https://developers.cloudflare.com/workers/platform/limits/) | 10 milliseconds of processing for each page, and for each run of the [email job](#check-the-email-job) | The page fails with "Error 1102", or the run stops. Nobody has measured whether Llama's pages always fit | [Workers Paid](https://developers.cloudflare.com/workers/platform/pricing/), from US$5 a month: up to 30 seconds |
 
   These are the figures on 30 December 2026, so check them again.
@@ -643,7 +643,7 @@ It takes about 5 to 10 business days to reach them. Refunds come out of your Str
 2. Click the three dots, then **Cancel subscription**.
 3. Choose when. At the end of the period, they keep what they've paid for. Immediately, they lose Premium now.
 
-   **Don't choose a custom date.** If it's after their next payment, they're still charged until then, and Stripe charges for part of the last period. Their Account page shows both dates.
+   **Don't choose a custom date.** If it's after their next payment, they're still charged until then, and Stripe charges for part of the last period. Their Account page shows both dates. If they then press **Keep Premium**, Stripe could add a charge for the rest of that period.
 4. Choose whether to refund them, then click **Cancel subscription**.
 
 If you chose the end of the period and they change their mind, they can press **Keep Premium** on their Account page.
