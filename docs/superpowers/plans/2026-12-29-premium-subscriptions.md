@@ -467,7 +467,7 @@ it("asks Stripe for exactly what the page showed", async () => {
 - Consumes: `premiumState`, `premiumPath`, `offerTerms`, `visitorCountry`
 - Produces: `GET /premium` as the only sales page; `GET /pricing` redirecting to it with its query kept; `GET /account`; `GET /premium/start?plan=&country=&trip=&feature=`; `AccountPage` with slots later tasks fill for the card, receipts and actions
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `/premium` has the title and heading "Get Llama Premium", both feature lists, both plans with their terms, the country form and one button. Every price and terms test from Task 8 still passes on this page.
   - `/pricing?country=NZ` redirects to `/premium?country=NZ`. With sales off, `/`, `/pricing` and `/premium` still match the sales-off snapshots exactly, and `/account` returns 404.
   - Signed out, the plans are radio buttons in a `method="get"` form to `/premium/start`. That redirects to `/login?next=` the same page with the plan, country, trip and feature, plus `pay=1`. An unknown plan or country is dropped.
@@ -475,11 +475,11 @@ it("asks Stripe for exactly what the page showed", async () => {
   - The header shows "Premium" and, when signed in, an Account menu containing "Account" and "Sign out". It opens without JavaScript and works by keyboard. "Pricing" is gone.
   - `/account` signed out goes to sign-in and back. Signed in, it shows the email and one row per membership state in the design's Account table, using the quoted text. **Manage billing** and **Cancel Premium** keep working as built until Tasks 11 to 13 replace them.
   - `?updated=1` and the `portal` problem move to `/account`; `checking`, `changed` and `checkout` stay on `/premium`.
-- [ ] **Step 2: Run** `npm test -- premium-page account sales-off`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Use `<details>` for the menu. Reuse Task 8's components rather than rewriting their logic, and delete what nothing uses.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Look at it** at phone and desktop widths, with JavaScript off, and by keyboard.
-- [ ] **Step 6: Commit** as `feat: one page to get Premium, and an Account page`.
+- [x] **Step 2: Run** `npm test -- premium-page account sales-off`. Expected: FAIL.
+- [x] **Step 3: Implement.** Use `<details>` for the menu. Reuse Task 8's components rather than rewriting their logic, and delete what nothing uses.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Look at it** at phone and desktop widths, with JavaScript off, and by keyboard.
+- [x] **Step 6: Commit** as `feat: one page to get Premium, and an Account page`.
 
 ---
 
@@ -500,7 +500,7 @@ it("asks Stripe for exactly what the page showed", async () => {
   - In the page: the session is the same as today's except `ui_mode: "form"` and `return_url` in place of `success_url` and `cancel_url`. Without it: `ui_mode: "hosted_page"`, unchanged.
   - Every double-payment, wrong-plan and changed-terms test from Tasks 6 and 8 runs for both kinds. A kept session of the other kind counts as not matching.
   - Each problem gives a `redirect` to the same address the browser would have been sent to. The origin check, sign-in and sales-off rules apply to the JSON request too.
-  - `salesProblem` reports a missing publishable key, one that isn't `pk_`, and a sandbox key paired with a live one.
+  - `salesProblem` reports a publishable key that isn't `pk_`, and a sandbox key paired with a live one. When it's missing, sales stay on, the button uses Stripe's full page, and one line is logged.
   - Only `/premium` and `/account` allow Stripe's addresses in the security policy: `script-src` and `frame-src` for `https://js.stripe.com` and `https://*.js.stripe.com`, `frame-src` for `https://hooks.stripe.com`, `connect-src` for `https://api.stripe.com`. Other pages' policies are unchanged.
   - The page has the pop-up's markup, hidden, with a label, a close button, the plan, what is due today and the first charge date.
 - [ ] **Step 2: Run** `npm test -- checkout pay-page stripe`. Expected: FAIL.
