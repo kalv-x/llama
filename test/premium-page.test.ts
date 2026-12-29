@@ -1,17 +1,18 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
-import { type Billing, ensureCustomer, getBilling, syncCustomer } from "../src/billing";
+import { type Billing, ensureCustomer, getBilling } from "../src/billing";
 import { offerTerms } from "../src/checkout";
 import type { CountryCode } from "../src/config";
 import { blankPlan } from "../src/planner";
 import { premiumState } from "../src/premium";
 import { addTrip } from "../src/trips";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { brokenDb, catchLogs, get, type Page, post, readPage, resetDb, signIn, stopClock } from "./helpers";
+import {
+  brokenDb, catchLogs, editBilling, from, get, IN_A_WEEK, NEXT_YEAR, NOW, type Page, post, readPage, resetDb, signIn, stopClock,
+  subscribe,
+} from "./helpers";
 
-const NOW = Date.UTC(2026, 11, 29);
-const IN_A_WEEK = Date.UTC(2027, 0, 5) / 1000, NEXT_YEAR = Date.UTC(2028, 0, 5) / 1000;
 const OFFER = 'action="/premium/checkout"', START = '<form class="stack edit" method="get" action="/premium/start">';
 const NOT_SOLD = "Premium is available in Australia, New Zealand and Singapore for now";
 
@@ -29,23 +30,11 @@ beforeEach(async () => {
 });
 
 const visit = (path: string, o: Parameters<typeof readPage>[1] = {}) => readPage(path, { cookie, ...o });
-const from = (country: string) => ({ headers: { "cf-ipcountry": country } });
 const newTrip = (owner = user) => addTrip(env, owner.id, "Kyoto", "2027-04-02", "2027-04-03", blankPlan(2));
 const row = async () => (await getBilling(env, user.id))!;
 
 /** Someone with a subscription that the database has heard about. */
-async function subscriber(o: Record<string, unknown> = {}, country: CountryCode = "AU") {
-  const customer = await ensureCustomer(env, user, country);
-  const subscription = stripe.addSubscription({ customer, periodEnd: NEXT_YEAR, ...o });
-  await syncCustomer(env, customer);
-  stripe.calls.length = 0;
-  return subscription;
-}
-
-/** Changes the row by hand, for what a sync only saves when something is wrong in Stripe. */
-const edit = (changes: Partial<Record<string, string | number | null>>) =>
-  env.DB.prepare(`UPDATE billing SET ${Object.keys(changes).map((k) => `${k} = ?`).join(", ")}`)
-    .bind(...Object.values(changes)).run();
+const subscriber = (o?: Record<string, unknown>, country?: CountryCode) => subscribe(stripe, user, o, country);
 
 const FREE = "Unlimited trips 5 AI plans a month Edit every day, or plan it all yourself See each day on a map Invite friends";
 const PREMIUM = "Everything in Free Unlimited AI plans, within fair use Optimised routes for each day Export to Google Maps Your trips offline";
@@ -58,7 +47,9 @@ function expectOffer({ main, text }: Page) {
 }
 
 /** Someone with a subscription sees what is in each plan and a way to their account, but nothing for sale and no price. */
-function expectMember({ main, text }: Page) {
+function expectMember({ html, main, text }: Page) {
+  expect(html).toContain("<title>Llama Premium | Llama</title>");
+  expect(main).toContain("<h1>Llama Premium</h1>");
   expect(main).toContain('href="/account"');
   for (const offer of ["/premium/checkout", "/premium/start", "/premium/manage", 'type="radio"', "<select"]) expect(main).not.toContain(offer);
   expect(text).not.toMatch(/Paying from|free trial|Subscribe|Save \d|\$\d|null|undefined|NaN/);
@@ -120,6 +111,14 @@ describe("the offer", () => {
     expect(page.main).toContain("Start 7-day free trial</button>");
     expect(page.hidden(OFFER)).toEqual({ country: "AU", terms: offerTerms("AU", true) });
     expect(stripe.calls).toEqual([]);
+  });
+
+  it("has its button straight after the plans, before the list of what's in Premium", async () => {
+    for (const who of [cookie, undefined]) {
+      const { text } = await visit("/premium", { cookie: who });
+      expect(text).toMatch(/Monthly A\$12 a month Free until 5 January, then A\$12 a month Start 7-day free trial/);
+      expect(text.indexOf("Start 7-day free trial")).toBeLessThan(text.indexOf(PREMIUM));
+    }
   });
 
   it("is sold as shown", async () => {
@@ -330,7 +329,7 @@ describe("someone who already has a subscription", () => {
 
   it("(waiting to switch plan) is told the same", async () => {
     await subscriber();
-    await edit({ next_plan: "monthly", next_change_at: NEXT_YEAR * 1000 });
+    await editBilling({ next_plan: "monthly", next_change_at: NEXT_YEAR * 1000 });
     const page = await visit("/premium");
     expectMember(page);
     expect(page.text).toContain("You're on Premium");

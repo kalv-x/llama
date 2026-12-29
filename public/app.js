@@ -33,6 +33,19 @@ for (const form of document.querySelectorAll("[data-confirm]")) {
   });
 }
 
+// The Account menu's label opens and closes it. Escape and pressing anywhere else close it too.
+const menu = document.querySelector("details.menu");
+if (menu) {
+  addEventListener("pointerdown", (event) => {
+    if (!menu.contains(event.target)) menu.open = false;
+  });
+  addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !menu.open) return;
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  });
+}
+
 // Coming back with the browser's Back button should show the form again, not the waiting screen.
 addEventListener("pageshow", (event) => {
   if (event.persisted) location.reload();

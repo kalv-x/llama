@@ -23,10 +23,11 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices }: 
 }) => {
   const state = premiumState(billing);
   const selling = state.kind === "offer" && country;
+  const title = state.kind === "offer" ? "Get Llama Premium" : "Llama Premium";
   return (
-    <Layout site={site} title="Get Llama Premium | Llama">
+    <Layout site={site} title={`${title} | Llama`}>
       <div class="heading-row">
-        <h1>Get Llama Premium</h1>
+        <h1>{title}</h1>
         {selling && <ChangeCountry country={selling} choices={choices} />}
       </div>
       {/* Only with the offer: someone who has a subscription now has nothing to try again. */}
@@ -109,7 +110,7 @@ const Offer = ({ signedIn, trial, country, choices }: {
     );
   };
   const plans: PlanName[] = ["yearly", "monthly"], selected = choices.plan ?? "yearly";
-  const form = (
+  const choose = (
     <>
       <fieldset>
         <legend>Choose a plan</legend>
@@ -117,22 +118,23 @@ const Offer = ({ signedIn, trial, country, choices }: {
           <label class="option"><input type="radio" name="plan" value={plan} checked={plan === selected} />{details(plan)}</label>
         ))}
       </fieldset>
-      <PremiumList />
       <button class="button">{trial ? `Start ${TRIAL_DAYS}-day free trial` : "Subscribe"}</button>
     </>
   );
   return signedIn ? (
     <form class="stack edit" method="post" action="/premium/checkout">
       <Hidden fields={{ country, trip: choices.trip, terms: offerTerms(country, trial) }} />
-      {form}
+      {choose}
       <p>Cancel any time.</p>
+      <PremiumList />
     </form>
   ) : (
     <form class="stack edit" method="get" action="/premium/start">
       <Hidden fields={{ country, feature: choices.feature, trip: choices.trip }} />
-      {form}
+      {choose}
       {/* Whether they have had one isn't known until then. */}
       <p>You'll sign in first. The free trial is for your first time on Premium. Cancel any time.</p>
+      <PremiumList />
     </form>
   );
 };

@@ -2,10 +2,16 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers";
 import { expect, onTestFinished, vi } from "vitest";
 import type { User } from "../src/auth";
-import { type Env, SESSION_LIFETIME } from "../src/config";
+import { ensureCustomer, syncCustomer } from "../src/billing";
+import { type CountryCode, type Env, SESSION_LIFETIME } from "../src/config";
 import worker from "../src/index";
+import type { FakeStripe } from "./fake-stripe";
 
 export const ORIGIN = "https://llama.test";
+
+/** When the page tests take place, and times in seconds, as Stripe gives them. */
+export const NOW = Date.UTC(2026, 11, 29);
+export const IN_A_WEEK = Date.UTC(2027, 0, 5) / 1000, NEXT_YEAR = Date.UTC(2028, 0, 5) / 1000;
 
 /** Empties every table, including any added by later migrations. */
 export async function resetDb(): Promise<void> {
@@ -56,6 +62,23 @@ export const get = (path: string, o: Options = {}) => send(path, {}, o);
 
 export const post = (path: string, form: Record<string, string>, o: Options = {}) =>
   send(path, { method: "POST", body: new URLSearchParams(form), headers: { origin: ORIGIN } }, o);
+
+/** Options for a request sent from this country. */
+export const from = (country: string) => ({ headers: { "cf-ipcountry": country } });
+
+/** Gives someone a subscription that the database has heard about. */
+export async function subscribe(stripe: FakeStripe, user: User, o: Record<string, unknown> = {}, country: CountryCode = "AU") {
+  const customer = await ensureCustomer(env, user, country);
+  const subscription = stripe.addSubscription({ customer, periodEnd: NEXT_YEAR, ...o });
+  await syncCustomer(env, customer);
+  stripe.calls.length = 0;
+  return subscription;
+}
+
+/** Changes the billing row by hand, for what a sync only saves when something is wrong in Stripe. */
+export const editBilling = (changes: Partial<Record<string, string | number | null>>) =>
+  env.DB.prepare(`UPDATE billing SET ${Object.keys(changes).map((k) => `${k} = ?`).join(", ")}`)
+    .bind(...Object.values(changes)).run();
 
 /** A page that loads, as HTML, as the words on it, and as the tags that matter for a form. */
 export async function readPage(path: string, o: Options = {}) {

@@ -19,7 +19,7 @@ const SignOut = ({ user }: { user: User }) => (
   <form method="post" action="/logout"><button class="link" title={`Signed in as ${user.email}`}>Sign out</button></form>
 );
 
-/** Opens and closes by itself in every browser, by mouse or keyboard, without JavaScript. */
+/** Opens and closes by itself in every browser, by mouse or keyboard. With JavaScript there are more ways to close it. */
 const AccountMenu = ({ user }: { user: User }) => (
   <details class="menu">
     <summary>Account</summary>

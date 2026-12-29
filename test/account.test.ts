@@ -1,13 +1,13 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
-import { ensureCustomer, getBilling, syncCustomer } from "../src/billing";
+import { ensureCustomer, getBilling } from "../src/billing";
 import type { CountryCode } from "../src/config";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { brokenDb, catchLogs, get, type Page, readPage, resetDb, signIn, stopClock } from "./helpers";
+import {
+  brokenDb, catchLogs, editBilling, from, get, IN_A_WEEK, NEXT_YEAR, NOW, type Page, readPage, resetDb, signIn, stopClock, subscribe,
+} from "./helpers";
 
-const NOW = Date.UTC(2026, 11, 29);
-const IN_A_WEEK = Date.UTC(2027, 0, 5) / 1000, NEXT_YEAR = Date.UTC(2028, 0, 5) / 1000;
 const MANAGE = 'action="/premium/manage"';
 const CANCEL = '<button class="button quiet" name="cancel" value="1">Cancel Premium</button>';
 const FAILED = "We couldn't take your payment. Update your card or approve the payment to keep Premium.";
@@ -28,21 +28,9 @@ beforeEach(async () => {
 });
 
 const visit = (path: string, o: Parameters<typeof readPage>[1] = {}) => readPage(path, { cookie, ...o });
-const from = (country: string) => ({ headers: { "cf-ipcountry": country } });
 
 /** Someone with a subscription that the database has heard about. */
-async function subscriber(o: Record<string, unknown> = {}, country: CountryCode = "AU") {
-  const customer = await ensureCustomer(env, user, country);
-  const subscription = stripe.addSubscription({ customer, periodEnd: NEXT_YEAR, ...o });
-  await syncCustomer(env, customer);
-  stripe.calls.length = 0;
-  return subscription;
-}
-
-/** Changes the row by hand, for what a sync only saves when something is wrong in Stripe. */
-const edit = (changes: Partial<Record<string, string | number | null>>) =>
-  env.DB.prepare(`UPDATE billing SET ${Object.keys(changes).map((k) => `${k} = ?`).join(", ")}`)
-    .bind(...Object.values(changes)).run();
+const subscriber = (o?: Record<string, unknown>, country?: CountryCode) => subscribe(stripe, user, o, country);
 
 /** Sets the subscription to change plan later, as the portal does. */
 function switching(subscription: Record<string, any>, plan: "monthly" | "yearly", at: number) {
@@ -144,7 +132,7 @@ describe("someone without a subscription", () => {
 
   it.each([null, "incomplete"])("is on the free plan if one never began (%s)", async (status) => {
     await ensureCustomer(env, user, "AU");
-    await edit({ status });
+    await editBilling({ status });
     const page = await visit("/account");
     expectNone(page);
     expect(page.text).toContain("You're on the free plan.");
@@ -168,7 +156,7 @@ describe("someone without a subscription", () => {
   it.each([null, IN_A_WEEK * 1000])("is told that Premium ended without a date if it isn't known (%s)", async (cancel_at) => {
     await subscriber({ status: "canceled" });
     // A date still to come was a plan that something else overtook.
-    await edit({ cancel_at });
+    await editBilling({ cancel_at });
     const page = await visit("/account");
     expectNone(page);
     expect(page.text).toContain("Premium ended.");
@@ -251,7 +239,7 @@ describe("what a subscriber sees", () => {
 
   it("the price they pay, not today's", async () => {
     await subscriber();
-    await edit({ amount: 4900 });
+    await editBilling({ amount: 4900 });
     const { text } = await visit("/account");
     expect(text).toContain("A$49 a year");
     expect(text).toContain("about A$4 a month");
@@ -262,13 +250,13 @@ describe("what a subscriber sees", () => {
     const late = Date.UTC(2027, 0, 4, 14) / 1000;
     await subscriber({ status: "trialing", currency: "sgd", periodEnd: late }, "SG");
     expect((await visit("/account", from("AU"))).text).toContain("Your trial ends 4 January, then S$50 a year.");
-    await edit({ country: "AU" });
+    await editBilling({ country: "AU" });
     expect((await visit("/account", from("SG"))).text).toContain("Your trial ends 5 January, then S$50 a year.");
   });
 
   it("nothing for sale, whatever the address says", async () => {
     await subscriber();
-    await edit({ amount: 4900 });
+    await editBilling({ amount: 4900 });
     const plain = await visit("/account");
     expect((await visit("/account?country=SG&plan=monthly&feature=route&problem=checkout", from("FR"))).main).toBe(plain.main);
   });
@@ -296,7 +284,7 @@ describe("what a subscriber sees", () => {
       ["past_due", nothing, FAILED],
     ])("(%s, %o) says what is", async (status, changes, expected) => {
       await subscriber({ status });
-      await edit(changes);
+      await editBilling(changes);
       const page = await visit("/account");
       expectSubscriber(page);
       expect(page.text).toContain(expected);
