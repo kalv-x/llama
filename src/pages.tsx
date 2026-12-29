@@ -14,7 +14,7 @@ export type TripInput = { to: string; start: string; end: string };
 
 const tripName = (trip: Trip) => `${daysLabel(eachDay(trip.start, trip.end).length)} in ${trip.place}`;
 
-function Layout({ site, title, children, wide }: { site: Site; title: string; children?: Child; wide?: boolean }) {
+export function Layout({ site, title, children, wide }: { site: Site; title: string; children?: Child; wide?: boolean }) {
   return (
     <html lang="en-AU">
       <head>

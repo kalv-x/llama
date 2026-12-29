@@ -5,7 +5,7 @@ import { ensureCustomer, getBilling, givesPremium, isLive, syncCustomer } from "
 import type { CountryCode, Env } from "../src/config";
 import { hasPremium } from "../src/premium";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { resetDb, signIn } from "./helpers";
+import { resetDb, signIn, stopClock } from "./helpers";
 
 const DAY = 86_400;
 /** A time in seconds, as Stripe gives them. */
@@ -32,31 +32,6 @@ function loggedErrors() {
     spy.mockRestore();
   });
   return spy;
-}
-
-/** Sets the clock by hand, so two syncs start at known times. */
-function stopClock(at: number) {
-  vi.useFakeTimers({ toFake: ["Date"], now: at });
-  onTestFinished(() => void vi.useRealTimers());
-}
-
-/** Stripe answers the next request for this path straight away, but the answer only arrives when told to. */
-function holdNextAnswer(path: string) {
-  const real = globalThis.fetch;
-  let arrive = () => {}, answer = () => {};
-  const arrival = new Promise<void>((resolve) => void (arrive = resolve));
-  const answered = new Promise<void>((resolve) => void (answer = resolve));
-  let held = false;
-  vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
-    const response = await real(...args);
-    if (!held && new URL(new Request(...args).url).pathname === path) {
-      held = true;
-      answer();
-      await arrival;
-    }
-    return response;
-  });
-  return { answered, arrive };
 }
 
 /** As if Stripe ignored the request to expand things in the list of subscriptions. */
@@ -148,7 +123,7 @@ describe("the Stripe customer", () => {
   it("stays the first one stored if two were made", async () => {
     // Either side of the hour, two clicks send different keys.
     stopClock(Date.UTC(2026, 11, 29, 9, 59, 59));
-    const slow = holdNextAnswer("/v1/customers");
+    const slow = stripe.holdNextAnswer("/v1/customers");
     const slowClick = customerIn("NZ");
     await slow.answered;
     vi.setSystemTime(Date.UTC(2026, 11, 29, 10));
@@ -334,7 +309,7 @@ describe("overlapping syncs", () => {
 
     const start = Date.now();
     stopClock(start);
-    const slow = holdNextAnswer(path);
+    const slow = stripe.holdNextAnswer(path);
     const older = syncCustomer(env, customer);
     await slow.answered;
 
@@ -355,13 +330,13 @@ describe("overlapping syncs", () => {
     const subscription = stripe.addSubscription({ customer });
     const start = Date.now();
     stopClock(start);
-    const slow = holdNextAnswer("/v1/subscriptions");
+    const slow = stripe.holdNextAnswer("/v1/subscriptions");
     const older = syncCustomer(env, customer);
     await slow.answered;
 
     vi.setSystemTime(start + 1);
     subscription.status = "canceled";
-    const slower = holdNextAnswer("/v1/subscriptions");
+    const slower = stripe.holdNextAnswer("/v1/subscriptions");
     const newer = syncCustomer(env, customer);
     await slower.answered;
 

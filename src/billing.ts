@@ -47,7 +47,9 @@ export const givesPremium = (status: string | null): boolean =>
   status !== null && ["trialing", "active", "past_due"].includes(status);
 
 /** The person's customer in Stripe, made the first time. Also saves the country they chose. */
-export async function ensureCustomer(env: Env, user: User, country: CountryCode): Promise<string> {
+export async function ensureCustomer(
+  env: Env, user: User, country: CountryCode, maxRetries?: number,
+): Promise<string> {
   const stored = await env.DB.prepare("UPDATE billing SET country = ? WHERE user_id = ? RETURNING stripe_customer_id AS id")
     .bind(country, user.id).first<{ id: string }>();
   if (stored) return stored.id;
@@ -56,7 +58,7 @@ export async function ensureCustomer(env: Env, user: User, country: CountryCode)
   // own errors for a key too, so the key changes each hour. At worst that leaves an unused customer in Stripe.
   // It refuses a key if anything else sent has changed, so the country isn't sent.
   const hour = new Date().toISOString().slice(0, "YYYY-MM-DDTHH".length);
-  const customer = await stripeFor(env).customers.create(
+  const customer = await stripeFor(env, maxRetries).customers.create(
     { email: user.email, metadata: { user_id: user.id } },
     { idempotencyKey: `llama-customer-${user.id}-${hour}` },
   );

@@ -1,5 +1,6 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { onTestFinished, vi } from "vitest";
 import type { User } from "../src/auth";
 import { type Env, SESSION_LIFETIME } from "../src/config";
 import worker from "../src/index";
@@ -55,3 +56,17 @@ export const get = (path: string, o: Options = {}) => send(path, {}, o);
 
 export const post = (path: string, form: Record<string, string>, o: Options = {}) =>
   send(path, { method: "POST", body: new URLSearchParams(form), headers: { origin: ORIGIN } }, o);
+
+/** Sets the clock by hand, so that times are known. Timers still run. */
+export function stopClock(at: number) {
+  vi.useFakeTimers({ toFake: ["Date"], now: at });
+  onTestFinished(() => void vi.useRealTimers());
+}
+
+/** Keeps what is logged out of the test output, to be read by the test. */
+export function catchLogs() {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => (error.mockRestore(), warn.mockRestore()));
+  return { error, warn, text: () => [...error.mock.calls, ...warn.mock.calls].map((call) => call.join(" ")).join("\n") };
+}

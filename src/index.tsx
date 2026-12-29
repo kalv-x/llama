@@ -2,7 +2,10 @@ import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
 import { checkCode, cleanEmail, endSession, sendCode, type User, userFromToken } from "./auth";
+import { getBilling, givesPremium } from "./billing";
+import { finishCheckout, startCheckout } from "./checkout";
 import { DAY, type Env, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
+import { isCountry, isPlan } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
 import {
@@ -11,7 +14,9 @@ import {
 } from "./pages";
 import { blankPlan, makePlan } from "./planner";
 import { hasPremium, isFeature, PREMIUM_FEATURES } from "./premium";
-import { addTrip, claimPlan, deleteTrip, getTrip, listTrips, plansLeft, plansReset, refundPlan, saveDay } from "./trips";
+import { WelcomePage } from "./premium-pages";
+import { errorForLog, salesOn } from "./stripe";
+import { addTrip, claimPlan, deleteTrip, getTrip, listTrips, plansLeft, plansReset, refundPlan, saveDay, type Trip } from "./trips";
 import { handleWebhook } from "./webhook";
 
 type App = { Bindings: Env; Variables: { user: User | null } };
@@ -24,7 +29,9 @@ const TEST_EMAIL = "mia@example.com";
 
 app.use(secureHeaders({
   contentSecurityPolicy: {
-    defaultSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'none'"], frameAncestors: ["'none'"], formAction: ["'self'"],
+    defaultSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'none'"], frameAncestors: ["'none'"],
+    // Some browsers also check where a form's answer redirects to.
+    formAction: ["'self'", "https://checkout.stripe.com", "https://billing.stripe.com"],
   },
   referrerPolicy: "strict-origin-when-cross-origin",
 }));
@@ -110,12 +117,57 @@ app.post("/logout", async (c) => {
 const signedIn = async (c: Ctx, next: () => Promise<void>) => {
   if (c.get("user")) return next();
   const url = new URL(c.req.url);
-  const back = c.req.method === "GET" ? url.pathname + url.search : "/trips";
+  const back = c.req.method === "GET" ? url.pathname + url.search
+    : url.pathname.startsWith("/premium/") ? "/premium" : "/trips";
   return c.redirect(`/login?next=${encodeURIComponent(back)}`, 303);
 };
 app.use("/new", signedIn);
 app.use("/trips", signedIn);
 app.use("/trips/*", signedIn);
+
+/** Hides the pages for paying while Premium isn't sold. */
+const whenSelling = async (c: Ctx, next: () => Promise<void>) => (salesOn(c.env) ? next() : c.notFound());
+
+/** Something a payment shouldn't fail for, so if it can't be read it's as if it weren't there. */
+const ifReadable = <T,>(lookup: Promise<T | null>): Promise<T | null> => lookup.catch((error) => {
+  console.error("Carrying on without something that couldn't be read:", errorForLog(error));
+  return null;
+});
+
+/** The trip someone was on when they went to pay, if it's theirs. */
+const cameFrom = async (c: Ctx, id: string | undefined): Promise<Trip | null> =>
+  (id ? ifReadable(getTrip(c.env, c.get("user")!.id, id)) : null);
+
+app.post("/premium/checkout", whenSelling, signedIn, async (c) => {
+  // The country is the one they chose on the page, wherever they are now.
+  const plan = await field(c, "plan"), country = await field(c, "country");
+  if (!isPlan(plan) || !isCountry(country)) return c.redirect("/premium", 303);
+  const trip = await cameFrom(c, await field(c, "trip"));
+  const started = await startCheckout(c.env, c.get("user")!, {
+    plan, country, origin: new URL(c.req.url).origin, tripId: trip?.id,
+  });
+  if ("url" in started) return c.redirect(started.url, 303);
+  return c.redirect(started.problem === "subscribed" ? "/premium" : "/premium?problem=checkout", 303);
+});
+
+app.get("/premium/welcome", whenSelling, signedIn, async (c) => {
+  const user = c.get("user")!;
+  const result = await finishCheckout(c.env, user, c.req.query("session_id") ?? "");
+  if (result === "unknown") return c.notFound();
+  if (result === "open") return c.redirect("/premium", 303);
+  const billing = result === "done" ? await ifReadable(getBilling(c.env, user.id)) : null;
+  if (!billing) {
+    return page(c, (
+      <MessagePage site={site(c)} title="We're checking your payment">
+        If you finished paying, Premium will appear shortly. You won't need to pay again.
+      </MessagePage>
+    ));
+  }
+  // An old link, opened after Premium has ended.
+  if (!givesPremium(billing.status)) return c.redirect("/premium", 303);
+  const trip = await cameFrom(c, c.req.query("trip"));
+  return trip ? c.redirect(`/trips/${trip.id}`, 303) : page(c, <WelcomePage site={site(c)} billing={billing} />);
+});
 
 function problemWith({ to, start, end }: TripInput): string | null {
   if (!to) return "Enter where you're going.";

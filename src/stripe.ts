@@ -8,6 +8,12 @@ export const stripeFor = (env: Env, maxRetries = 2) =>
     apiVersion: STRIPE_API_VERSION, httpClient: Stripe.createFetchHttpClient(), maxNetworkRetries: maxRetries,
   });
 
+/** What went wrong, for the log. Stripe's own words are left out, because they can repeat an email address or part of a key. */
+export function errorForLog(error: unknown): string {
+  if (!(error instanceof Stripe.errors.StripeError)) return error instanceof Error ? error.message : String(error);
+  return [error.type, error.statusCode, error.code, error.param, error.requestId].filter(Boolean).join(" ");
+}
+
 /** Why Premium must not be sold although Stripe is set up. Null if nothing is wrong, or it isn't set up. */
 export function salesProblem(env: Env): string | null {
   if (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET) return null;

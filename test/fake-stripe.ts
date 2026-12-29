@@ -29,6 +29,11 @@ export type FakeStripe = {
   addSubscription(o: NewSubscription): Obj;
   /** Makes matching requests fail, `times` times or for the rest of the test. */
   fail(path: string | RegExp, status: number, times?: number): void;
+  /**
+   * Stripe answers the next request for this route straight away, but the answer only arrives when told to.
+   * `route` is a path, or a method and a path such as "GET /v1/checkout/sessions".
+   */
+  holdNextAnswer(route: string): { answered: Promise<void>; arrive(): void };
 };
 
 class StripeFailure extends Error {
@@ -79,6 +84,7 @@ function catalogue() {
 
 export function fakeStripe(): FakeStripe {
   const failures: { path: string | RegExp; status: number; times: number }[] = [];
+  const holds: { route: string; answer(): void; arrival: Promise<void> }[] = [];
   const replies = new Map<string, { body: string; result: Obj }>();
   const failedKeys = new Map<string, number>();
   const emailKeys = new Set<string>();
@@ -109,6 +115,13 @@ export function fakeStripe(): FakeStripe {
       return subscription;
     },
     fail: (path, status, times = Infinity) => void failures.push({ path, status, times }),
+    holdNextAnswer(route) {
+      let arrive = () => {}, answer = () => {};
+      const arrival = new Promise<void>((resolve) => void (arrive = resolve));
+      const answered = new Promise<void>((resolve) => void (answer = resolve));
+      holds.push({ route, answer, arrival });
+      return { answered, arrive };
+    },
   };
 
   /** Stripe leaves currency_options out unless it is asked to expand it. */
@@ -309,7 +322,19 @@ export function fakeStripe(): FakeStripe {
     }
   }
 
-  vi.stubGlobal("fetch", fakeFetch);
+  async function fetchOrHold(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const request = new Request(input, init);
+    const { pathname } = new URL(request.url), { method } = request;
+    // Taken off the list first, so only one request is held.
+    const at = holds.findIndex((h) => h.route === pathname || h.route === `${method} ${pathname}`);
+    const [held] = at < 0 ? [] : holds.splice(at, 1);
+    const response = await fakeFetch(request);
+    held?.answer();
+    await held?.arrival;
+    return response;
+  }
+
+  vi.stubGlobal("fetch", fetchOrHold);
   onTestFinished(() => void vi.unstubAllGlobals());
   return fake;
 }

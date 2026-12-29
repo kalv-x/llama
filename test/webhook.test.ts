@@ -1,28 +1,20 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import Stripe from "stripe";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { User } from "../src/auth";
 import { ensureCustomer, getBilling } from "../src/billing";
 import type { Env } from "../src/config";
 import worker from "../src/index";
 import { WEBHOOK_EVENTS } from "../src/webhook";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { ORIGIN, post, resetDb, send, signIn } from "./helpers";
+import { catchLogs, ORIGIN, post, resetDb, send, signIn } from "./helpers";
 
 let stripe: FakeStripe;
 let user: User;
 let cookie: string;
 let customer: string;
 let logs: ReturnType<typeof catchLogs>;
-
-/** Keeps what is logged out of the test output, to be read by the test. */
-function catchLogs() {
-  const error = vi.spyOn(console, "error").mockImplementation(() => {});
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  onTestFinished(() => (error.mockRestore(), warn.mockRestore()));
-  return { error, warn, text: () => [...error.mock.calls, ...warn.mock.calls].map((call) => call.join(" ")).join("\n") };
-}
 
 beforeEach(async () => {
   await resetDb();
