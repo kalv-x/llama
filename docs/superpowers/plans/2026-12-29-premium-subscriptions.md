@@ -592,7 +592,7 @@ it("asks Stripe for exactly what the page showed", async () => {
   - `salesOn(env: Env): boolean`: `membersOn`, no `salesProblem`, and sales not closed
   - `Site.selling` is renamed `Site.members` and follows `membersOn`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `PREMIUM_SALES`: unset, `""`, `"open"`, `" Open "` are open. `"closed"`, `"close"`, `"off"`, `"false"` are closed. An unknown value logs a warning that names the setting.
   - Closed, signed out and signed in without a membership: `/premium` says "Premium isn't open to new members right now.", with no form, price, country picker or `js.stripe.com` in the page or its security policy. `/pricing` still leads to `/premium`. `/premium/start` leads to `/premium`. `POST /premium/checkout` leads to `/premium` by redirect, or by JSON for the script, and asks Stripe for nothing.
   - Closed, as a member: `/premium` is as it is while open. `/account`, cancel, keep, switch, keep yearly, `/premium/manage` and `/premium/welcome` work, and Premium features stay on. Someone who paid on a page opened before closing gets Premium.
@@ -600,17 +600,18 @@ it("asks Stripe for exactly what the page showed", async () => {
   - The same three groups pass with `PREMIUM_SALES` open and `SITE_URL` missing, with a wrong publishable key, and with a live key and no legal text. `/premium` logs the reason.
   - A live key with `SHOW_CODES` or `DEV_MODE`: "coming soon", `/account` and changes to it give 404, the webhook gives 503, and `/dev/end-subscription` asks Stripe for nothing.
   - No secrets: today's "coming soon" pages, and `/account` gives 404.
-- [ ] **Step 2: Run** `npm test -- sales stripe`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Only `/premium/start`, `POST /premium/checkout` and the offer on `/premium` ask `salesOn`. Everything else that asks it today asks `membersOn`. While closed, no page says Premium is "coming soon", and the link on the front page reads "About Premium". Add `"PREMIUM_SALES": "open"` to `wrangler.jsonc` with a comment saying what `"closed"` does.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Commit** as `feat: close new sales without locking out members`.
+- [x] **Step 2: Run** `npm test -- sales stripe`. Expected: FAIL.
+- [x] **Step 3: Implement.** Only `/premium/start`, `POST /premium/checkout` and the offer on `/premium` ask `salesOn`. Everything else that asks it today asks `membersOn`. While closed, no page says Premium is "coming soon", and the link on the front page reads "About Premium". Add `"PREMIUM_SALES": "open"` to `wrangler.jsonc` with a comment saying what `"closed"` does.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Commit** as `feat: close new sales without locking out members`.
 
 ---
 
 ### Task 13: Change card, pay a failed bill, and remove the portal
 
 **Files:**
-- Modify: `src/membership.ts`, `src/account-pages.tsx`, `src/index.tsx`, `src/checkout.ts`, `src/stripe.ts`, `scripts/stripe-catalog.ts`, `test/fake-stripe.ts`
+- Create: `src/card.ts`
+- Modify: `src/membership.ts`, `src/switching.ts`, `src/account-pages.tsx`, `src/index.tsx`, `src/checkout.ts`, `src/stripe.ts`, `public/pay.js`, `scripts/stripe-catalog.ts`, `scripts/stripe-setup.ts`, `test/fake-stripe.ts`
 - Delete: `test/portal.test.ts`
 - Test: `test/card.test.ts`, `test/stripe.test.ts`
 
@@ -625,11 +626,18 @@ it("asks Stripe for exactly what the page showed", async () => {
   - Starting creates a session with `mode: "setup"`, the stored customer, the subscription's currency, and cards and Link only, for both kinds of page.
   - Finishing checks the session is theirs, finished and in `setup` mode. It makes the card the default for the subscription and the customer. Another person's session, or a payment session, gives 404.
   - With an open bill after a failed payment, it's paid with the new card, and `/account` shows Premium as active. A decline says so and keeps the new card. A payment needing approval goes to that bill's page.
-  - With no open bill, nothing is charged. Loading the finish page twice charges once.
+  - With no open bill, nothing is charged. Loading the finish page twice, or in two tabs at once, charges once. Stripe answers a bill that's already paid with a 400 and no code, so the bill is read again to tell.
+  - Reopening an old finish link never brings back an old card: if the customer has a newer completed Checkout Session, nothing is changed and it leads to `/account`.
+  - If Stripe's answer is lost, or is a 409, 429 or 5xx, read again. Say it's done only if Stripe shows it, and never say nothing was charged unless that's certain.
+  - A membership that has ended, or ends before they finish, is never charged. Changing card isn't offered without a live membership.
+  - With a plan switch waiting, the schedule stays as it is and the new card is used at the switch.
+  - Works while new sales are closed. With no valid publishable key, it uses Stripe's own page and the key never reaches the browser.
   - After a failed payment, the Account page also has "Approve or pay this bill", leading to the open invoice's page.
   - The portal is gone: no `/premium/manage`, `portalConfig`, `openPortal`, **Manage billing** or `billing.stripe.com` in the code. The setup script creates only the product and prices, and leaves existing portal configurations alone.
 - [ ] **Step 2: Run** `npm test -- card stripe`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Pay only invoices of the stored subscription, never another open bill.
+- [ ] **Step 3: Implement.** Pay only invoices of the stored subscription, never another open bill. Every message that points to **Manage billing** now points to **Change card**. In `src/switching.ts`, a 400 `resource_missing` counts as a declined card only when the error has no `param`: Stripe's no-card error has none.
+
+Seen in the sandbox: setup sessions accept `ui_mode: "form"` with `return_url`, and `hosted_page` with `success_url` and `cancel_url`, with `currency`, `allowed_payment_method_types: ["card", "link"]` and `customer_update`. Updating the subscription's card also updates the waiting schedule's. `invoices.pay` with the new card makes a `past_due` subscription `active`. A decline is a 402 `card_declined`; a card needing approval is a 402 `invoice_payment_intent_requires_action`, and the bill stays open with a `hosted_invoice_url`.
 - [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
 - [ ] **Step 5: Try it in the sandbox:** change card while active, and recover from a failed renewal on a test clock.
 - [ ] **Step 6: Commit** as `feat: change card in Llama, and drop Stripe's portal`.
