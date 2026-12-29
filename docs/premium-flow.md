@@ -1,6 +1,6 @@
 # How Llama Premium works, end to end
 
-A map of what's built, as of 29 December 2026, on the branch `premium-subscriptions`. For the reasons behind it, see the [design](superpowers/specs/2026-12-29-premium-subscriptions-design.md). For the build steps, see the [plan](superpowers/plans/2026-12-29-premium-subscriptions.md).
+A map of what's built, as of 30 December 2026, on the branch `premium-subscriptions`. For the reasons behind it, see the [design](superpowers/specs/2026-12-29-premium-subscriptions-design.md). For the build steps, see the [plan](superpowers/plans/2026-12-29-premium-subscriptions.md).
 
 **Colours in the diagrams**
 
@@ -89,7 +89,8 @@ flowchart TD
     D2 --> D
     RES -- Yes --> RET["/premium/welcome"]
     RET --> CK{"Is this session theirs,<br/>and finished?"}
-    CK -- "Not theirs" --> NF["Page not found"]
+    CK -- "Someone else's here" --> NF["This payment belongs to<br/>another account. Sign out"]
+    CK -- "Not one of Llama's" --> N4["Page not found"]
     CK -- "Not finished" --> BP["Back to /premium"]
     CK -- "Can't tell yet" --> LT["If you finished paying, Premium<br/>will appear shortly"]
     CK -- Yes --> ON["You're on Premium"]
@@ -98,10 +99,10 @@ flowchart TD
     classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
     classDef stop fill:#fbd9d9,stroke:#a11,color:#111
     class O,T,D,CL,PAY,BK,AP,RES,RET,CK,ON built
-    class H,N,D2,NF,BP,LT stop
+    class H,N,D2,NF,N4,BP,LT stop
 ```
 
-With JavaScript off, the button goes straight to Stripe's own page. Google Pay, Apple Pay and Link's own windows still need checking once a site is online.
+With JavaScript off, the button goes straight to Stripe's own page. Link isn't offered there, because Stripe would pre-tick saving the card to it. Google Pay, Apple Pay and Link's own windows still need checking once a site is online.
 
 ## 4. Staying in step with Stripe
 
@@ -122,14 +123,17 @@ flowchart TD
     CH --> G5{"Did a newer sync<br/>finish first?"}
     G5 -- Yes --> KP["Keep the newer answer"]
     G5 -- No --> SV["Save status, plan, price and dates"]
+    CH --> OB["Void any open bill of a<br/>subscription that has ended"]
 
     U["Welcome, Account and<br/>membership changes"] --> SY
 
     classDef built fill:#d6f0dd,stroke:#1f7a3d,color:#111
     classDef stop fill:#fbd9d9,stroke:#a11,color:#111
-    class E,G1,G2,G3,SY,G4,CH,G5,KP,SV,U built
+    class E,G1,G2,G3,SY,G4,CH,G5,KP,SV,U,OB built
     class E503,E400,E200,E500 stop
 ```
+
+**If every message about a change is lost,** nothing checks again until that person next does something with their membership. A regular check is planned for before launch.
 
 **If someone ever has two subscriptions,** the one that counts is the first of these: one that gives Premium and is still renewing, one that gives Premium, any that's still live, then the newest. The owner gets a log line, because they may be paying twice.
 
@@ -163,7 +167,9 @@ stateDiagram-v2
 | Failed for good, or paused | `unpaid`, `paused` | No, and can't buy a second subscription |
 | Free | `canceled`, or nothing | No |
 
-The 2 weeks and the cancelling afterwards are a Stripe Dashboard setting. It still has to be set (Tasks 17 and 18).
+The 2 weeks and the cancelling afterwards are a Stripe Dashboard setting. It's set in the sandbox, and the [setup guide](setup-guide.md) says how to set it for real payments.
+
+If the owner chooses an end date in Stripe that's after the next payment, the person isn't "Ending" yet. Account shows the next payment and the end date.
 
 ## 6. Cancelling, and changing your mind
 
@@ -235,7 +241,7 @@ Two tabs switching at the same moment can't charge twice: in the sandbox, the se
 flowchart TD
     F["A renewal fails"] --> P["Premium stays on while<br/>Stripe retries for about 2 weeks"]
     P --> A["/account: we couldn't take your payment,<br/>and the amount owed"]
-    P -- "Retries run out" --> E["Subscription ends, back to Free"]
+    P -- "Retries run out" --> E["Subscription ends, back to Free.<br/>The bill can't be paid any more"]
     A --> C1["Cancel: ends today,<br/>the card isn't tried again"]
     A --> C2["Approve or pay this bill:<br/>Stripe's page for that one bill"]
     A --> C3["Change card"]
@@ -277,7 +283,7 @@ The amount is Stripe's own figure for the next charge, so credit and a waiting s
 
 ## 10. Edge cases at a glance
 
-**Closing new sales:** set `PREMIUM_SALES` to `"closed"` in `wrangler.jsonc` and publish. New people see "Premium isn't open to new members right now." Members keep Premium, their account and Stripe's updates. Never remove the Stripe keys instead: that locks members out while Stripe keeps charging them.
+**Closing new sales:** set `PREMIUM_SALES` to `"closed"` in `wrangler.jsonc` and publish. New people see "Premium isn't open to new members right now." Members keep Premium, their account and Stripe's updates. Never remove the Stripe keys instead: members would lose their Account page and any way to cancel, while Stripe kept charging them.
 
 | What could go wrong | What Llama does | Status |
 |---|---|---|
@@ -297,13 +303,20 @@ The amount is Stripe's own figure for the next charge, so credit and a waiting s
 | Cancelling just after a trial ends | Ends straight away, no charge | Built |
 | Cancelling while a switch is waiting | Removes the switch first | Built |
 | Two subscriptions by accident | One cancel ends both, owner is alerted | Built |
-| Customer deleted in Stripe | Loses Premium correctly. Can't buy again on the same account yet | Decide in Task 17 |
+| Customer deleted in Stripe | Loses Premium correctly, but can't buy again on the same account. The setup guide says not to delete one | Known limit |
 | Switch costs a cent more than shown | Asks again before charging | Built |
 | Cancel and a switch to monthly pressed together | The cancel wins | Built |
-| Cancel and a switch to yearly at the same instant | They could pay for a year that's also set to end | Final review |
+| Cancel and a switch to yearly at the same instant | They could pay for a year that's also set to end | Known limit |
 | A new bill appears while changing card | Isn't charged, and the new amount is shown | Built |
 | Old card-change link reopened | The newer card stays | Built |
 | An older bill is still unpaid when they cancel | Premium ends today, so it can't be charged later. The page says so first | Built |
+| A bill's emailed link is opened after Premium has ended | The bill was voided, so it can't be paid. If someone paid just before that, the owner is told to refund them | Built |
+| The owner sets a later end date in Stripe | Account shows the next payment and the end date, and Cancel still works | Built |
+| Payments are paused in Stripe | Account says so, and promises no next payment | Built |
+| Paid as one person, came back signed in as another | "This payment belongs to another account", with a way to sign out | Built |
+| Sandbox keys on a site that's online | A warning in the log, because a test card would give anyone Premium | Built |
+| Resend's daily limit is reached | Sign-in says "We can't send codes right now. Try again later." | Built |
+| Every update about a change is lost | Premium could stay on after it should end | Before launch |
 | A payment goes through while the cancel page is open | Nothing is cancelled, and the page is shown again | Built |
 | Real payments before the legal pages are final | Refused | Built |
 | Something goes wrong after opening | Close new sales. Members notice nothing | Built |
@@ -322,9 +335,8 @@ Neither button exists on a site online.
 
 ## 12. What's left
 
-1. **Stop 4:** the owner tries the new pages, sees the emails and reads the legal pages.
-2. **A last sandbox walk-through and a review of everything** (18). Then Stop 5: merge, and put it on GitHub.
-3. **Put aside for later:** separate AI plan limits for free and Premium.
+1. **Finish the review of everything,** then Stop 5: merge, and put it on GitHub.
+2. **Before launch, for the owner to start:** a regular check for lost updates from Stripe, what refunds and disputes do to Premium, separate AI plan limits for free and Premium, and the features that aren't built yet.
 
 ## 13. Where things are in the code
 

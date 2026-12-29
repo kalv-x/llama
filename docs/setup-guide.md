@@ -702,7 +702,7 @@ This stops new people buying. Members keep Premium, and everything on their Acco
 
 **Someone with the payment form already open can still pay,** for up to a day. They get Premium as normal, and you can refund them.
 
-**Don't remove the Stripe keys instead.** Members would lose Premium and their Account page, while Stripe kept charging them.
+**Don't remove the Stripe keys instead.** Members would lose their Account page and any way to cancel, while Stripe kept charging them.
 
 ---
 

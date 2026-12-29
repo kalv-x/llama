@@ -1,6 +1,6 @@
 # Premium subscriptions for Llama
 
-Status: **approved by the owner**, 29 December 2026. Not built yet. An earlier draft was checked by a separate reviewer. This version was then checked against Stripe's [SaaS subscriptions guide](https://docs.stripe.com/get-started/use-cases/saas-subscriptions), and against Stripe's implementation planner.
+Status: **approved by the owner**, 29 December 2026, and built on the branch `premium-subscriptions`. Still to come: the AI plan limits, and what's under "Before charging real customers". [The flow map](../../premium-flow.md) shows how it works. An earlier draft was checked by a separate reviewer. This version was then checked against Stripe's [SaaS subscriptions guide](https://docs.stripe.com/get-started/use-cases/saas-subscriptions), and against Stripe's implementation planner.
 
 Decided by the owner: one "Get Llama Premium" page; paying in a pop-up on that page; managing a membership inside Llama, not in Stripe's portal; keep every feature on the sales pages; keep A$59 a year; launch in Australia, New Zealand and Singapore, at NZ$15 or NZ$75 and S$10 or S$50; only cards, Apple Pay, Google Pay and Link at launch; Adaptive Pricing off for launch; a reminder 1 day before a trial ends; both Stripe's and Llama's sign-up emails on for the demo.
 
@@ -87,7 +87,7 @@ The screens are drawn in [docs/design/premium-screens.html](../../design/premium
 - **It never opens blank.** An outline of the form shows straight away. Llama asks Stripe its questions at the same time where the order doesn't matter, and Stripe's fields start loading before the answers are back.
 - Closing it changes nothing. The country and plan stay selected.
 - After paying, they go to the trip they came from or a short welcome.
-- Without JavaScript, or if the form can't load, the same button uses Stripe's full payment page. Nobody is left unable to pay.
+- Without JavaScript, or if the form can't load, the same button uses Stripe's full payment page. Nobody is left unable to pay. That page asks for the name on the card. Link is off there, because Stripe would pre-tick saving the card to it.
 - **It must not cover a bank's approval step.** Stripe opens that over the whole page. The browser's built-in `<dialog>` would hide it, so the pop-up is built another way.
 
 ### Account
@@ -183,6 +183,8 @@ Each of these was tried in the owner's sandbox on 29 December 2026.
 | Cancel just after a trial ends or a plan renews | Stripe waits about an hour before charging. Until the new bill is paid, end it straight away, because ending with the period would still charge them |
 | Cancel with any older bill unpaid | End it straight away. In the sandbox, ending with the period still let Stripe charge the old bill afterwards |
 | Cancel with more than one subscription | End all of them, so "You won't be charged again" is true |
+| A subscription has ended, however that happened | Void its open bills. Stripe stops collecting them, but its emailed link would still take the money, for nothing |
+| The owner sets a later end date in the Dashboard | It isn't a cancellation until its last period, so Account shows the next payment and the end date, and Cancel works. Switching isn't offered |
 | Change card | Collect the card in the pop-up without charging, then use it for this subscription. If the page showed a payment that's owed, pay that bill with the new card, and never more than was shown |
 
 - **Nobody pays more than the amount they confirmed.** Stripe works out the credit at the moment of the switch and won't take a fixed moment. So Llama checks the amount again when they press the button. If it's the same or less, it goes ahead. If it's more, even by a cent, or the page is over an hour old, Llama shows the new amount and asks again. The credit falls by about a cent every half hour, so this is rare.
@@ -201,14 +203,16 @@ A new `billing` table has one row per person, created before their first Checkou
 | `stripe_customer_id` | Unique; how a webhook finds the person |
 | `stripe_subscription_id`, `status`, `plan` | Current subscription, as Stripe reports it |
 | `amount`, `currency` | What this person is actually charged |
-| `current_period_end`, `cancel_at` | Dates shown on `/premium` |
+| `current_period_end` | When the next payment is due, or a trial ends |
+| `cancel_at` | When it's set to end, or when it ended |
 | `next_plan`, `next_amount`, `next_change_at` | A plan switch waiting to happen, if any |
 | `country` | Launch country chosen at checkout; used for dates in emails |
 | `started_email_for`, `trial_email_for`, `renewal_email_for` | Which subscription or renewal date each email was last sent for |
+| `email_tried_at` | When the email job last tried this person, so that those who keep failing don't hold up the rest |
 | `trial_used_at` | Set the first time a trial starts and never cleared |
 | `updated_at` | Last sync |
 
-`plan_requests` gains a `premium` column, defaulting to 0. No card details reach Llama.
+No card details reach Llama. The AI plan limits, which come later, will add a `premium` column to `plan_requests`.
 
 ### Who has Premium
 
@@ -229,7 +233,6 @@ Someone who cancels keeps Premium until the period they paid for ends, because S
 - Before creating a session, expire that customer's open Checkout Sessions, so two tabs can't both be paid.
 - Two clicks at once must not create two Stripe customers.
 - A sync never replaces a current subscription with an older or ended one. If a customer ever has two live subscriptions, keep the stored one and log an error for the owner, unless only the other one gives Premium, or only the other one is still renewing. Someone must always be able to see and cancel what is charging them.
-- As a backstop, turn on Stripe's own [limit of one subscription per customer](https://docs.stripe.com/payments/checkout/limit-subscriptions), sending people to `/account`. Stripe's list of statuses it checks doesn't include trials, so test that case and don't rely on this alone.
 
 ### Prices
 
@@ -251,6 +254,10 @@ Stripe holds the prices, found by the lookup keys `premium_monthly` and `premium
 - **The welcome page can't sync:** say the payment went through and Premium will appear shortly. The webhook finishes the job.
 - **The webhook can't sync:** return an error so Stripe retries, which it does for up to three days.
 - **A webhook is for an unknown customer:** log it and return success.
+- **An old bill can't be voided:** log it, carry on, and try again at the next sync of that customer. If a bill is paid after its subscription ended, log an error naming the customer and the bill, so the owner can refund it.
+- **Someone comes back from paying while signed in as somebody else:** say that the payment belongs to another account, with a way to sign out, and nothing about whose it is.
+- **Stripe takes over 20 seconds to answer a try:** treat the answer as lost, not as a refusal.
+- **Resend won't send any more for now:** sign-in says "We can't send codes right now. Try again later."
 
 ### Turning it on
 
@@ -265,7 +272,7 @@ An escape hatch for when something goes wrong after opening (approved by the own
 - **Setup problems close new sales only:** `SITE_URL` missing, a wrong publishable key, or a live key without the legal text. The reason is logged. None of them may lock out a member or drop Stripe's updates.
 - **A live key with `SHOW_CODES` or on a computer still turns everything off,** members included, because anyone could sign in as them.
 - **It isn't instant for a payment page that's already open.** Stripe lets that one be paid until it expires, within a day. Whoever pays gets Premium as normal. To stop those too, expire them in Stripe.
-- Removing the secrets is not the way to stop sales once there are members: it would lock them out while Stripe kept charging them.
+- Removing the secrets is not the way to stop sales once there are members. They'd lose their Account page and any way to cancel, while Stripe kept charging them.
 
 ## Emails
 
@@ -394,7 +401,7 @@ Sandbox customers don't exist in live mode, so test records must never reach the
 
 ## Testing
 
-Automated tests cover the Premium rule for each status, sync (repeated, out of order, second subscription), webhook signatures, one trial per account, each email (sent once, right time, not after cancelling), the price mismatch check in each currency, the currency set on each Checkout Session, the launch country rules, double-checkout protection and the AI plan limits.
+Automated tests cover the Premium rule for each status, sync (repeated, out of order, second subscription), webhook signatures, one trial per account, each email (sent once, right time, not after cancelling), the price mismatch check in each currency, the currency set on each Checkout Session, the launch country rules and double-checkout protection.
 
 By hand in the sandbox, in two groups:
 
@@ -409,6 +416,8 @@ By hand in the sandbox, in two groups:
 - **Decide what a refund or dispute does to Premium.** Until then, someone who is refunded or disputes a charge keeps Premium unless the owner also cancels their subscription. Ending it automatically means also listening for `charge.refunded` and `charge.dispute.created`.
 - An accountant's advice on GST in all three countries.
 - The text for terms, a privacy policy and a refund policy. Llama has none of these today. The build adds the pages and footer links, and Checkout must not go live with them empty, or with the placeholder text they start with.
+- **Updates that never arrive.** If every webhook about a change is lost, Llama's copy goes out of date, and Premium could stay on after it should have ended. Decided by the owner: build a regular check with Stripe before launch, not now.
+- Paid plans for Resend and Cloudflare. Resend's free plan sends 100 emails a day, sign-in codes included, and Cloudflare's stops a page that needs over 10 milliseconds of processing.
 - Working emails from a verified domain, with `SHOW_CODES` off. Sign-in codes and all three Premium emails depend on this.
 - Stripe's trial reminder turned off in live mode, if Llama's welcome is the one you keep.
 - Confirmation from Stripe that the sign-up email and 1-day reminder meet the current card rules for a 7-day trial.

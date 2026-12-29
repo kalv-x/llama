@@ -136,7 +136,7 @@ export const LEGAL: Record<LegalName, LegalPage> = {
       },
       {
         heading: "Stripe, for payments",
-        text: "When you start to buy Premium, we send Stripe your email address, your Llama account ID, and the plan and currency you choose. If you came from a trip, we also send that trip's ID, so you can go back to it after paying. Stripe keeps your card and its country, and your name or address if Apple Pay, Google Pay or Link supplies one. On pages where you can pay or change your card, Stripe also collects information about your device and how you use the page, to help stop fraud.",
+        text: "When you start to buy Premium, we send Stripe your email address, your Llama account ID, and the plan and currency you choose. If you came from a trip, we also send that trip's ID, so you can go back to it after paying. Stripe keeps your card and its country, and your name or address if Apple Pay, Google Pay or Link supplies one. If you pay or change your card on Stripe's own page instead of ours, such as with JavaScript turned off, it also asks for the name on the card. On pages where you can pay or change your card, Stripe also collects information about your device and how you use the page, to help stop fraud.",
       },
       {
         heading: "Resend, for emails",
@@ -190,7 +190,7 @@ export const LEGAL: Record<LegalName, LegalPage> = {
       },
       {
         heading: "Cancelling when a payment is due",
-        text: "If your latest payment hasn't gone through when you cancel, Premium ends straight away and we don't try your card again.",
+        text: "If any payment hasn't gone through when you cancel, or one is about to be taken, Premium ends straight away and you won't be charged for it.",
       },
       {
         heading: "If you change your mind",
