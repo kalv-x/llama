@@ -397,8 +397,15 @@ describe("with two live subscriptions", () => {
     expect(page.main).toContain('<a href="/account/cancel">Cancel the rest</a>');
     expect(both.map((s) => s.cancel_at_period_end)).toEqual([failing !== 0, failing !== 1]);
 
+    // A later plain visit shows the one that is still charging, not the one that was cancelled.
+    const later = await visit("/account");
+    expect(later.text).toContain(`It renews on 5 January${failing === 0 ? " 2028" : ""}.`);
+    expect(later.text).not.toContain("Premium ends");
+    expect(later.main).toContain(CANCEL_LINK);
+
     const rest = await visit("/account/cancel");
-    if (failing === 1) expect(rest.text).toContain("You have another subscription. It won't renew");
+    expect(rest.text).toContain(`You'll keep Premium until 5 January${failing === 0 ? " 2028" : ""}, and`);
+    expect(rest.text).not.toContain("another subscription");
     expect((await visit(await cancel(rest.hidden("<form").shown))).text).toContain(CANCELLED);
     expect(both.every((s) => s.cancel_at_period_end)).toBe(true);
   });
@@ -407,9 +414,22 @@ describe("with two live subscriptions", () => {
     await two({ cancel_at_period_end: true });
     for (const change of ["cancelled", "not-cancelled", "cancel-unknown"]) {
       const page = await visit(`/account?change=${change}`);
-      expect(page.text).toContain(PARTLY);
       expect(page.text).not.toContain(CANCELLED);
+      expect(page.text).toContain("It renews on 5 January.");
+      expect(page.main).toContain(CANCEL_LINK);
     }
+  });
+
+  it("offers to cancel the rest if the other one doesn't give Premium, so isn't the one shown", async () => {
+    const [, unpaid] = await two({ cancel_at_period_end: true }, { status: "unpaid" });
+    const page = await visit("/account?change=cancelled");
+    expect(page.text).toContain("Premium ends 5 January 2028.");
+    expect(page.text).toContain(PARTLY);
+    expect(page.text).not.toContain(CANCELLED);
+    const rest = await visit("/account/cancel");
+    expect(rest.text).toContain("You have another subscription. It ends today, and you won't be charged for it again.");
+    await cancel(rest.hidden("<form").shown);
+    expect(changes()).toEqual([`DELETE subscriptions/${unpaid.id}`]);
   });
 
   it("keeps only the one Llama goes by", async () => {

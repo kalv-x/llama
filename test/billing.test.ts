@@ -408,6 +408,51 @@ describe("choosing between subscriptions", () => {
     expect((await syncCustomer(env, customer))!.billing.stripeSubscriptionId).toBe("sub_stored");
   });
 
+  const ENDING = [{ cancel_at_period_end: true }, { cancel_at: T + 30 * DAY }];
+
+  it.each(ENDING.flatMap((ending) => [[ending, "newer", T + DAY], [ending, "older", T - DAY]] as const))(
+    "leaves a stored one that is set to end (%o) for a %s one that will renew", async (ending, _, created) => {
+      const errors = loggedErrors();
+      const customer = await customerIn();
+      stripe.addSubscription({ customer, id: "sub_stored", created: T, ...ending });
+      expect((await syncCustomer(env, customer))!.billing.stripeSubscriptionId).toBe("sub_stored");
+      stripe.addSubscription({ customer, id: "sub_renewing", created });
+      expect((await syncCustomer(env, customer))!.billing).toMatchObject({ stripeSubscriptionId: "sub_renewing", cancelAt: null });
+      expect(errors).toHaveBeenCalledOnce();
+    });
+
+  it("takes the newest of several that will renew, if the stored one is set to end", async () => {
+    loggedErrors();
+    const customer = await customerIn();
+    stripe.addSubscription({ customer, id: "sub_stored", created: T, cancel_at_period_end: true });
+    await syncCustomer(env, customer);
+    for (const [id, created] of [["sub_a", T + 1], ["sub_c", T + 3], ["sub_b", T + 2]] as const) {
+      stripe.addSubscription({ customer, id, created });
+    }
+    expect((await syncCustomer(env, customer))!.billing.stripeSubscriptionId).toBe("sub_c");
+  });
+
+  it.each([
+    ["will renew", {}], ["are set to end", { cancel_at_period_end: true }],
+  ])("keeps the stored one if both %s", async (_, o) => {
+    loggedErrors();
+    const customer = await customerIn();
+    stripe.addSubscription({ customer, id: "sub_stored", created: T, ...o });
+    await syncCustomer(env, customer);
+    stripe.addSubscription({ customer, id: "sub_newer", created: T + DAY, ...o });
+    expect((await syncCustomer(env, customer))!.billing.stripeSubscriptionId).toBe("sub_stored");
+  });
+
+  it.each(["unpaid", "paused"])("prefers one that gives Premium, though it's set to end, to one that would renew but is %s", async (status) => {
+    loggedErrors();
+    const customer = await customerIn();
+    stripe.addSubscription({ customer, id: "sub_stored", status, created: T + DAY });
+    await syncCustomer(env, customer);
+    stripe.addSubscription({ customer, id: "sub_ending", created: T, cancel_at_period_end: true });
+    expect((await syncCustomer(env, customer))!.billing.stripeSubscriptionId).toBe("sub_ending");
+    expect(await hasPremium(env, user)).toBe(true);
+  });
+
   it("moves on once the stored one has ended", async () => {
     const customer = await customerIn();
     const old = stripe.addSubscription({ customer, id: "sub_old", created: T });

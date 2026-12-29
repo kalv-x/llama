@@ -21,7 +21,7 @@ const CHANGES: Record<Said, { worked: boolean; text: Child }> = {
   "switch-removed": {
     worked: false, text: "We couldn't cancel Premium, but your change of plan has been called off. Try again in a minute.",
   },
-  // The membership below can look cancelled then, so the way to try again is here.
+  // The membership below can look cancelled then, if the other one doesn't give Premium. So the way to try again is here.
   "partly-cancelled": {
     worked: false, text: <>Not everything is cancelled yet, so you could still be charged. <a href="/account/cancel">Cancel the rest</a></>,
   },

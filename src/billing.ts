@@ -131,7 +131,7 @@ function forCancelling(subscription: Stripe.Subscription): LiveSubscription {
   const { id, status, schedule, latest_invoice: bill } = subscription;
   return {
     id, status, scheduleId: schedule && idOf(schedule),
-    ending: subscription.cancel_at_period_end || subscription.cancel_at !== null,
+    ending: isSetToEnd(subscription),
     // The list was asked to expand it, so only an ID means something is wrong. A trial's own bill is for nothing.
     billDue: typeof bill === "string" ? null
       : bill !== null && (bill.status === "draft" || bill.status === "open") && bill.amount_due > 0,
@@ -143,9 +143,13 @@ export const ms = (seconds: number) => seconds * 1000;
 
 const idOf = (value: string | { id: string }) => (typeof value === "string" ? value : value.id);
 
+/** Stripe has two ways to say it. */
+const isSetToEnd = (s: Stripe.Subscription): boolean => s.cancel_at_period_end || s.cancel_at !== null;
+
 /**
- * The subscription to go by: one that gives Premium, else one that is live, taking the stored one if it's among
- * them and the newest if not. If none is live, the newest.
+ * The subscription to go by: one that gives Premium and will renew, so that people always see what is still charging
+ * them, else one that gives Premium, else one that is live. Each time, the stored one if it's among them and the newest
+ * if not. If none is live, the newest.
  */
 function choose(subscriptions: Stripe.Subscription[], stored: Billing): Stripe.Subscription | undefined {
   const newestFirst = subscriptions
@@ -158,7 +162,8 @@ function choose(subscriptions: Stripe.Subscription[], stored: Billing): Stripe.S
       live.map((s) => s.id).join(", "));
   }
   const storedOrNewest = (from: Stripe.Subscription[]) => from.find((s) => s.id === stored.stripeSubscriptionId) ?? from[0];
-  return storedOrNewest(live.filter((s) => givesPremium(s.status))) ?? storedOrNewest(live) ?? newestFirst[0];
+  const premium = live.filter((s) => givesPremium(s.status));
+  return storedOrNewest(premium.filter((s) => !isSetToEnd(s))) ?? storedOrNewest(premium) ?? storedOrNewest(live) ?? newestFirst[0];
 }
 
 /** The plan, price and dates of a subscription. */
