@@ -1,6 +1,6 @@
 import Stripe from "stripe";
-import { syncCustomer } from "./billing";
 import { COUNTRIES, type Env } from "./config";
+import { syncAndWelcome } from "./emails";
 import { membersOn, salesProblem, stripeFor } from "./stripe";
 
 /** What the webhook in Stripe must send. */
@@ -25,9 +25,11 @@ const reply = (status: 200 | 400 | 500 | 503, text: string) => new Response(text
 
 /**
  * Takes an event from Stripe. Anyone can reach this address, so nothing is done unless the signature checks out.
- * The event only says which customer to ask Stripe about.
+ * The event only says which customer to ask Stripe about. `later` is given what can be done after Stripe has its answer.
  */
-export async function handleWebhook(env: Env, body: string, signature: string | undefined): Promise<Response> {
+export async function handleWebhook(
+  env: Env, body: string, signature: string | undefined, later?: (work: Promise<void>) => void,
+): Promise<Response> {
   // Closing new sales doesn't stop this: members' subscriptions still change.
   if (!membersOn(env)) {
     // Without this line, the owner would only see Stripe's deliveries fail. A missing secret is just Premium being off.
@@ -59,9 +61,9 @@ export async function handleWebhook(env: Env, body: string, signature: string | 
   }
 
   try {
-    // One quick retry only: if that fails too, Stripe sends the event again.
-    const synced = await syncCustomer(env, customerId, 1);
-    if (!synced) console.error(`Webhook ${event.type} ${event.id} is for customer ${customerId}, who isn't here`);
+    // It has one quick retry only. If that fails too, Stripe sends the event again.
+    const billing = await syncAndWelcome(env, customerId, later);
+    if (!billing) console.error(`Webhook ${event.type} ${event.id} is for customer ${customerId}, who isn't here`);
   } catch (error) {
     console.error(`Webhook ${event.type} ${event.id} failed for customer ${customerId}:`,
       error instanceof Error ? error.message : error);

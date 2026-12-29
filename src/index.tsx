@@ -9,6 +9,7 @@ import { finishCheckout, startCheckout } from "./checkout";
 import { DAY, type Env, isDev, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
+import { runEmailJob } from "./emails";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
 import {
   cancelMembership, type ChangeResult, endForTesting, isChangeResult, keepMembership, latestBilling, membershipDetails,
@@ -93,6 +94,9 @@ const fromScript = (c: Ctx) => c.req.method === "POST" && c.req.header("accept")
 /** Sends someone to a page: by a redirect, or by telling the script that asked. */
 const goTo = (c: Ctx, path: string) => (fromScript(c) ? c.json({ redirect: path }) : c.redirect(path, 303));
 
+/** Keeps something going after the answer has been sent. */
+const afterwards = (c: Ctx) => (work: Promise<void>) => c.executionCtx.waitUntil(work);
+
 async function field(c: Ctx, name: string): Promise<string> {
   const value = (await c.req.parseBody())[name];
   return typeof value === "string" ? value : "";
@@ -157,7 +161,7 @@ app.get("/premium", async (c) => {
   ));
 });
 
-app.post("/stripe/webhook", async (c) => handleWebhook(c.env, await c.req.text(), c.req.header("stripe-signature")));
+app.post("/stripe/webhook", async (c) => handleWebhook(c.env, await c.req.text(), c.req.header("stripe-signature"), afterwards(c)));
 
 app.get("/login", (c) => {
   const next = safeNext(c.req.query("next"));
@@ -324,7 +328,7 @@ app.post("/account/keep-yearly", whenMembers, signedIn, async (c) => {
 app.post("/account/card", whenMembers, signedIn, async (c) => {
   const started = await startCardChange(c.env, c.get("user")!, {
     origin: new URL(c.req.url).origin, inPage: fromScript(c), owed: await field(c, "owed"),
-    later: (work) => c.executionCtx.waitUntil(work),
+    later: afterwards(c),
   });
   if ("clientSecret" in started) return c.json(started);
   if ("url" in started) return c.redirect(started.url, 303);
@@ -371,7 +375,7 @@ app.post("/premium/checkout", whenSelling, signedIn, async (c) => {
 
 app.get("/premium/welcome", whenMembers, signedIn, async (c) => {
   const user = c.get("user")!;
-  const result = await finishCheckout(c.env, user, c.req.query("session_id") ?? "");
+  const result = await finishCheckout(c.env, user, c.req.query("session_id") ?? "", afterwards(c));
   if (result === "unknown") return c.notFound();
   if (result === "open") return c.redirect("/premium", 303);
   const billing = result === "done" ? await ifReadable(getBilling(c.env, user.id)) : null;
@@ -501,4 +505,9 @@ app.onError((error, c) => {
   return page(c, <MessagePage site={site(c)} title="Something went wrong">Go back and try again.</MessagePage>, 500);
 });
 
-export default app;
+const worker: ExportedHandler<Env> = {
+  fetch: app.fetch,
+  // Each hour, as wrangler.jsonc says.
+  scheduled: (_, env) => runEmailJob(env, Date.now()),
+};
+export default worker;

@@ -2,6 +2,7 @@ import {
   CODE_ATTEMPTS, CODE_LIFETIME, CODES_PER_EMAIL_PER_HOUR, CODES_PER_IP_PER_HOUR,
   type Env, HOUR, SESSION_LIFETIME, showsCodes,
 } from "./config";
+import { sendEmail } from "./emails";
 
 export type User = { id: string; email: string };
 
@@ -54,24 +55,11 @@ export async function sendCode(env: Env, email: string, ip: string): Promise<Sen
 
   if (onScreen) return { ok: true, code };
 
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      from: env.EMAIL_FROM,
-      to: [email],
-      subject: `${code} is your Llama sign-in code`,
-      text: `Your Llama sign-in code is ${code}\n\nIt works for 10 minutes. If you didn't ask for it, you can ignore this email.`,
-    }),
-  }).catch((error) => {
-    console.error("Could not reach Resend", error);
-    return null;
+  const sent = await sendEmail(env, {
+    to: email, subject: `${code} is your Llama sign-in code`,
+    text: `Your Llama sign-in code is ${code}\n\nIt works for 10 minutes. If you didn't ask for it, you can ignore this email.`,
   });
-  if (!response?.ok) {
-    if (response) console.error("Resend refused the email", response.status, await response.text());
-    return { ok: false, message: "We couldn't send the email. Check the address, then try again." };
-  }
-  return { ok: true };
+  return sent ? { ok: true } : { ok: false, message: "We couldn't send the email. Check the address, then try again." };
 }
 
 /** Checks a code. A right code works once, and signs the person in (creating their account the first time). */

@@ -51,4 +51,12 @@ export function yearAfter(ms: number): number {
   return date.getTime();
 }
 
+/** How many midnights there are between two moments where the customer is. 0 is the same day and 1 the next. */
+export function localDaysUntil(ms: number, timeZone: string, from: number): number {
+  // Sweden writes dates as YYYY-MM-DD.
+  const formatter = new Intl.DateTimeFormat("sv-SE", { timeZone });
+  const day = (time: number) => parseDate(formatter.format(time))!;
+  return Math.round((day(ms) - day(from)) / DAY);
+}
+
 export const daysLabel = (n: number) => (n === 1 ? "1 day" : `${n} days`);

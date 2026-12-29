@@ -1090,7 +1090,8 @@ bothWays("coming back from Stripe", () => {
     const [first, second] = await Promise.all(pages.map((p) => p.text()));
     expect(first).toContain("<h1>You&#39;re on Premium</h1>");
     expect(second).toBe(first);
-    expect(await row()).toEqual({ ...before, updatedAt: expect.any(Number) });
+    expect(await row()).toEqual({ ...before, updatedAt: expect.any(Number), startedEmailFor: before.stripeSubscriptionId });
+    expect(stripe.emails).toHaveLength(1);
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM billing").first()).toEqual({ n: 1 });
   });
 

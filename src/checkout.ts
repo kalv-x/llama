@@ -2,6 +2,7 @@ import type Stripe from "stripe";
 import type { User } from "./auth";
 import { type Billing, findCustomer, getBilling, idOf, isLive, type Synced, syncCustomer } from "./billing";
 import { COUNTRIES, type CountryCode, type Env, LOOKUP_KEYS, type PlanName, TRIAL_DAYS } from "./config";
+import { syncAndWelcome } from "./emails";
 import { premiumPath } from "./premium";
 import { askTogether, errorForLog, findPrice, RETRIES, stripeFor } from "./stripe";
 
@@ -209,14 +210,15 @@ export const isTheirs = (session: Stripe.Checkout.Session, user: User, stored: B
 export const SESSION_ID = /^cs_\w{1,250}$/;
 
 /**
- * Saves the subscription of someone coming back from a payment page.
+ * Saves the subscription of someone coming back from a payment page. `later` is given what can be done after they've been
+ * answered.
  * - done: they paid, and it's saved.
  * - later: something failed, so we can't tell yet. The webhook will save it if they paid.
  * - open: the page wasn't paid.
  * - unknown: it isn't a payment page of theirs.
  */
 export async function finishCheckout(
-  env: Env, user: User, sessionId: string,
+  env: Env, user: User, sessionId: string, later?: (work: Promise<void>) => void,
 ): Promise<"done" | "later" | "open" | "unknown"> {
   if (!SESSION_ID.test(sessionId)) return "unknown";
   try {
@@ -226,8 +228,8 @@ export async function finishCheckout(
     if (!stored || !isTheirs(session, user, stored)) return "unknown";
     if (session.status !== "complete") return "open";
 
-    const synced = await syncCustomer(env, stored.stripeCustomerId, RETRIES);
-    const status = synced?.billing.status ?? null;
+    const billing = await syncAndWelcome(env, stored.stripeCustomerId, later);
+    const status = billing?.status ?? null;
     if (status !== null && status !== "incomplete") return "done";
     console.error(`Checkout ${sessionId} is complete, but customer ${stored.stripeCustomerId} has no subscription running yet`);
     return "later";

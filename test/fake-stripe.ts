@@ -15,7 +15,7 @@ type NewSubscription = Obj & {
 
 export type FakeStripe = {
   calls: { method: string; path: string; params: URLSearchParams; idempotencyKey: string | null }[];
-  emails: { to: string; subject: string; text: string }[];
+  emails: { to: string; subject: string; text: string; html?: string }[];
   customers: Obj[];
   products: Obj[];
   prices: FakePrice[];
@@ -572,13 +572,15 @@ export function fakeStripe(): FakeStripe {
     if (failed) {
       if (failure) failure.times--;
       if (isStripe && key && failed >= 500) failedKeys.set(key, failed);
-      return Response.json({ error: { type: "api_error", message: "The fake was told to fail" } }, { status: failed });
+      // Resend can repeat the address in its answer.
+      const about = isStripe ? "" : `: ${(JSON.parse(body) as { to: string | string[] }).to}`;
+      return Response.json({ error: { type: "api_error", message: `The fake was told to fail${about}` } }, { status: failed });
     }
 
     if (!isStripe) {
       if (!key || !emailKeys.has(key)) {
-        const { to, subject, text } = JSON.parse(body) as { to: string | string[]; subject: string; text: string };
-        fake.emails.push({ to: [to].flat().join(", "), subject, text });
+        const { to, subject, text, html } = JSON.parse(body) as { to: string | string[]; subject: string; text: string; html?: string };
+        fake.emails.push({ to: [to].flat().join(", "), subject, text, html });
         if (key) emailKeys.add(key);
       }
       return Response.json({ id: newId("email") });
