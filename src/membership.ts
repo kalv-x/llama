@@ -366,10 +366,11 @@ export function sayChange(
 
 /**
  * Whether it's known that nothing can charge them any more. One that is set to end can still have a bill to collect. What
- * Stripe can't tell now is only known if everything has just been cancelled, because that was checked then.
+ * Stripe can't tell now is only taken as known if everything has just been cancelled, and no bill that can be read is due.
  */
 export const chargesAreOver = ({ live }: Latest, details: MembershipDetails | null | undefined, justCancelled: boolean): boolean =>
-  (live?.length === 0 || (live && details ? live.every((s) => s.ending && !details.owing.has(s.id)) : justCancelled));
+  (live?.length === 0 || (live && details ? live.every((s) => s.ending && !details.owing.has(s.id))
+    : justCancelled && !details?.owing.size));
 
 /**
  * The same, about a change of card. Whether anything is still owed goes by all the open bills. The state doesn't tell:

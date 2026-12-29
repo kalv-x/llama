@@ -7,6 +7,7 @@ import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import {
   brokenDb, catchLogs, ensureCustomer, editBilling, from, get, IN_A_WEEK, NEXT_YEAR, NOW, owesOlder, type Page, readPage, resetDb, signIn, stopClock, subscribe, switching,
 } from "./helpers";
+import { chargesAreOver, type MembershipDetails } from "../src/membership";
 
 const CHANGE_CARD = 'action="/account/card"';
 const CANCEL = '<a href="/account/cancel">Cancel Premium</a>';
@@ -673,4 +674,18 @@ describe("what a subscriber sees", () => {
     const amounts = (await visit("/account")).text.match(/A\$[\d.]+/g) ?? [];
     expect(amounts).toEqual([...new Set(amounts)]);
   });
+});
+
+describe("whether charges are over, when Stripe can't list the subscriptions", () => {
+  const latest = { billing: null, live: null } as unknown as Parameters<typeof chargesAreOver>[0];
+  const details = (owing: MembershipDetails["owing"]) => ({ owing }) as MembershipDetails;
+  const bill = new Map([["sub_1", [{ id: "in_1", amount: 5900, soon: false }]]]) as MembershipDetails["owing"];
+
+  it("goes by a cancellation that has just worked", () => {
+    expect(chargesAreOver(latest, null, true)).toBe(true);
+    expect(chargesAreOver(latest, details(new Map()), true)).toBe(true);
+    expect(chargesAreOver(latest, null, false)).toBe(false);
+  });
+
+  it("promises nothing beside a bill that is owed", () => expect(chargesAreOver(latest, details(bill), true)).toBe(false));
 });
