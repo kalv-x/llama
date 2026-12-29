@@ -23,17 +23,20 @@ export const BATCH = 4;
 const print = ({ subject, text }: { subject: string; text: string }) =>
   console.log(`An email that would be sent:\n\n${subject}\n\n${text}\n`);
 
+type Email = { to: string; subject: string; text: string; html?: string; key?: string };
+
+/** Sends an email and says whether it went. */
+export const sendEmail = async (env: Env, email: Email): Promise<boolean> => (await tryEmail(env, email)) === "sent";
+
 /**
- * Sends an email and says whether it went. `key` stops Resend from sending the same one twice within a day. Never logs
+ * Sends an email. "limited" means that Resend takes no more for now, whoever it's to. `key` stops Resend from sending the same one twice within a day. Never logs
  * the address, or Resend's message, which can repeat it.
  */
-export async function sendEmail(
-  env: Env, { to, subject, text, html, key }: { to: string; subject: string; text: string; html?: string; key?: string },
-): Promise<boolean> {
+export async function tryEmail(env: Env, { to, subject, text, html, key }: Email): Promise<"sent" | "limited" | "failed"> {
   if (!env.RESEND_API_KEY) {
     if (isDev(env)) print({ subject, text });
     else console.error("An email wasn't sent, because RESEND_API_KEY isn't set.");
-    return isDev(env);
+    return isDev(env) ? "sent" : "failed";
   }
   try {
     const response = await fetch("https://api.resend.com/emails", {
@@ -44,16 +47,17 @@ export async function sendEmail(
       body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, text, html }),
       signal: AbortSignal.timeout(PATIENCE),
     });
-    if (response.ok) return true;
+    if (response.ok) return "sent";
     const problem = await response.json<{ name?: unknown } | null>().then((answer) => answer?.name, () => null);
     // It took this one before, but its answer was lost and the words have changed since.
-    if (response.status === 409 && problem === "invalid_idempotent_request") return true;
+    if (response.status === 409 && problem === "invalid_idempotent_request") return "sent";
     const known = typeof problem === "string" && /^[a-z_]{1,60}$/.test(problem) ? [problem] : [];
     console.error("Resend refused an email:", response.status, ...known);
-    return false;
+    // Too many a second, a day or a month. The free plan sends 100 a day.
+    return response.status === 429 ? "limited" : "failed";
   } catch (error) {
     console.error("Resend couldn't be reached:", errorForLog(error));
-    return false;
+    return "failed";
   }
 }
 

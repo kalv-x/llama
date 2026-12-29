@@ -9,7 +9,7 @@ import { localDaysUntil } from "../src/dates";
 import { BATCH, runEmailJob, sendEmail, syncAndWelcome } from "../src/emails";
 import worker from "../src/index";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { brokenDb, catchLogs, editBilling, ensureCustomer, get, IN_A_WEEK, NOW, resetDb, send, signIn, stopClock, switching } from "./helpers";
+import { brokenDb, catchLogs, editBilling, ensureCustomer, get, IN_A_WEEK, NOW, post, resetDb, send, signIn, stopClock, switching } from "./helpers";
 
 const RESEND = "/emails", PREVIEW = "/v1/invoices/create_preview";
 const TRIAL_END = IN_A_WEEK * 1000;
@@ -977,6 +977,19 @@ describe("sign-in codes", () => {
       text: `Your Llama sign-in code is ${code}\n\nIt works for 10 minutes. If you didn't ask for it, you can ignore this email.`,
     });
   });
+
+  it.each([["daily_quota_exceeded", 429], ["monthly_quota_exceeded", 429], ["rate_limit_exceeded", 429], ["something_new", 429]])(
+    "aren't blamed on the address when Resend's limit is reached (%s)", async (name, status) => {
+      stripe.fail(RESEND, status);
+      stripe.emailProblem = name;
+      const response = await post("/login", { email: "ana@example.com" });
+      expect(response.status).toBe(400);
+      const text = await response.text();
+      expect(text).toContain("We can&#39;t send codes right now. Try again later.");
+      expect(text).not.toContain("Check the address");
+      // Resend's own words can repeat the address.
+      expect(logs.text()).toBe(`Resend refused an email: ${status} ${name}`);
+    });
 
   it("say so if they can't be sent, and log no address or code", async () => {
     stripe.fail(RESEND, 422);

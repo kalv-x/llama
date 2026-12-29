@@ -2,7 +2,7 @@ import {
   CODE_ATTEMPTS, CODE_LIFETIME, CODES_PER_EMAIL_PER_HOUR, CODES_PER_IP_PER_HOUR,
   type Env, HOUR, SESSION_LIFETIME, showsCodes,
 } from "./config";
-import { sendEmail } from "./emails";
+import { tryEmail } from "./emails";
 
 export type User = { id: string; email: string };
 
@@ -56,8 +56,12 @@ export async function sendCode(env: Env, email: string, ip: string): Promise<Sen
 
   if (onScreen) return { ok: true, code };
 
-  const sent = await sendEmail(env, { to: email, ...codeEmail(code) });
-  return sent ? { ok: true } : { ok: false, message: "We couldn't send the email. Check the address, then try again." };
+  const sent = await tryEmail(env, { to: email, ...codeEmail(code) });
+  if (sent === "sent") return { ok: true };
+  return {
+    ok: false,
+    message: sent === "limited" ? "We can't send codes right now. Try again later." : "We couldn't send the email. Check the address, then try again.",
+  };
 }
 
 export const codeEmail = (code: string) => ({

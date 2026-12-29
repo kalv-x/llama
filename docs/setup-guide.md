@@ -417,6 +417,14 @@ It's in five sections, and each one ends by saying whether you can stop there.
 - [ ] **Tax.** Ask an accountant about GST in Australia, New Zealand and Singapore. Prices already include any tax.
 - [ ] **Card rules.** Ask Stripe whether Llama's sign-up email, and its reminder one day before a trial ends, meet the current Visa and Mastercard rules for a 7-day trial.
 - [ ] **Your Stripe account.** [Verify your business](https://dashboard.stripe.com/account/onboarding), turn on two-step sign-in in your [personal settings](https://dashboard.stripe.com/settings/user), and add your bank account in [payout settings](https://dashboard.stripe.com/settings/money-management).
+- [ ] **The free plans' limits.** Two services Llama uses have free plans that are fine for a demo, but not for paying customers. **Move both to a paid plan before you open sales.**
+
+  | Service | What the free plan allows | What happens at the limit | Paid plan |
+  |---|---|---|---|
+  | [Resend](https://resend.com/pricing) | 100 emails a day and 3,000 a month. Sign-in codes and the emails about Premium share it | **Nobody can sign in** until midnight UTC, which is 10 or 11 am in Sydney, so members who are signed out can't reach their account to cancel. Emails about Premium stop too | Pro, from US$20 a month: 50,000 emails a month and no daily limit |
+  | [Cloudflare Workers](https://developers.cloudflare.com/workers/platform/limits/) | 10 milliseconds of processing for each page, and for each run of the [email job](#check-the-email-job) | The page fails with "Error 1102", or the run stops. Nobody has measured whether Llama's pages always fit | [Workers Paid](https://developers.cloudflare.com/workers/platform/pricing/), from US$5 a month: up to 30 seconds |
+
+  These are the figures on 30 December 2026, so check them again.
 - [ ] **The three pages below.** Get legal advice on them.
 
 **You can stop here safely.** Nothing on the site has changed.
