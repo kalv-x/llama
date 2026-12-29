@@ -9,12 +9,18 @@ import { errorForLog, findPrice, portalConfig, stripeFor } from "./stripe";
 const RETRIES = 1;
 
 /**
+ * How Stripe's form is shown in the pop-up. "form" is made for this, but Stripe's own sources disagree on whether it
+ * needs beta access. "embedded_page" is Stripe's whole payment page in a frame. public/pay.js can show either.
+ */
+export const POPUP_MODE = "form" as "form" | "embedded_page";
+
+/**
  * - subscribed: they already have a subscription.
  * - changed: the page they came from showed a price or free trial that no longer applies.
  * - checking: an earlier payment page couldn't be closed, so it may have just been paid.
  * - failed: anything else.
  */
-type Started = { url: string } | { problem: "subscribed" | "changed" | "checking" | "failed" };
+type Started = { url: string } | { clientSecret: string } | { problem: "subscribed" | "changed" | "checking" | "failed" };
 
 /**
  * What the Premium page offers in a country, as one word: the days of trial, then both prices. The page's form sends
@@ -24,11 +30,13 @@ export const offerTerms = (country: CountryCode, trial: boolean): string =>
   [trial ? TRIAL_DAYS : 0, COUNTRIES[country].monthly, COUNTRIES[country].yearly].join("-");
 
 /**
- * Makes a payment page for the plan at the price that was shown. The order of the steps is what stops someone paying
- * twice: once every click has been answered, one page at most can be paid, and none if they have already paid.
+ * Makes a payment page for the plan at the price that was shown. Gives its secret, to open it in the pop-up, or its
+ * address at Stripe. The order of the steps is what stops someone paying twice: once every click has been answered, one
+ * page at most can be paid, and none if they have already paid.
  */
 export async function startCheckout(
-  env: Env, user: User, o: { plan: PlanName; country: CountryCode; terms: string; origin: string; tripId?: string },
+  env: Env, user: User,
+  o: { plan: PlanName; country: CountryCode; terms: string; origin: string; tripId?: string; inPage: boolean },
 ): Promise<Started> {
   const { currency, [o.plan]: shown } = COUNTRIES[o.country];
   let customer: string | undefined;
@@ -59,20 +67,27 @@ export async function startCheckout(
       return { problem: subscribed(await syncAfterDoubt()) ? "subscribed" : "checking" };
     }
 
+    const mode = o.inPage ? POPUP_MODE : "hosted_page";
+    // Stripe fills in the braces, so they must stay as they are.
+    const welcome = `${o.origin}/premium/welcome?session_id={CHECKOUT_SESSION_ID}${o.tripId ? `&trip=${o.tripId}` : ""}`;
     const session = await stripe.checkout.sessions.create({
       mode: "subscription", customer: id, client_reference_id: user.id, currency,
       // Read below, to tell which plan a session is for.
       metadata: { plan: o.plan },
       line_items: [{ price: price.id, quantity: 1 }],
       billing_address_collection: "required", payment_method_collection: "always",
+      // Otherwise Stripe keeps what they enter with this session only. Bills and watching tax thresholds need it.
+      customer_update: { address: "auto", name: "auto" },
       allowed_payment_method_types: ["card", "link"], adaptive_pricing: { enabled: false },
       subscription_data: {
         billing_mode: { type: "flexible" }, metadata: { user_id: user.id },
         ...(trial && { trial_period_days: TRIAL_DAYS }),
       },
-      // Stripe fills in the braces, so they must stay as they are.
-      success_url: `${o.origin}/premium/welcome?session_id={CHECKOUT_SESSION_ID}${o.tripId ? `&trip=${o.tripId}` : ""}`,
-      cancel_url: o.origin + premiumPath({ country: o.country, plan: o.plan, trip: o.tripId }),
+      ui_mode: mode,
+      ...(o.inPage ? { return_url: welcome } : {
+        success_url: welcome,
+        cancel_url: o.origin + premiumPath({ country: o.country, plan: o.plan, trip: o.tripId }),
+      }),
     });
 
     // Another click may have made one too. Both keep the newest, so they agree.
@@ -89,16 +104,18 @@ export async function startCheckout(
       if (kept.id === session.id) await expireAll(stripe, [kept]);
       return { problem: "checking" };
     }
-    // The other click was for a different price. Its page is left open for it.
-    if (kept && (kept.metadata?.plan !== o.plan || kept.currency !== currency)) {
-      console.error(`Checkout ${session.id} for customer ${id} gave way to ${kept.id}, which is for another plan or currency`);
+    // The other click was for a different price, or for paying the other way. Its page is left open for it.
+    if (kept && (kept.metadata?.plan !== o.plan || kept.currency !== currency || (kept.ui_mode ?? "hosted_page") !== mode)) {
+      console.error(`Checkout ${session.id} for customer ${id} gave way to ${kept.id}, which is for another plan, currency or way to pay`);
       return { problem: "failed" };
     }
-    if (!kept?.url) {
-      console.error(`Checkout ${session.id} for customer ${id} has no page to send them to`);
-      return { problem: "failed" };
+    if (!o.inPage && kept?.url) return { url: kept.url };
+    if (o.inPage && kept) {
+      const { client_secret: clientSecret } = kept.client_secret ? kept : await stripe.checkout.sessions.retrieve(kept.id);
+      if (clientSecret) return { clientSecret };
     }
-    return { url: kept.url };
+    console.error(`Checkout ${session.id} for customer ${id} has no page to send them to`);
+    return { problem: "failed" };
   } catch (error) {
     console.error(`Checkout failed for ${customer ? `customer ${customer}` : "someone with no customer yet"}:`, errorForLog(error));
     return { problem: "failed" };

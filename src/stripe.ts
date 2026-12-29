@@ -17,7 +17,15 @@ export function errorForLog(error: unknown): string {
 /** Why Premium must not be sold although Stripe is set up. Null if nothing is wrong, or it isn't set up. */
 export function salesProblem(env: Env): string | null {
   if (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET) return null;
-  if (/^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY)) {
+  const live = /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY);
+  // Without one, people pay on Stripe's own page instead. This also stops a secret key being sent to browsers by mistake.
+  if (env.STRIPE_PUBLISHABLE_KEY) {
+    if (!env.STRIPE_PUBLISHABLE_KEY.startsWith("pk_")) return "STRIPE_PUBLISHABLE_KEY isn't a publishable key. Those start with pk_.";
+    if (env.STRIPE_PUBLISHABLE_KEY.startsWith("pk_live_") !== live) {
+      return "STRIPE_PUBLISHABLE_KEY and STRIPE_SECRET_KEY must both be sandbox keys or both be live keys.";
+    }
+  }
+  if (live) {
     if (env.SHOW_CODES === "true") return "A live Stripe key can't be used while SHOW_CODES is \"true\": anyone can sign in as anyone.";
     if (isDev(env)) return "A live Stripe key can't be used on your own computer. Use a sandbox key.";
     if (Object.values(LEGAL).some((page) => !page.text?.trim())) {

@@ -4,7 +4,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { AccountPage } from "./account-pages";
 import { checkCode, cleanEmail, endSession, sendCode, type User, userFromToken } from "./auth";
 import { getBilling, givesPremium } from "./billing";
-import { finishCheckout, latestBilling, openPortal, startCheckout } from "./checkout";
+import { finishCheckout, latestBilling, openPortal, POPUP_MODE, startCheckout } from "./checkout";
 import { DAY, type Env, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
@@ -14,13 +14,13 @@ import {
   type Site, type TripInput, TripPage, TripsPage,
 } from "./pages";
 import { blankPlan, makePlan } from "./planner";
-import { hasPremium, isFeature, PREMIUM_FEATURES, premiumPath } from "./premium";
+import { hasPremium, isFeature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
 import { PremiumPage, WelcomePage } from "./premium-pages";
 import { errorForLog, salesOn } from "./stripe";
 import { addTrip, claimPlan, deleteTrip, getTrip, isTripId, listTrips, plansLeft, plansReset, refundPlan, saveDay, type Trip } from "./trips";
 import { handleWebhook } from "./webhook";
 
-type App = { Bindings: Env; Variables: { user: User | null } };
+type App = { Bindings: Env; Variables: { user: User | null; /** Set by a page that shows Stripe's form. */ showsStripe?: boolean } };
 type Ctx = Context<App>;
 
 const app = new Hono<App>();
@@ -28,14 +28,33 @@ const COOKIE = "llama_session";
 /** Filled in for you when signing in on a test site. */
 const TEST_EMAIL = "mia@example.com";
 
-app.use(secureHeaders({
+const headers = (stripe: Partial<Record<"scriptSrc" | "frameSrc" | "connectSrc" | "imgSrc", string[]>> = {}) => secureHeaders({
   contentSecurityPolicy: {
     defaultSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'none'"], frameAncestors: ["'none'"],
     // Some browsers also check where a form's answer redirects to.
     formAction: ["'self'", "https://checkout.stripe.com", "https://billing.stripe.com"],
+    ...stripe,
   },
   referrerPolicy: "strict-origin-when-cross-origin",
-}));
+});
+const usualHeaders = headers();
+
+// Everything Stripe's security guide lists for its form and for Link: https://docs.stripe.com/security/guide
+const STRIPE_JS = ["https://js.stripe.com", "https://*.js.stripe.com"], LINK = ["https://link.com", "https://*.link.com"];
+// And for its whole page in a frame.
+const wholePage = POPUP_MODE === "embedded_page" ? ["https://checkout.stripe.com"] : [];
+const headersWithStripe = headers({
+  scriptSrc: ["'self'", ...STRIPE_JS, ...wholePage],
+  frameSrc: [...STRIPE_JS, "https://hooks.stripe.com", ...LINK, ...wholePage],
+  connectSrc: ["'self'", "https://api.stripe.com", ...LINK, ...wholePage],
+  imgSrc: ["'self'", "https://*.link.com", ...(POPUP_MODE === "embedded_page" ? ["https://*.stripe.com"] : [])],
+});
+
+app.use(async (c, next) => {
+  await next();
+  // Chosen now, because only the page itself knows whether it shows Stripe's form.
+  await (c.get("showsStripe") ? headersWithStripe : usualHeaders)(c, async () => {});
+});
 
 app.use(async (c, next) => {
   // Stripe sends this from its own servers with no session, and its signature is checked instead.
@@ -55,6 +74,15 @@ const earliest = () => isoDate(Date.now() - DAY);
 
 /** Only ever send people to a page on this site after they sign in. */
 const safeNext = (value: string | undefined) => (value && /^\/(?![/\\])[^\\\s]*$/.test(value) ? value : "/trips");
+
+/**
+ * Whether it was sent by a script on the page, which needs an answer it can read. Forms list other types too, so
+ * nobody else is shown JSON.
+ */
+const fromScript = (c: Ctx) => c.req.method === "POST" && c.req.header("accept") === "application/json";
+
+/** Sends someone to a page: by a redirect, or by telling the script that asked. */
+const goTo = (c: Ctx, path: string) => (fromScript(c) ? c.json({ redirect: path }) : c.redirect(path, 303));
 
 async function field(c: Ctx, name: string): Promise<string> {
   const value = (await c.req.parseBody())[name];
@@ -93,9 +121,15 @@ app.get("/premium", async (c) => {
   // If this can't be read the page fails, because a subscriber mustn't be shown an offer. An earlier payment that was
   // still being checked may have gone through by now, so then Stripe is asked.
   const billing = user && await (problem === "checking" ? latestBilling(c.env, user) : getBilling(c.env, user.id));
+  const country = countryFor(c);
+  // Only someone who can pay here is shown the pop-up, and only then may Stripe's form be on the page.
+  const canPay = user && country && premiumState(billing).kind === "offer";
+  const popupKey = (canPay && c.env.STRIPE_PUBLISHABLE_KEY) || undefined;
+  if (popupKey) c.set("showsStripe", true);
+  else if (canPay) console.warn("STRIPE_PUBLISHABLE_KEY isn't set, so people pay on Stripe's page instead of in a pop-up.");
   return page(c, (
     <PremiumPage
-      site={site(c)} billing={billing} trip={trip} problem={problem} country={countryFor(c)}
+      site={site(c)} billing={billing} trip={trip} problem={problem} country={country} popupKey={popupKey}
       choices={user ? { ...choices, trip: trip?.id } : choices}
     />
   ));
@@ -149,7 +183,7 @@ const signedIn = async (c: Ctx, next: () => Promise<void>) => {
   const back = c.req.method === "GET" ? url.pathname + url.search
     : url.pathname === "/premium/manage" ? "/account"
     : url.pathname.startsWith("/premium/") ? "/premium" : "/trips";
-  return c.redirect(`/login?next=${encodeURIComponent(back)}`, 303);
+  return goTo(c, `/login?next=${encodeURIComponent(back)}`);
 };
 app.use("/new", signedIn);
 app.use("/trips", signedIn);
@@ -186,15 +220,17 @@ const cameFrom = async (c: Ctx, id: string | undefined): Promise<Trip | null> =>
 app.post("/premium/checkout", whenSelling, signedIn, async (c) => {
   // The country is the one they chose on the page, wherever they are now.
   const plan = await field(c, "plan"), country = await field(c, "country");
-  if (!isPlan(plan) || !isCountry(country)) return c.redirect("/premium", 303);
+  if (!isPlan(plan) || !isCountry(country)) return goTo(c, "/premium");
   const trip = await cameFrom(c, await field(c, "trip"));
   const started = await startCheckout(c.env, c.get("user")!, {
     plan, country, terms: await field(c, "terms"), origin: new URL(c.req.url).origin, tripId: trip?.id,
+    inPage: fromScript(c),
   });
+  if ("clientSecret" in started) return c.json(started);
   if ("url" in started) return c.redirect(started.url, 303);
-  if (started.problem === "subscribed") return c.redirect("/account", 303);
+  if (started.problem === "subscribed") return goTo(c, "/account");
   const problem = started.problem === "failed" ? "checkout" : started.problem;
-  return c.redirect(premiumPath({ country, plan, trip: trip?.id, problem }), 303);
+  return goTo(c, premiumPath({ country, plan, trip: trip?.id, problem }));
 });
 
 app.post("/premium/manage", whenSelling, signedIn, async (c) => {

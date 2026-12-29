@@ -154,6 +154,7 @@ export async function testClockCheckout(stripe: Stripe): Promise<string> {
     adaptive_pricing: { enabled: false },
     billing_address_collection: "required",
     payment_method_collection: "always",
+    customer_update: { address: "auto", name: "auto" },
     subscription_data: { trial_period_days: TRIAL_DAYS, billing_mode: { type: "flexible" } },
     success_url: "https://example.com/",
   });

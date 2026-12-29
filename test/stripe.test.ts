@@ -6,7 +6,7 @@ import { LEGAL } from "../src/legal";
 import { findPrice, portalConfig, salesOn, salesProblem, siteUrl, stripeFor } from "../src/stripe";
 import { fakeStripe } from "./fake-stripe";
 
-const live = { ...env, STRIPE_SECRET_KEY: "sk_live_x" };
+const live = { ...env, STRIPE_SECRET_KEY: "sk_live_x", STRIPE_PUBLISHABLE_KEY: "pk_live_x" };
 
 describe("whether sales are on", () => {
   it("is off until both secrets are set", () => {
@@ -19,9 +19,9 @@ describe("whether sales are on", () => {
     expect(salesProblem({ ...live, STRIPE_WEBHOOK_SECRET: undefined, SHOW_CODES: "true" })).toBeNull();
   });
   it.each(["sk_live_x", "rk_live_x"])("refuses live key %s where anyone can sign in as anyone", (key) => {
-    expect(salesProblem({ ...env, STRIPE_SECRET_KEY: key, SHOW_CODES: "true" })).toContain("SHOW_CODES");
-    expect(salesProblem({ ...env, STRIPE_SECRET_KEY: key, DEV_MODE: "true" })).toContain("your own computer");
-    expect(salesOn({ ...env, STRIPE_SECRET_KEY: key, SHOW_CODES: "true" })).toBe(false);
+    expect(salesProblem({ ...live, STRIPE_SECRET_KEY: key, SHOW_CODES: "true" })).toContain("SHOW_CODES");
+    expect(salesProblem({ ...live, STRIPE_SECRET_KEY: key, DEV_MODE: "true" })).toContain("your own computer");
+    expect(salesOn({ ...live, STRIPE_SECRET_KEY: key, SHOW_CODES: "true" })).toBe(false);
   });
   it("refuses a live key while the legal pages are empty", () => {
     expect(salesProblem(live)).toContain("terms");
@@ -30,6 +30,20 @@ describe("whether sales are on", () => {
   it("needs the site's address, for links in emails", () => {
     expect(salesProblem({ ...env, SITE_URL: undefined })).toContain("SITE_URL");
     expect(salesProblem({ ...env, SITE_URL: undefined, DEV_MODE: "true" })).toBeNull();
+  });
+  it.each(["sk_test_x", "sk_live_x", "whsec_x", "nonsense", " pk_test_x"])(
+    "refuses %s as the publishable key, and doesn't repeat it", (key) => {
+      const problem = salesProblem({ ...env, STRIPE_PUBLISHABLE_KEY: key });
+      expect(problem).toContain("STRIPE_PUBLISHABLE_KEY");
+      expect(problem).not.toContain(key);
+    });
+  it.each([["sk_test_x", "pk_live_x"], ["rk_test_x", "pk_live_x"], ["sk_live_x", "pk_test_x"], ["rk_live_x", "pk_test_x"]])(
+    "refuses %s with %s", (secret, publishable) => {
+      expect(salesProblem({ ...env, STRIPE_SECRET_KEY: secret, STRIPE_PUBLISHABLE_KEY: publishable })).toContain("STRIPE_PUBLISHABLE_KEY");
+    });
+  it("doesn't need a publishable key", () => {
+    for (const key of [undefined, ""]) expect(salesOn({ ...env, STRIPE_PUBLISHABLE_KEY: key })).toBe(true);
+    expect(salesProblem(live)).toContain("terms");
   });
   it("knows the site's address", () => {
     expect(siteUrl(env)).toBe("https://llama.test");
@@ -245,6 +259,7 @@ describe("setting up Stripe", () => {
       "adaptive_pricing[enabled]": "false", billing_address_collection: "required",
       payment_method_collection: "always", "subscription_data[trial_period_days]": "7",
       "subscription_data[billing_mode][type]": "flexible", success_url: "https://example.com/",
+      "customer_update[address]": "auto", "customer_update[name]": "auto",
     });
   });
 

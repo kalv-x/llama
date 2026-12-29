@@ -27,7 +27,11 @@ const AccountMenu = ({ user }: { user: User }) => (
   </details>
 );
 
-export function Layout({ site, title, children, wide }: { site: Site; title: string; children?: Child; wide?: boolean }) {
+export function Layout({ site, title, children, wide, popup }: {
+  site: Site; title: string; children?: Child; wide?: boolean;
+  /** Something to pay with, which public/pay.js opens over the page. */
+  popup?: Child;
+}) {
   return (
     <html lang="en-AU">
       <head>
@@ -40,6 +44,7 @@ export function Layout({ site, title, children, wide }: { site: Site; title: str
         <link rel="preload" href="/fonts/gabarito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin="" />
         <link rel="stylesheet" href="/styles.css" />
         <script src="/app.js" defer></script>
+        {popup && <script src="/pay.js" defer></script>}
       </head>
       <body>
         <a class="skip" href="#main">Skip to content</a>
@@ -62,6 +67,8 @@ export function Layout({ site, title, children, wide }: { site: Site; title: str
         <footer class="foot">
           <p>Plans are written by AI. Check opening hours and bookings before you go.</p>
         </footer>
+        {/* Not inside anything above, because those are all shut off while it's open. */}
+        {popup}
       </body>
     </html>
   );

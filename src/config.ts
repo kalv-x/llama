@@ -9,6 +9,7 @@ export type Env = {
   ANTHROPIC_BASE_URL?: string; // only for testing against a stand-in
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_PUBLISHABLE_KEY?: string; // sent to browsers, for the payment form in the page
   SITE_URL?: string; // the site's address, for links in emails
 };
 

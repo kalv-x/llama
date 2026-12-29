@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../src/auth";
 import { ensureCustomer, getBilling, syncCustomer } from "../src/billing";
-import { offerTerms } from "../src/checkout";
+import { offerTerms, POPUP_MODE } from "../src/checkout";
 import { COUNTRIES, type CountryCode, type Env, type PlanName } from "../src/config";
 import { isCountry } from "../src/countries";
 import { blankPlan } from "../src/planner";
@@ -21,22 +21,47 @@ let stripe: FakeStripe;
 let user: User;
 let cookie: string;
 let logs: ReturnType<typeof catchLogs>;
+/** Whether they pay in the pop-up, or on Stripe's own page as they do without JavaScript. */
+let inPage: boolean;
 
 beforeEach(async () => {
+  inPage = false;
   await resetDb();
   stripe = fakeStripe();
   ({ user, cookie } = await signIn());
   logs = catchLogs();
 });
 
-/** Presses the button on the Premium page, as shown to someone who can have a trial, and gives where it leads. */
-async function choose(form: Record<string, string> = {}, o: Parameters<typeof post>[2] = {}) {
+/**
+ * Presses the button on the Premium page, as shown to someone who can have a trial, and gives what it leads to: the
+ * address to go to, or the secret that opens a session in the pop-up.
+ */
+async function choose(form: Record<string, string> = {}, o: Parameters<typeof post>[2] = {}, popup = inPage): Promise<string> {
   const country = isCountry(form.country) ? form.country : "AU";
+  const headers = { ...o.headers, ...(popup && { accept: "application/json" }) };
   const response = await post("/premium/checkout",
-    { plan: "yearly", country: "AU", terms: offerTerms(country, true), ...form }, { cookie, ...o });
-  expect(response.status).toBe(303);
-  return response.headers.get("location")!;
+    { plan: "yearly", country: "AU", terms: offerTerms(country, true), ...form }, { cookie, ...o, headers });
+  if (!popup) {
+    expect(response.status).toBe(303);
+    return response.headers.get("location")!;
+  }
+  expect(response.status).toBe(200);
+  const answer = await response.json() as Record<string, string>;
+  expect(Object.keys(answer)).toHaveLength(1);
+  return answer.clientSecret ?? answer.redirect;
 }
+
+/** What `choose` gives for a session that can be paid. */
+const wayInto = (session: Record<string, any>): string => (session.ui_mode === "hosted_page" ? session.url : session.client_secret);
+/** What it gives for any such session of the kind being tested. */
+const opened = () => expect.stringMatching(inPage ? /^cs_test_\d+_secret_fake$/ : /^https:\/\/checkout\.stripe\.com\//);
+
+/** Runs the same tests for both ways to pay. */
+const bothWays = (name: string, tests: () => void) =>
+  describe.each([["in the pop-up", true], ["on Stripe's page", false]])(`${name}, paying %s`, (_, popup) => {
+    beforeEach(() => void (inPage = popup));
+    tests();
+  });
 
 const row = async () => (await getBilling(env, user.id))!;
 const requests = (method: string, path: string) => stripe.calls.filter((c) => c.method === method && c.path === path);
@@ -52,12 +77,12 @@ function pay(session: Record<string, any>, { plan = "yearly", ...rest }: { plan?
   const { id } = stripe.addSubscription({
     customer: session.customer, currency: session.currency, plan, status: "trialing", ...rest,
   });
-  Object.assign(session, { status: "complete", url: null, subscription: id });
+  Object.assign(session, { status: "complete", url: null, client_secret: null, subscription: id });
 }
 
 /** Where Stripe sends someone after paying. */
 const returnPath = (session: Record<string, any>) =>
-  session.success_url.replace("{CHECKOUT_SESSION_ID}", session.id).replace(ORIGIN, "");
+  (session.success_url ?? session.return_url).replace("{CHECKOUT_SESSION_ID}", session.id).replace(ORIGIN, "");
 
 /** Logs hold Stripe IDs only: nothing about the person, and nothing that Stripe wrote. */
 function expectLogged(...parts: string[]) {
@@ -66,11 +91,11 @@ function expectLogged(...parts: string[]) {
   for (const personal of ["@", user.id, "told to fail", "sk_test"]) expect(logs.text()).not.toContain(personal);
 }
 
-describe("starting checkout", () => {
+bothWays("starting checkout", () => {
   it("asks Stripe for exactly what the page showed", async () => {
     // Their location is Singapore, but they chose Australia.
     const location = await choose({}, { headers: { "cf-ipcountry": "SG" } });
-    expect(location).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+    expect(location).toEqual(opened());
     expect(Object.fromEntries(created()[0].params)).toEqual({
       mode: "subscription", customer: stripe.customers[0].id, client_reference_id: user.id, currency: "aud",
       "metadata[plan]": "yearly",
@@ -79,8 +104,11 @@ describe("starting checkout", () => {
       "allowed_payment_method_types[0]": "card", "allowed_payment_method_types[1]": "link",
       "adaptive_pricing[enabled]": "false", "subscription_data[trial_period_days]": "7",
       "subscription_data[billing_mode][type]": "flexible", "subscription_data[metadata][user_id]": user.id,
-      success_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${ORIGIN}/premium?country=AU&plan=yearly`,
+      "customer_update[address]": "auto", "customer_update[name]": "auto",
+      ...(inPage ? { ui_mode: "form", return_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}` } : {
+        ui_mode: "hosted_page", success_url: `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${ORIGIN}/premium?country=AU&plan=yearly`,
+      }),
     });
     expect(await row()).toMatchObject({ country: "AU", stripeCustomerId: stripe.customers[0].id });
     expect(logs.text()).toBe("");
@@ -96,7 +124,7 @@ describe("starting checkout", () => {
   it("gives no second trial", async () => {
     const customer = await ensureCustomer(env, user, "AU");
     stripe.addSubscription({ customer, status: "canceled", trial_start: 1_790_000_000 });
-    expect(await choose({ terms: offerTerms("AU", false) })).toMatch(/^https:/);
+    expect(await choose({ terms: offerTerms("AU", false) })).toEqual(opened());
     expect((await row()).trialUsedAt).toBe(1_790_000_000_000);
     expect(created()[0].params.has("subscription_data[trial_period_days]")).toBe(false);
   });
@@ -105,13 +133,15 @@ describe("starting checkout", () => {
     const mine = await newTrip(), theirs = await newTrip((await signIn("ana@example.com")).user);
     for (const trip of [mine, theirs, "nonsense&x=1", ""]) await choose({ trip });
     const plain = `${ORIGIN}/premium/welcome?session_id={CHECKOUT_SESSION_ID}`;
-    expect(created().map((c) => c.params.get("success_url"))).toEqual([`${plain}&trip=${mine}`, plain, plain, plain]);
+    expect(created().map((c) => c.params.get(inPage ? "return_url" : "success_url")))
+      .toEqual([`${plain}&trip=${mine}`, plain, plain, plain]);
+    if (inPage) return;
     const unpaid = `${ORIGIN}/premium?country=AU&plan=yearly`;
     expect(created().map((c) => c.params.get("cancel_url"))).toEqual([`${unpaid}&trip=${mine}`, unpaid, unpaid, unpaid]);
   });
 
   it("still works if the trip can't be looked up", async () => {
-    expect(await choose({ trip: await newTrip() }, { env: brokenDb("FROM trips") })).toMatch(/^https:/);
+    expect(await choose({ trip: await newTrip() }, { env: brokenDb("FROM trips") })).toEqual(opened());
     expectLogged("D1 is down");
   });
 
@@ -122,7 +152,7 @@ describe("starting checkout", () => {
     });
 });
 
-describe("someone who already has a subscription", () => {
+bothWays("someone who already has a subscription", () => {
   it.each(["trialing", "active", "past_due", "unpaid", "paused"])("(%s) isn't sold another", async (status) => {
     const customer = await ensureCustomer(env, user, "AU");
     stripe.addSubscription({ customer, status });
@@ -181,7 +211,7 @@ describe("someone who already has a subscription", () => {
   });
 });
 
-describe("when the page showed something that no longer applies", () => {
+bothWays("when the page showed something that no longer applies", () => {
   const CHANGED = back("changed");
   /** Sent back to look again, and nothing was made that could be paid. */
   const expectNothingSold = () => {
@@ -232,7 +262,7 @@ describe("when the page showed something that no longer applies", () => {
   });
 });
 
-describe("when checkout can't start", () => {
+bothWays("when checkout can't start", () => {
   it.each(Object.keys(COUNTRIES) as CountryCode[])("because Stripe's price in %s isn't the one shown", async (country) => {
     const { currency } = COUNTRIES[country];
     stripe.prices.find((p) => p.id === "price_yearly")!.currency_options[currency].unit_amount += 100;
@@ -274,30 +304,33 @@ describe("when checkout can't start", () => {
     expectLogged("D1 is down");
   });
 
-  it("because the new session has no address", async () => {
+  it("because the new session has no way in", async () => {
     const slow = stripe.holdNextAnswer(`POST ${SESSIONS}`);
     const click = choose();
     await slow.answered;
     const [session] = stripe.sessions;
-    session.url = null;
+    session.url = session.client_secret = null;
     slow.arrive();
     expect(await click).toBe(PROBLEM);
     expectLogged(session.id);
   });
 });
 
-describe("two clicks at once", () => {
+bothWays("two clicks at once", () => {
   /**
    * Two clicks that each make a session before either looks for the other's, then both see both. `newest` is the one
    * whose session is kept: Stripe counts in whole seconds, so in real life either could be.
    */
-  async function atOnce(firstForm: Record<string, string>, secondForm: Record<string, string>, newest: "first" | "second") {
+  async function atOnce(
+    firstForm: Record<string, string>, secondForm: Record<string, string>, newest: "first" | "second",
+    [firstPopup, secondPopup] = [inPage, inPage],
+  ) {
     // Hold the first click just before it makes a session, so that neither sees the other's to begin with.
     const slowLook = stripe.holdNextAnswer(`GET ${SESSIONS}`);
-    const first = choose(firstForm);
+    const first = choose(firstForm, {}, firstPopup);
     await slowLook.answered;
     const slowSecond = stripe.holdNextAnswer(`POST ${SESSIONS}`);
-    const second = choose(secondForm);
+    const second = choose(secondForm, {}, secondPopup);
     await slowSecond.answered;
     const slowFirst = stripe.holdNextAnswer(`POST ${SESSIONS}`);
     slowLook.arrive();
@@ -319,7 +352,7 @@ describe("two clicks at once", () => {
   it.each(["first", "second"] as const)("agree on one session, the newest, when it's the %s one's", async (newest) => {
     const { locations, kept } = await atOnce({}, {}, newest);
     expect(open()).toEqual([kept]);
-    expect(locations).toEqual([kept.url, kept.url]);
+    expect(locations).toEqual([wayInto(kept), wayInto(kept)]);
     // Both tried to expire the older one.
     expect(stripe.calls.filter((c) => c.path.endsWith("/expire"))).toHaveLength(2);
     expect(logs.text()).toBe("");
@@ -331,9 +364,17 @@ describe("two clicks at once", () => {
   ] as const)("for different %s (%o, %o) only open the page that was asked for: the %s one's", async (_, a, b, newest) => {
     const { locations, kept } = await atOnce(a, b, newest);
     expect(open()).toEqual([kept]);
-    expect(locations).toEqual(newest === "first" ? [kept.url, back("checkout", b)] : [back("checkout", a), kept.url]);
+    expect(locations).toEqual(newest === "first" ? [wayInto(kept), back("checkout", b)] : [back("checkout", a), wayInto(kept)]);
     const asked = { plan: "yearly", country: "AU" as CountryCode, ...(newest === "first" ? a : b) };
     expect(kept).toMatchObject({ currency: COUNTRIES[asked.country].currency, metadata: { plan: asked.plan } });
+    expectLogged(kept.id);
+  });
+
+  it.each(["first", "second"] as const)("only give the %s one's session, the newest, to that click if the other pays the other way", async (newest) => {
+    const { locations, kept } = await atOnce({}, {}, newest, [inPage, !inPage]);
+    expect(open()).toEqual([kept]);
+    expect(locations).toEqual(newest === "first" ? [wayInto(kept), PROBLEM] : [PROBLEM, wayInto(kept)]);
+    expect(kept.ui_mode).toBe((newest === "first") === inPage ? POPUP_MODE : "hosted_page");
     expectLogged(kept.id);
   });
 
@@ -344,7 +385,7 @@ describe("two clicks at once", () => {
     const second = await choose({ plan: "yearly" });
     slow.arrive();
     expect(await first).toBe(back("checkout", { plan: "monthly" }));
-    expect(open().map((s) => s.url)).toEqual([second]);
+    expect(open().map(wayInto)).toEqual([second]);
   });
 
   it("leave one page that can be paid, and send someone there, when nothing holds them apart", async () => {
@@ -352,7 +393,7 @@ describe("two clicks at once", () => {
     const locations = await Promise.all([choose(), choose(), choose()]);
     expect(stripe.customers).toHaveLength(1);
     expect(open()).toHaveLength(1);
-    expect(locations).toContain(open()[0].url);
+    expect(locations).toContain(wayInto(open()[0]));
   });
 
   it("agree if the second expired the first one's session and made its own", async () => {
@@ -362,7 +403,7 @@ describe("two clicks at once", () => {
     const second = await choose();
     slow.arrive();
     expect(await first).toBe(second);
-    expect(open().map((s) => s.url)).toEqual([second]);
+    expect(open().map(wayInto)).toEqual([second]);
   });
 
   it("never lead to an expired page, if the first looks before the second has made its session", async () => {
@@ -375,7 +416,7 @@ describe("two clicks at once", () => {
     slowFirst.arrive();
     expect(await first).toBe(PROBLEM);
     slowSecond.arrive();
-    expect(await second).toBe(open()[0].url);
+    expect(await second).toBe(wayInto(open()[0]));
     expect(open()).toHaveLength(1);
   });
 
@@ -440,7 +481,7 @@ describe("two clicks at once", () => {
   });
 });
 
-describe("a session still open in another tab", () => {
+bothWays("a session still open in another tab", () => {
   /** Leaves a session open, then clicks again and stops once Stripe has listed it as open. */
   async function clickAgain() {
     await choose();
@@ -454,9 +495,15 @@ describe("a session still open in another tab", () => {
     const { older, finish } = await clickAgain();
     const location = await finish();
     expect(older.status).toBe("expired");
-    expect(open().map((s) => s.url)).toEqual([location]);
+    expect(open().map(wayInto)).toEqual([location]);
     const order = stripe.calls.filter((c) => c.method === "POST" && c.path.startsWith(SESSIONS)).map((c) => c.path);
     expect(order).toEqual([SESSIONS, `${SESSIONS}/${older.id}/expire`, SESSIONS]);
+  });
+
+  it("is expired even if it's for paying the other way", async () => {
+    await choose({}, {}, !inPage);
+    expect(await choose()).toEqual(opened());
+    expect(stripe.sessions.map((s) => s.status)).toEqual(["expired", "open"]);
   });
 
   it("stops a second sale if it's paid just before it's expired", async () => {
@@ -482,7 +529,7 @@ describe("a session still open in another tab", () => {
   it("doesn't matter if it expired by itself in the meantime", async () => {
     const { older, finish } = await clickAgain();
     older.status = "expired";
-    expect(await finish()).toBe(open()[0].url);
+    expect(await finish()).toBe(wayInto(open()[0]));
   });
 
   it.each(["says there's none", "can't say"])("stops the sale if it can't be expired and Stripe, asked for a subscription, %s", async (says) => {
@@ -502,7 +549,7 @@ describe("a session still open in another tab", () => {
   });
 });
 
-describe("coming back from Stripe", () => {
+bothWays("coming back from Stripe", () => {
   /** Buys Premium, and gives the address Stripe sends them back to. */
   async function buy(form: Record<string, string> = {}, status = "trialing") {
     await choose(form);
@@ -641,6 +688,59 @@ describe("coming back from Stripe", () => {
     const response = await get(path, { cookie });
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe("/account");
+  });
+});
+
+describe("asking from the page", () => {
+  const JSON_ONLY = { accept: "application/json" };
+  const ask = (o: Parameters<typeof post>[2] = {}) => post("/premium/checkout",
+    { plan: "yearly", country: "AU", terms: offerTerms("AU", true) }, { cookie, ...o, headers: { ...JSON_ONLY, ...o.headers } });
+
+  it("asks for the secret by itself if the list leaves it out", async () => {
+    stripe.listsSecrets = false;
+    expect(await choose({}, {}, true)).toBe(stripe.sessions[0].client_secret);
+    // Also when the session kept is another click's.
+    const slow = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    const first = choose({}, {}, true);
+    await slow.answered;
+    const second = await choose({}, {}, true);
+    slow.arrive();
+    expect(await first).toBe(second);
+    expect(second).toBe(open()[0].client_secret);
+  });
+
+  it("is answered as JSON, which nothing may keep", async () => {
+    const response = await ask();
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual({ clientSecret: stripe.sessions[0].client_secret });
+  });
+
+  it.each(["*/*", "text/html,application/json", "application/json, text/html", "application/json;q=0.9", "text/html"])(
+    "gets a redirect to Stripe's page if it accepts %s", async (accept) => {
+      const response = await ask({ headers: { accept } });
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe(stripe.sessions[0].url);
+    });
+
+  it("is told to sign in, and isn't given a page as JSON", async () => {
+    const response = await ask({ cookie: undefined });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ redirect: "/login?next=%2Fpremium" });
+    expect(stripe.calls).toEqual([]);
+  });
+
+  it("is refused from another site", async () => {
+    const response = await ask({ headers: { origin: "https://evil.test" } });
+    expect(response.status).toBe(403);
+    expect(stripe.calls).toEqual([]);
+  });
+
+  it("is refused while sales are off", async () => {
+    for (const off of [{ STRIPE_SECRET_KEY: "" }, { STRIPE_PUBLISHABLE_KEY: "pk_live_x" }]) {
+      expect((await ask({ env: off })).status).toBe(404);
+    }
+    expect(stripe.calls).toEqual([]);
   });
 });
 

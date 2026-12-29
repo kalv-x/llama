@@ -25,6 +25,8 @@ export type FakeStripe = {
   configurations: Obj[];
   portalSessions: Obj[];
   testClocks: Obj[];
+  /** Whether a list of sessions includes the secret that opens each one in a page. */
+  listsSecrets: boolean;
   /** Seconds are used for times, as Stripe does. */
   addSubscription(o: NewSubscription): Obj;
   /** Makes matching requests fail, `times` times or for the rest of the test. */
@@ -93,7 +95,7 @@ export function fakeStripe(): FakeStripe {
 
   const fake: FakeStripe = {
     calls: [], emails: [], customers: [], sessions: [], subscriptions: [], schedules: [],
-    portalSessions: [], testClocks: [], ...catalogue(),
+    portalSessions: [], testClocks: [], listsSecrets: true, ...catalogue(),
     addSubscription({ customer, plan = "yearly", currency = "aud", status = "active", periodEnd, ...rest }) {
       const price = fake.prices.find((p) => p.lookup_key === LOOKUP_KEYS[plan])!;
       const created = rest.created ?? now();
@@ -205,9 +207,14 @@ export function fakeStripe(): FakeStripe {
     }
 
     if (route === "POST checkout/sessions") {
-      const id = newId("cs_test");
+      const id = newId("cs_test"), uiMode = p.ui_mode ?? "hosted_page", hosted = uiMode === "hosted_page";
+      for (const name of hosted ? ["return_url"] : ["success_url", "cancel_url"]) {
+        if (p[name]) throw new StripeFailure(400, `${name} can't be used with ui_mode ${uiMode}`);
+      }
       return add(fake.sessions, {
-        id, object: "checkout.session", status: "open", created: now(), url: `https://checkout.stripe.com/c/pay/${id}`,
+        id, object: "checkout.session", status: "open", created: now(), ui_mode: uiMode,
+        url: hosted ? `https://checkout.stripe.com/c/pay/${id}` : null,
+        client_secret: hosted ? null : `${id}_secret_fake`, return_url: p.return_url,
         mode: p.mode, customer: p.customer ?? null, client_reference_id: p.client_reference_id ?? null,
         currency: p.currency ?? null, metadata: p.metadata ?? {}, success_url: p.success_url ?? null,
         cancel_url: p.cancel_url ?? null, subscription: null, customer_details: null,
@@ -215,7 +222,8 @@ export function fakeStripe(): FakeStripe {
     }
     if (route === "GET checkout/sessions") {
       return listOf(fake.sessions.filter((s) => (!p.customer || s.customer === p.customer)
-        && (!p.status || s.status === p.status)), path, p.limit);
+        && (!p.status || s.status === p.status))
+        .map((s) => (fake.listsSecrets ? s : { ...s, client_secret: null })), path, p.limit);
     }
     if ((match = route.match(/^GET checkout\/sessions\/([^/]+)$/))) {
       return byId(fake.sessions, match[1], "checkout.session");

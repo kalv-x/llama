@@ -1,6 +1,7 @@
+import type { Child } from "hono/jsx";
 import { Band } from "./art";
 import type { Billing } from "./billing";
-import { offerTerms } from "./checkout";
+import { offerTerms, POPUP_MODE } from "./checkout";
 import { COUNTRIES, type CountryCode, DAY, type PlanName, TRIAL_DAYS } from "./config";
 import { money, PERIOD, perMonth, priceOf, saving } from "./countries";
 import { localDate } from "./dates";
@@ -16,16 +17,23 @@ const Hidden = ({ fields }: { fields: Record<string, string | undefined> }) => (
 );
 
 /** The one page that sells Premium. Someone who has a subscription is shown the way to their account instead. */
-export const PremiumPage = ({ site, billing, trip, problem, country, choices }: {
+export const PremiumPage = ({ site, billing, trip, problem, country, choices, popupKey }: {
   site: Site; billing: Billing | null; trip?: Trip; problem?: string;
   /** Null where Premium isn't sold. */
   country: CountryCode | null; choices: Choices;
+  /** Stripe's publishable key, if they can pay in a pop-up on this page. */
+  popupKey?: string;
 }) => {
   const state = premiumState(billing);
   const selling = state.kind === "offer" && country;
   const title = state.kind === "offer" ? "Get Llama Premium" : "Llama Premium";
   return (
-    <Layout site={site} title={`${title} | Llama`}>
+    <Layout site={site} title={`${title} | Llama`} popup={popupKey && state.kind === "offer" && country && (
+      <PayPopup stripeKey={popupKey} title={state.trial ? "Start your free trial" : "Subscribe"}>
+        {PLANS.map((plan) => <PaySummary plan={plan} country={country} trial={state.trial} />)}
+        <p>Cancel any time in your account.</p>
+      </PayPopup>
+    )}>
       <div class="heading-row">
         <h1>{title}</h1>
         {selling && <ChangeCountry country={selling} choices={choices} />}
@@ -44,7 +52,7 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices }: 
         <section class="plan-premium">
           <h2>Premium</h2>
           {state.kind !== "offer" ? <Member failed={state.kind === "failed"} />
-            : country ? <Offer signedIn={site.user !== null} trial={state.trial} country={country} choices={choices} />
+            : country ? <Offer signedIn={site.user !== null} trial={state.trial} country={country} choices={choices} popup={Boolean(popupKey)} />
             : <NotSoldHere choices={choices} />}
         </section>
         <FreePlan currency={selling ? COUNTRIES[selling].currency : undefined} />
@@ -90,31 +98,68 @@ const NotSoldHere = ({ choices }: { choices: Choices }) => {
   );
 };
 
+const PLANS: PlanName[] = ["yearly", "monthly"];
+
+/** What a plan costs and when it's charged, in words, for the options on the page and the summary in the pop-up. */
+function planTerms(plan: PlanName, country: CountryCode, trial: boolean) {
+  const { currency, timeZone, [plan]: amount } = COUNTRIES[country];
+  const price = priceOf(plan, amount, currency), cost = money(amount, currency), then = `then every ${PERIOD[plan]}`;
+  if (!trial) return { price, terms: `${cost} today, ${then}`, dueToday: cost, firstCharge: `${cost} today, ${then}` };
+  const ends = localDate(Date.now() + TRIAL_DAYS * DAY, timeZone);
+  return {
+    price, terms: `Free until ${ends}, then ${price}`, dueToday: money(0, currency), firstCharge: `${cost} on ${ends}, ${then}`,
+  };
+}
+
+/** What someone is about to agree to. Hidden until public/pay.js shows the one for the plan they chose. */
+const PaySummary = ({ plan, country, trial }: { plan: PlanName; country: CountryCode; trial: boolean }) => {
+  const { dueToday, firstCharge } = planTerms(plan, country, trial);
+  return (
+    <dl class="pay-summary" data-pay-plan={plan} hidden>
+      <dt>Plan</dt><dd>Llama Premium, {plan}</dd>
+      <dt>Due today</dt><dd>{dueToday}</dd>
+      <dt>First charge</dt><dd>{firstCharge}</dd>
+    </dl>
+  );
+};
+
+/** Holds Stripe's form. It stays hidden without public/pay.js, which opens it for any form that has data-pay. */
+const PayPopup = ({ stripeKey, title, children }: { stripeKey: string; title: string; children?: Child }) => (
+  <div class="pay" data-pay-popup data-key={stripeKey} data-mode={POPUP_MODE} hidden>
+    <div class="pay-panel" role="dialog" aria-modal="true" aria-labelledby="pay-title" tabindex={-1}>
+      <div class="pay-top">
+        <h2 id="pay-title">{title}</h2>
+        <button type="button" class="link" data-pay-close>Close</button>
+      </div>
+      {children}
+      <p data-pay-loading role="status">Loading the payment form…</p>
+      <div data-pay-form></div>
+      <p class="problem" role="alert" data-pay-problem hidden>Something went wrong with your payment, so try again, or close this and start over.</p>
+    </div>
+  </div>
+);
+
 /** Both plans at the prices new subscribers pay, with a way to start. */
-const Offer = ({ signedIn, trial, country, choices }: {
-  signedIn: boolean; trial: boolean; country: CountryCode; choices: Choices;
+const Offer = ({ signedIn, trial, country, choices, popup }: {
+  signedIn: boolean; trial: boolean; country: CountryCode; choices: Choices; /** Whether the pop-up is on the page. */ popup: boolean;
 }) => {
-  const { currency, timeZone, ...prices } = COUNTRIES[country];
-  const trialEnds = localDate(Date.now() + TRIAL_DAYS * DAY, timeZone);
   /** A plan, its price, and when it would be charged. */
   const details = (plan: PlanName) => {
-    const price = priceOf(plan, prices[plan], currency);
+    const { price, terms } = planTerms(plan, country, trial);
     return (
       <span>
         <strong>{plan === "yearly" ? "Yearly" : "Monthly"}</strong>
         {" "}{price}{plan === "yearly" && <>, about {perMonth(country)} a month <span class="tag">Save {saving(country)}%</span></>}
-        {" "}<span class="terms">
-          {trial ? `Free until ${trialEnds}, then ${price}` : `${money(prices[plan], currency)} today, then every ${PERIOD[plan]}`}
-        </span>
+        {" "}<span class="terms">{terms}</span>
       </span>
     );
   };
-  const plans: PlanName[] = ["yearly", "monthly"], selected = choices.plan ?? "yearly";
+  const selected = choices.plan ?? "yearly";
   const choose = (
     <>
       <fieldset>
         <legend>Choose a plan</legend>
-        {plans.map((plan) => (
+        {PLANS.map((plan) => (
           <label class="option"><input type="radio" name="plan" value={plan} checked={plan === selected} />{details(plan)}</label>
         ))}
       </fieldset>
@@ -122,7 +167,7 @@ const Offer = ({ signedIn, trial, country, choices }: {
     </>
   );
   return signedIn ? (
-    <form class="stack edit" method="post" action="/premium/checkout">
+    <form class="stack edit" method="post" action="/premium/checkout" data-pay={popup || undefined}>
       <Hidden fields={{ country, trip: choices.trip, terms: offerTerms(country, trial) }} />
       {choose}
       <p>Cancel any time.</p>
