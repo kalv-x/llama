@@ -149,7 +149,7 @@ Say each thing once, in plain words. Short, but never so short that someone has 
 | Pop-up, box under the card fields | "Save this card to my account, so I can use it again" |
 | Pop-up, add a card | "Add a new card", and no sentence. Button: "Add and use this card" |
 | Pop-up, add a card with a bill | Button: "Add this card and pay A$12" |
-| Pop-up, the box couldn't be noted | "We couldn't check if your choice about saving this card went through. Try again, or close this and start over." If they then change the box: "We can't change your choice about saving this card now. Close this and start over." |
+| Pop-up, the box couldn't be noted | "We couldn't check if your choice about saving this card went through. Try again, or close this and start over." If they then change the box: "We can't change your choice about saving this card now. Close this and start over." If the page is closed by then: "This form has expired. Close it and start again." |
 | Account, active | "Monthly plan". "Your next payment is A$12 on 29 January." Button: "Switch to yearly", beside "Save A$85 a year". The amount is what will really be charged |
 | Account, trial | "Yearly plan, free trial". "Your first payment is A$59 on 5 January." |
 | Account, about to be charged | "Your next payment of A$59 is due now." |
@@ -208,7 +208,7 @@ Each of these was tried in the owner's sandbox on 29 December 2026.
 
 - **Stripe marks every card from a page that only collects one as a card to offer again,** though nobody agreed. So Llama changes it to `limited` unless they ticked the box. That's done when they come back, and by the webhook in case they never do.
 - **Stripe only takes the box's answer itself when someone buys.** When adding a card, the pop-up first has Llama note the answer with the session, as `save` beside the bills. If that can't be confirmed, the card isn't sent, and that session only takes the same answer from then on, because the first could still arrive late and undo another.
-- **An old link can't bring back an old card.** Choosing a saved card first closes any open card page. Then it notes on the Stripe customer, as `card_chosen_after`, when the newest finished one was made. Cards from that page and earlier ones are then ignored. A returning card page checks this last, just before its card is used.
+- **An old link can't bring back an old card.** Choosing a saved card first closes any open card page. Then it notes on the Stripe customer, as `card_chosen_after`, when the newest one was made, finished or not, with the IDs of any finished in that same second. Cards from those and earlier ones are then ignored. A returning card page checks this last, just before its card is used.
 
 - **Nobody pays more than the amount they confirmed.** Stripe works out the credit at the moment of the switch and won't take a fixed moment. So Llama checks the amount again when they press the button. If it's the same or less, it goes ahead. If it's more, even by a cent, or the page is over an hour old, Llama shows the new amount and asks again. The credit falls by about a cent every half hour, so this is rare.
 - **What the cancel page promises is what happens.** The button sends back everything the page said: when each membership ends, why, and which bills are due. If any of it has changed, such as a payment going through, nothing is cancelled and the page is shown again. If Stripe can't confirm a change, Llama says so rather than "Nothing has changed".

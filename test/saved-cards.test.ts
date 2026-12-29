@@ -415,12 +415,30 @@ describe("an old address of a finished card page", () => {
     expect((await visit(back!)).text).toContain("You've changed your card since then, so we left it as it is.");
   });
 
-  it("is told apart from one of a card added afterwards", async () => {
+  it.each([60_000, 0])("is told apart from one of a card added afterwards (%s ms later)", async (later) => {
     const { subscription } = await member(), saved = mastercard(), first = await startAdding();
     stripe.enterCard(first, "5555");
     await comeBack(first);
-    await use(saved);
-    vi.setSystemTime(NOW + 60_000);
+    expect(await use(saved)).toBe(says("changed"));
+    vi.setSystemTime(NOW + later);
+    const next = await startAdding();
+    // Until that card is entered, the old one is still the only one to keep out.
+    expect(await comeBack(first)).toBe(says("replaced"));
+    const card = stripe.enterCard(next, "6666");
+    expect(await comeBack(next)).toBe(says("changed"));
+    expect(subscription.default_payment_method).toBe(card.id);
+  });
+
+  it("doesn't bring its card back even if a hundred pages were left unfinished since", async () => {
+    const { subscription } = await member(), saved = mastercard(), old = await startAdding();
+    stripe.enterCard(old, "5555");
+    for (let i = 1; i <= 100; i++) {
+      stripe.sessions.push({ id: `cs_test_left${i}`, mode: "setup", status: "expired", customer: customer().id, created: NOW / 1000 + i });
+    }
+    vi.setSystemTime(NOW + 200_000);
+    expect(await use(saved)).toBe(says("changed"));
+    expect(await comeBack(old)).toBe(says("replaced"));
+    expect(subscription.default_payment_method).toBe(saved.id);
     const next = await startAdding(), card = stripe.enterCard(next, "6666");
     expect(await comeBack(next)).toBe(says("changed"));
     expect(subscription.default_payment_method).toBe(card.id);
@@ -597,7 +615,7 @@ describe("agreeing to save a card that is being added", () => {
 
   it.each<[string, (session: Obj) => void]>([
     ["another person's customer", (s) => void (s.customer = "cus_other")], ["another person's reference", (s) => void (s.client_reference_id = "x")],
-    ["a payment", (s) => void (s.mode = "subscription")], ["a finished page", (s) => void (s.status = "complete")], ["an expired page", (s) => void (s.status = "expired")],
+    ["a payment", (s) => void (s.mode = "subscription")], ["another person's finished page", (s) => void Object.assign(s, { status: "complete", client_reference_id: "x" })],
   ])("isn't for %s", async (_, change) => {
     await member();
     const session = await startAdding();
@@ -605,6 +623,16 @@ describe("agreeing to save a card that is being added", () => {
     stripe.calls.length = 0;
     const response = await agree(session);
     expect([response.status, await response.json()]).toEqual([409, {}]);
+    expect(writes()).toEqual([]);
+  });
+
+  it.each(["complete", "expired"])("has its own answer once the page is %s, because trying again can't help", async (status) => {
+    await member();
+    const session = await startAdding();
+    session.status = status;
+    stripe.calls.length = 0;
+    const response = await agree(session);
+    expect([response.status, await response.json()]).toEqual([410, {}]);
     expect(writes()).toEqual([]);
   });
 

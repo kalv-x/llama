@@ -453,7 +453,8 @@ app.get("/account/card/done", whenMembers, signedIn, async (c) => {
 /** Only sent by public/pay.js, just before it sends Stripe the card. It goes by what this says was noted. */
 app.post("/account/card/agree", whenMembers, signedIn, async (c) => {
   const save = await field(c, "save") === "1";
-  return await agreeToSave(c.env, c.get("user")!, await field(c, "session"), save) ? c.json({ save }) : c.json({}, 409);
+  const result = await agreeToSave(c.env, c.get("user")!, await field(c, "session"), save);
+  return result === "noted" ? c.json({ save }) : c.json({}, result === "closed" ? 410 : 409);
 });
 
 app.post("/account/card/use", whenMembers, signedIn, async (c) => {

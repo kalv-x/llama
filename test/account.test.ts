@@ -476,14 +476,16 @@ describe("what a subscriber sees", () => {
         await resetDb();
         ({ user, cookie } = await signIn());
         await subscriber({ status, cancel_at });
-        expect(await failed()).toBe(`Premium We couldn't take your payment ${expected} The card you add will be the one in use. Add a new card`);
+        // A new card has nothing to do for someone who has to subscribe again.
+        const use = status === "past_due" ? " The card you add will be the one in use." : "";
+        expect(await failed()).toBe(`Premium We couldn't take your payment ${expected}${use} Add a new card`);
       }
     });
 
     it.each([
       ["past_due", "Add a new card to keep Premium. We can't check what you owe right now, so you won't be charged when you do."],
       // Nothing about a new card, because one that isn't charged doesn't bring it back.
-      ["unpaid", "Premium is off. We can't check what you owe right now. Try again in a minute."],
+      ["unpaid", "Premium is off. We can't check what you owe right now. Try again in a minute. You won't be charged when you add a card."],
     ])("when what they owe can't be read (%s)", async (status, expected) => {
       bill(await subscriber({ status }));
       stripe.fail("/v1/invoices", 500);

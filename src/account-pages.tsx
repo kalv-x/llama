@@ -95,13 +95,17 @@ const anotherCard = (details: MembershipDetails | null | undefined): string =>
 /** Said beside the button that adds a card. The pop-up says it too, but not everyone sees that. */
 const WILL_USE = "The card you add will be the one in use.";
 
+/** Whether a new card has anything to do after a failed payment. It hasn't if Premium is off and there's nothing left to pay. */
+const hasUse = ({ status }: Billing, details: MembershipDetails | null | undefined): boolean =>
+  givesPremium(status) || !details || details.owed !== null || details.dueNow !== null;
+
 /** How to put a failed payment right, and what it means for their Premium. Only what is said on the page is ever charged. */
 function howToFix({ status, plan }: Billing, details: MembershipDetails | null | undefined): string {
   const hasPremium = givesPremium(status), owed = details?.owed;
   if (!owed) {
     if (!hasPremium) {
       // Without a bill to pay, a new card doesn't bring Premium back.
-      return !details ? "Premium is off. We can't check what you owe right now. Try again in a minute."
+      return !details ? "Premium is off. We can't check what you owe right now. Try again in a minute. You won't be charged when you add a card."
         : details.dueNow ? `Premium is off. ${anotherCard(details)} before your next payment is taken.`
         : "Premium is off, and there's no bill to pay. To get it back, cancel Premium below, then subscribe again.";
     }
@@ -458,7 +462,7 @@ const FailedPayment = ({ billing, details, popup }: {
   billing: Billing; details: MembershipDetails | null | undefined; /** Whether the pop-up that adds a card is on the page. */ popup: boolean;
 }) => (
   <Highlight owing title={`We couldn't take your payment${details?.owed && details.owed.bills.length > 1 ? "s" : ""}`}>
-    <p>{[howToFix(billing, details), dueNow(details), WILL_USE].filter(Boolean).join(" ")}</p>
+    <p>{[howToFix(billing, details), dueNow(details), hasUse(billing, details) && WILL_USE].filter(Boolean).join(" ")}</p>
     <div class="membership-actions"><AddCard urgent popup={popup} details={details} /><BillLinks billing={billing} details={details} /></div>
   </Highlight>
 );

@@ -330,11 +330,10 @@
     let why = usualProblem;
     try {
       const { actions } = attempt;
-      const { payUnsure: unsure, payFixed: fixed } = popup.dataset, asksLlama = agreeAt && !express && !saved;
-      if (asksLlama && attempt.fixed === !save) why = fixed;
-      else if (asksLlama && !(await noteChoice(attempt, save))) why = unsure;
+      // Adding a card can't be sent the answer about saving it, so Llama has to note that first.
+      const refusal = agreeAt && !express && !saved ? await noteChoice(attempt, save) : null;
+      if (refusal) why = refusal;
       else {
-        // Adding a card can't be sent the answer about saving it, which is why Llama has noted that.
         const result = await actions.confirm(...(express ? [{ expressCheckoutConfirmEvent: express }]
           : saved ? [{ paymentMethod: saved }] : agreeAt ? [] : [{ savePaymentMethod: save }]));
         if (result.type === "success") return;
@@ -358,24 +357,28 @@
   /**
    * Has Llama note whether they ticked the box, before the card is sent. If it can't be sure, nothing may be sent, because
    * then a card could be saved that they didn't agree to. From then on this session only takes the same answer: the unsure
-   * one could still arrive after another, and undo it.
+   * one could still arrive after another, and undo it. Gives what to say if nothing may be sent, or null if it may.
    */
   async function noteChoice(attempt, save) {
-    if (attempt.agreed === save) return true;
+    const { payUnsure: unsure, payFixed: fixed, payExpired: expired } = popup.dataset;
+    if (attempt.fixed === !save) return fixed;
+    if (attempt.agreed === save) return null;
     try {
       const response = await fetch(agreeAt, {
         method: "POST", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(PATIENCE),
         body: new URLSearchParams({ session: attempt.actions.getSession().id, save: save ? "1" : "" }),
       });
+      // Another tab may have closed this page, or it ran out of time.
+      if (response.status === 410) return expired;
       const answer = response.ok && await response.json();
       if (answer?.save !== save) throw new Error(`Llama's answer didn't say so (${response.status})`);
       attempt.agreed = save;
-      return true;
+      return null;
     } catch (error) {
       console.error("Whether to save the card couldn't be noted:", error);
       attempt.agreed = null;
       attempt.fixed = save;
-      return false;
+      return unsure;
     }
   }
 

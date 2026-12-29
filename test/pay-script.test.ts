@@ -1459,6 +1459,23 @@ describe("adding a card", () => {
     expect(noted()).toEqual(["session=cs_card&save=1", "session=cs_card&save=", "session=cs_card&save="]);
   });
 
+  it("says that the form has expired if Llama says that its page is closed, whatever they choose, until it's opened again", async () => {
+    const closed = async () => Response.json({}, { status: 410 });
+    replies = [closed, closed];
+    await openForm();
+    page.parts.save.press();
+    for (let i = 0; i < 2; i++) {
+      await confirm();
+      expect(says()).toBe(EXPIRED_WORDS);
+    }
+    expect(stripe.confirm).not.toHaveBeenCalled();
+    page.closing();
+    await openForm();
+    page.parts.save.press();
+    await confirm();
+    expect(stripe.confirm).toHaveBeenCalledTimes(1);
+  });
+
   it("gives up on an answer that never comes", async () => {
     vi.stubGlobal("AbortSignal", { timeout: (ms: number) => ms });
     await openForm();

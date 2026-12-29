@@ -104,23 +104,27 @@ async function closeOlder(stripe: Stripe, customer: string, { id, created }: Str
 const NOTE_PATIENCE = 4_000;
 
 /**
- * Notes with the session whether they ticked the box to save the card they are about to enter on it. False if that isn't
- * certain, and then the card mustn't be sent, nor another answer: this one could still arrive after it. So it's tried only
- * once. Stripe only takes this answer itself when someone buys.
+ * Notes with the session whether they ticked the box to save the card they are about to enter on it. Stripe only takes this
+ * answer itself when someone buys.
+ * - noted: the card can be sent.
+ * - closed: the page can't be used any more, so nor can the card.
+ * - unsure: it may not have been noted, so the card mustn't be sent, nor another answer: this one could still arrive after
+ *   it. So it's tried only once.
  */
-export async function agreeToSave(env: Env, user: User, sessionId: string, save: boolean): Promise<boolean> {
-  if (!SESSION_ID.test(sessionId)) return false;
+export async function agreeToSave(env: Env, user: User, sessionId: string, save: boolean): Promise<"noted" | "closed" | "unsure"> {
+  if (!SESSION_ID.test(sessionId)) return "unsure";
   try {
     const stripe = stripeFor(env, 0, NOTE_PATIENCE);
     const [finding, reading] = await askTogether(findSession(stripe, sessionId), getBilling(env, user.id));
     const session = await finding, stored = await reading;
-    if (!session || !stored || !isTheirs(session, user, stored) || session.mode !== "setup" || session.status !== "open") return false;
+    if (!session || !stored || !isTheirs(session, user, stored) || session.mode !== "setup") return "unsure";
+    if (session.status !== "open") return "closed";
     // Stripe takes out anything that is set to nothing.
     await stripe.checkout.sessions.update(sessionId, { metadata: { [SAVE]: save ? "1" : "" } });
-    return true;
+    return "noted";
   } catch (error) {
     console.error(`Whether to save the card of ${sessionId} couldn't be noted:`, errorForLog(error));
-    return false;
+    return "unsure";
   }
 }
 
@@ -171,20 +175,32 @@ export async function finishCardChange(env: Env, user: User, sessionId: string):
 }
 
 /**
- * Where a customer in Stripe says when the newest card page was made that had been finished by the time they last chose a
- * saved card. In Stripe's time, so that no two clocks are compared.
+ * Where a customer in Stripe says which card pages are from before they last chose a saved card: when the newest of them was
+ * made, then the IDs of any finished ones made in that same second, because another can still be made in it. In Stripe's
+ * time, so that no two clocks are compared.
  */
 const CHOSEN_AFTER = "card_chosen_after";
+
+/** That, for the newest card pages, finished or not. The rest are older. None of them may be open any more. */
+function chosenAfter(pages: Stripe.Checkout.Session[]): string {
+  const newest = Math.max(...pages.map((s) => s.created));
+  return [newest, ...pages.filter((s) => s.status === "complete" && s.created === newest).map((s) => s.id)].join(" ");
+}
+
+function isFromBefore({ id, created }: Stripe.Checkout.Session, chosen: string | undefined): boolean {
+  const [newest, ...ids] = (chosen ?? "").split(" ");
+  return created < Number(newest) || ids.includes(id);
+}
 
 /**
  * Whether they have entered a card on a later page, or chosen a saved one since. Then this page is from an old link, and its
  * card mustn't come back.
  */
-async function hasChosenSince(stripe: Stripe, customer: string, { created }: Stripe.Checkout.Session): Promise<boolean> {
+async function hasChosenSince(stripe: Stripe, customer: string, session: Stripe.Checkout.Session): Promise<boolean> {
   const [{ data }, owner] = await Promise.all([
     stripe.checkout.sessions.list({ customer, status: "complete", limit: 100 }), stripe.customers.retrieve(customer),
   ]);
-  return data.some((other) => other.created > created) || (!owner.deleted && created <= Number(owner.metadata[CHOSEN_AFTER] ?? NaN));
+  return data.some((other) => other.created > session.created) || (!owner.deleted && isFromBefore(session, owner.metadata[CHOSEN_AFTER]));
 }
 
 const CARD_ID = /^pm_\w{1,250}$/;
@@ -221,11 +237,9 @@ export async function useCard(
 
     // Both first, because afterwards it could be too late to stop an old link from undoing this. A page that can still be
     // used mustn't be left behind, because its card would be ignored. One that was used just now is the later choice.
-    const pages = (await listing).data.filter((s) => s.mode === "setup"), finished = pages.filter((s) => s.status === "complete");
+    const pages = (await listing).data.filter((s) => s.mode === "setup");
     if (!(await expireAll(stripe, pages.filter((s) => s.status === "open")))) return "failed";
-    if (finished.length > 0) {
-      await stripe.customers.update(customer, { metadata: { [CHOSEN_AFTER]: Math.max(...finished.map((s) => s.created)) } });
-    }
+    if (pages.length > 0) await stripe.customers.update(customer, { metadata: { [CHOSEN_AFTER]: chosenAfter(pages) } });
   } catch (error) {
     logFor(customer, "The card wasn't changed, because what it depends on couldn't be read or saved", error);
     return "failed";
