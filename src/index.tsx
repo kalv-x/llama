@@ -249,10 +249,11 @@ app.get("/premium/start", whenSelling, (c) => {
 
 app.get("/account", whenMembers, signedIn, async (c) => {
   const user = c.get("user")!, { change, updated } = c.req.query();
-  // They may have just changed something. If this can't be read the page fails, because a subscriber mustn't be told
-  // that they have nothing.
-  const latest = isChangeResult(change) || updated === "1"
-    ? await refreshBilling(c.env, user) : { billing: await getBilling(c.env, user.id), live: null };
+  // If this can't be read the page fails, because a subscriber mustn't be told that they have nothing.
+  const stored = await getBilling(c.env, user.id);
+  // They may have just changed something here, or paid a failed bill on its page at Stripe, before the webhook arrives.
+  const latest = isChangeResult(change) || updated === "1" || premiumState(stored).kind === "failed"
+    ? await refreshBilling(c.env, user) : { billing: stored, live: null };
   const { billing } = latest, details = billing ? await membershipDetails(c.env, billing) : undefined;
   const { say, showRow } = isChangeResult(change) ? sayChange(change, latest, details) : { say: null, showRow: true };
   // Only someone with a membership can change their card, whether or not anyone new can buy.

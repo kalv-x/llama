@@ -19,6 +19,8 @@ const OWING = "Your card has been changed, but a payment is still due.";
 const PARTLY = "Your card has been changed, and a payment went through with it, but you still owe more.";
 const REPLACED = "You've changed your card since then, so nothing has changed.";
 const AMOUNT_CHANGED = "The amount you owe has changed. Check it below, then change your card again.";
+const NOTHING_OWED = "You don't owe anything now, so your card hasn't been changed.";
+const NOT_CHANGED = "Your card hasn't been changed. Try again in a minute.";
 const NO_CHARGE = "You aren't charged for changing your card.";
 const ONLY_CARD = "We can't check whether you owe anything right now. Only your card will change, and nothing is charged when you save it.";
 const CHANGED = "Your card has been changed.";
@@ -406,7 +408,6 @@ describe("what the page showed is all that is paid", () => {
     ["another bill has come", (s) => void openBill(s, { amount_due: 1200 })],
     ["the bill is for more", (_, b) => void (b.amount_due = 6000)],
     ["the bill is for less", (_, b) => void (b.amount_due = 100)],
-    ["the bill has been paid", (_, b) => void (b.status = "paid")],
   ])("opens no card page if %s since, and shows what is owed now", async (_, change) => {
     const { subscription, bill } = await failedMember(), form = await shown();
     change(subscription, bill);
@@ -416,6 +417,33 @@ describe("what the page showed is all that is paid", () => {
     expect(stripe.sessions).toEqual([]);
     expect((await visit(back)).main).toContain(`<p class="problem" role="alert">${AMOUNT_CHANGED}</p>`);
     expect((await ask({}, await shown())).headers.get("location")).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+  });
+
+  // Which of these happened isn't known when the page is shown, so it doesn't say that it was paid.
+  it.each(["paid", "void", "uncollectible"])("says that nothing is owed any more if the bill is %s since", async (status) => {
+    const { subscription, bill } = await failedMember(), form = await shown();
+    Object.assign(bill, { status });
+    subscription.status = "active";
+    const back = (await ask({}, form)).headers.get("location")!;
+    expect(back).toBe(CARD_AMOUNT_CHANGED);
+    expect(stripe.sessions).toEqual([]);
+    const page = await visit(back);
+    expect(page.main).toContain(`<p class="notice" role="status">${NOTHING_OWED}</p>`);
+    expect(page.text).toContain("You're on the yearly plan, A$59 a year.");
+    expect(page.text).not.toMatch(/has changed|below|gone through/);
+  });
+
+  it("doesn't point to an amount that the page can't show", async () => {
+    await failedMember();
+    stripe.fail("GET /v1/invoices", 500);
+    const page = await visit(CARD_AMOUNT_CHANGED);
+    expect(page.main).toContain(`<p class="problem" role="alert">${NOT_CHANGED}</p>`);
+    expect(page.text).not.toMatch(/has changed|below/);
+  });
+
+  it("doesn't say that nothing is owed while a new bill is about to be charged", async () => {
+    stripe.addDraft(await member(), 5900);
+    expect((await visit(CARD_AMOUNT_CHANGED)).text).toContain(NOT_CHANGED);
   });
 
   it.each<Record<string, string>>([{}, { owed: "" }, { owed: "nonsense" }])("opens none for a form that doesn't say what is owed (%o)", async (form) => {
@@ -756,6 +784,43 @@ describe("the Account page", () => {
     }
   });
 
+  describe("after paying the bill on Stripe's page, before the webhook", () => {
+    /** The row still says that the payment failed. */
+    async function paidThere() {
+      const { subscription, bill } = await failedMember();
+      Object.assign(bill, { status: "paid", amount_paid: 5900, status_transitions: { paid_at: NOW / 1000 } });
+      subscription.status = "active";
+      stripe.calls.length = 0;
+      expect((await row()).status).toBe("past_due");
+    }
+    const syncs = () => stripe.calls.filter((c) => c.path === LIST);
+
+    it("shows an active membership beside the receipt, and saves it", async () => {
+      await paidThere();
+      const { text } = await visit("/account");
+      expect(text).toContain("You're on the yearly plan, A$59 a year.");
+      expect(text).toContain("Download receipt for 29 December 2026 A$59");
+      expect(text).not.toContain(FAILED);
+      expect((await row()).status).toBe("active");
+    });
+
+    it("shows the page as it was saved if Stripe can't be reached", async () => {
+      await paidThere();
+      stripe.fail(/^\/v1\//, 500);
+      const { text, main } = await visit("/account");
+      expect(text).toContain(FAILED);
+      expect(main).toContain("Change card</button>");
+      expectLogged("StripeAPIError 500");
+    });
+
+    it.each(["active", "trialing", "canceled"])("asks nothing extra for anyone else (%s)", async (status) => {
+      await member({ status });
+      stripe.calls.length = 0;
+      await visit("/account");
+      expect(syncs()).toEqual([]);
+    });
+  });
+
   it("has no bill to lead to otherwise", async () => {
     const subscription = await member();
     stripe.addDraft(subscription, 5900);
@@ -810,6 +875,19 @@ describe("the Account page", () => {
     for (const how of ["changed", "paid", "partly-paid", "declined", "unknown", "not-opened", "replaced", "amount-changed"]) {
       expect(await says(`/account?change=card-${how}`)).toBeUndefined();
     }
+  });
+
+  it.each([true, false])("never says a payment went through beside one that failed (bills can be read: %s)", async (readable) => {
+    const { subscription, bill } = await failedMember(), back = await finish((await enter()).path);
+    expect([back, bill.status]).toEqual([CARD_PAID, "paid"]);
+    // Stripe still calls it failed, or does again.
+    subscription.status = "past_due";
+    if (!readable) stripe.fail("GET /v1/invoices", 500);
+    const page = await visit(back);
+    expect(page.text).toContain(FAILED);
+    expect(page.main).toContain(`<p class="notice" role="status">${CHANGED}</p>`);
+    expect(page.text).not.toContain("went through");
+    if (readable) expect((await visit(CARD_PARTLY)).text).not.toContain("went through");
   });
 
   it("shows neither the row nor the button if it couldn't check and still can't", async () => {

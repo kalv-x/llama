@@ -203,9 +203,10 @@ export const isChangeResult = (value: string | undefined): value is ChangeResult
 
 /**
  * What the page can say about it. "still-on" is a cancellation that turned out not to have worked, and "card-owing" is a
- * new card while something is still owed.
+ * new card while something is still owed. The last two are for when a card wasn't changed because what they owe had, and
+ * there's no amount on the page: nothing is owed any more, or it can't be read.
  */
-export type Said = ChangeResult | "still-on" | "card-owing";
+export type Said = ChangeResult | "still-on" | "card-owing" | "card-nothing-owed" | "card-not-changed";
 
 /**
  * What the Account page should say about a change, if anything, and whether the row can be shown beside it. The address
@@ -263,9 +264,16 @@ function sayCard(
   const paid = result === "card-paid" || result === "card-partly-paid";
   // The row may be from before the payment.
   const showRow = synced || !(result === "card-unknown" || (paid && kind === "failed"));
-  if (!details) return { say: result, showRow };
+  if (result === "card-amount-changed" && !details?.owed) {
+    // A bill that is about to be charged isn't open yet, but it is owed.
+    return { say: details && !details.billDue ? "card-nothing-owed" : "card-not-changed", showRow };
+  }
+  // Never beside a row that says a payment failed. Stripe can be slow to update it, or another may have failed since.
+  const allPaid = showRow && kind === "failed" ? "card-changed" : "card-paid";
+  if (!details) return { say: result === "card-paid" ? allPaid : result, showRow };
   const owes = details.owed !== null;
-  if (paid) return { say: owes ? "card-partly-paid" : "card-paid", showRow };
+  if (paid && !owes) return { say: allPaid, showRow };
+  if (paid) return { say: "card-partly-paid", showRow };
   if (result === "card-changed" && owes) return { say: "card-owing", showRow };
   return { say: result === "card-declined" && !owes ? null : result, showRow };
 }

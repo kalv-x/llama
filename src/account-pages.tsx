@@ -52,6 +52,8 @@ const CHANGES: Record<Said, { worked: boolean; text: Child }> = {
   "card-amount-changed": {
     worked: false, text: "The amount you owe has changed. Check it below, then change your card again.",
   },
+  "card-nothing-owed": { worked: true, text: "You don't owe anything now, so your card hasn't been changed." },
+  "card-not-changed": { worked: false, text: "Your card hasn't been changed. Try again in a minute." },
   "card-declined": {
     worked: false, text: "Your new card is saved, but it couldn't be charged, so your payment is still due. Try another card.",
   },
