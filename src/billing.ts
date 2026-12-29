@@ -13,7 +13,7 @@ export type Billing = {
   amount: number | null;
   currency: string | null;
   currentPeriodEnd: number | null;
-  /** When it is set to end, or when it ended. */
+  /** When it is set to end, or when it ended. It can be after the next payment: see isEnding. */
   cancelAt: number | null;
   /** A plan switch waiting to happen, if any. */
   nextPlan: PlanName | null;
@@ -46,6 +46,13 @@ export const isLive = (status: string | null): boolean =>
 /** Whether the person has Premium. While a payment is being retried (past_due), they keep it. */
 export const givesPremium = (status: string | null): boolean =>
   status !== null && ["trialing", "active", "past_due"].includes(status);
+
+/**
+ * Whether it ends without being charged for again. The owner can also choose a later date in Stripe's Dashboard, and until
+ * then it renews as usual.
+ */
+export const isEnding = ({ cancelAt, currentPeriodEnd }: Pick<Billing, "cancelAt" | "currentPeriodEnd">): boolean =>
+  cancelAt !== null && (currentPeriodEnd === null || cancelAt <= currentPeriodEnd);
 
 /**
  * The person's customer in Stripe, made the first time. Also saves the country they chose. `isNew` is whether this very
@@ -87,7 +94,7 @@ export type LiveSubscription = {
   nextPriceId: string | null;
   /** When the period they're in began. */
   periodStart: number;
-  /** Whether it's already set to end. */
+  /** Whether it's already set to end with the period they're in, or before. */
   ending: boolean;
   /** Null if it's neither monthly nor yearly. */
   plan: PlanName | null;
@@ -230,8 +237,9 @@ export const idOf = (value: string | { id: string }) => (typeof value === "strin
 const planOf = ({ recurring }: Stripe.Price): PlanName | null =>
   (recurring?.interval === "month" ? "monthly" : recurring?.interval === "year" ? "yearly" : null);
 
-/** Stripe has two ways to say it. */
-const isSetToEnd = (s: Stripe.Subscription): boolean => s.cancel_at_period_end || s.cancel_at !== null;
+/** Whether it won't be charged for again. Stripe has two ways to say it. Its date can also be a later one, as for isEnding. */
+const isSetToEnd = (s: Stripe.Subscription): boolean =>
+  s.cancel_at_period_end || (s.cancel_at !== null && s.cancel_at <= s.items.data[0].current_period_end);
 
 /**
  * The subscription to go by: one that gives Premium and will renew, so that people always see what is still charging
@@ -264,7 +272,8 @@ async function describe(stripe: Stripe, subscription: Stripe.Subscription) {
   ]);
   // Once it has ended, the day it did, which can be before the day it was set to. Until then, Stripe has two ways to
   // say that it ends with the period.
-  const cancelAt = subscription.ended_at ?? subscription.cancel_at ?? (subscription.cancel_at_period_end ? item.current_period_end : null);
+  const cancelAt = subscription.ended_at ?? (subscription.cancel_at_period_end
+    ? Math.min(item.current_period_end, subscription.cancel_at ?? Infinity) : subscription.cancel_at);
   return {
     plan: price?.plan ?? null,
     amount: price?.amount ?? null,

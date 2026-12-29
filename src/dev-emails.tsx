@@ -27,7 +27,7 @@ export async function previewEmails(env: Env, billing: Billing | null, now: numb
     if (own?.status === status && (!changes.plan || changes.plan === own.plan)) return own;
     const plan = changes.plan ?? member.plan;
     const end = status === "trialing" ? now + TRIAL_DAYS * DAY : plan === "yearly" ? yearAfter(now) : now + 30 * DAY;
-    return { ...member, nextPlan: null, nextAmount: null, nextChangeAt: null, currentPeriodEnd: end, ...changes, status };
+    return { ...member, cancelAt: null, nextPlan: null, nextAmount: null, nextChangeAt: null, currentPeriodEnd: end, ...changes, status };
   };
   const trial = as("trialing"), paid = as("active");
   // Only yearly plans get an email before they renew.

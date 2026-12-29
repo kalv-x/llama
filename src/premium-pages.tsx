@@ -248,11 +248,14 @@ function whatIsNext(billing: Billing): string | null {
   if (kind === "offer" || kind === "failed") return null;
   const day = (ms: number) => localDate(ms, COUNTRIES[billing.country].timeZone);
   if (kind === "ending") return `Premium ends on ${day(cancelAt!)}.`;
+  // It can be set to end after its next payment.
+  const ends = cancelAt !== null && `Premium ends on ${day(cancelAt)}.`;
   // Before the next payment they may be on another plan, which has another price.
   const price = kind === "switching" ? null : priceOf(plan, amount, currency);
-  if (status === "trialing") return currentPeriodEnd === null ? null : `Free until ${day(currentPeriodEnd)}${price ? `, then ${price}` : ""}.`;
+  const free = currentPeriodEnd !== null && `Free until ${day(currentPeriodEnd)}${price ? `, then ${price}` : ""}.`;
+  if (status === "trialing") return [free, ends].filter(Boolean).join(" ") || null;
   // The price isn't called the next payment, because credit on their account can make that less.
-  return [price && `${price}.`, currentPeriodEnd !== null && `Your next payment is on ${day(currentPeriodEnd)}.`].filter(Boolean).join(" ");
+  return [price && `${price}.`, currentPeriodEnd !== null && `Your next payment is on ${day(currentPeriodEnd)}.`, ends].filter(Boolean).join(" ");
 }
 
 /** Something they can now do, with a button that says what it leads to. */

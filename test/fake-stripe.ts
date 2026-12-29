@@ -275,12 +275,15 @@ export function fakeStripe(): FakeStripe {
 
   /** The bill that Stripe will make when this period ends, for the plan it will be on by then. */
   function upcomingBill(subscription: Obj): Obj {
-    const [{ price, current_period_end: end }] = subscription.items.data;
-    if (subscription.status === "canceled" || subscription.cancel_at_period_end || subscription.cancel_at !== null) {
+    const [{ price, current_period_end: end }] = subscription.items.data, { cancel_at: stops } = subscription;
+    if (subscription.status === "canceled" || subscription.cancel_at_period_end || (stops !== null && stops <= end)) {
       refuse("No upcoming invoices for customer", "invoice_upcoming_none");
     }
     const phase = fake.schedules.find((s) => s.id === subscription.schedule)?.phases.find((p: Obj) => p.start_date === end);
-    const total = amountOf(phase?.items[0].price ?? price.id, subscription.currency);
+    const next = byId(fake.prices, phase?.items[0].price ?? price.id, "price"), whole = amountOf(next.id, subscription.currency);
+    // A period that is cut short is charged for in part, whether or not that was asked for.
+    const length = (next.recurring.interval === "year" ? 365 : 30) * 86_400;
+    const total = stops !== null && stops < end + length ? Math.round(whole * (stops - end) / length) : whole;
     const starting_balance = byId(fake.customers, subscription.customer, "customer").balance ?? 0;
     return {
       id: newId("upcoming_in"), object: "invoice", status: "draft", customer: subscription.customer, currency: subscription.currency,

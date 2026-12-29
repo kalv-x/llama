@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { type Bill, billOf, type Billing, idOf, laterChange, type LiveSubscription, ms, type Synced } from "./billing";
+import { type Bill, billOf, type Billing, idOf, isEnding, laterChange, type LiveSubscription, ms, type Synced } from "./billing";
 import { type Currency, type Env, HOUR, LOOKUP_KEYS, MINUTE, type PlanName } from "./config";
 import { countryOf } from "./countries";
 import { type Changed, logFor, readOwing, release, syncAfter, syncBefore } from "./membership";
@@ -52,6 +52,9 @@ async function workOut(stripe: Stripe, { billing, subscriptions }: Synced, to: P
   const { stripeCustomerId: customer, status, plan, currency, currentPeriodEnd: periodEnd } = billing;
   const { kind } = premiumState(billing);
   if (kind === "offer" || kind === "ending" || kind === "switching" || !plan || plan === to) return "nothing";
+  // Set to end after the next payment, on a date the owner chose. Stripe would charge for part of a period then, which the
+  // page to confirm a switch couldn't explain.
+  if (billing.cancelAt !== null) return "nothing";
   const refuse = (why: string) => {
     console.error(`Switch refused for customer ${customer}: ${why}`);
     return "failed" as const;
@@ -174,7 +177,7 @@ export async function switchPlan(
   const refusal = failure && refusalOf(failure.error);
   if (!refusal) return "unknown";
   if (quote.when === "now" && refusal !== "refused") return refusal;
-  return after?.billing.cancelAt != null ? "ending" : "failed";
+  return after && isEnding(after.billing) ? "ending" : "failed";
 }
 
 /**

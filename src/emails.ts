@@ -1,6 +1,6 @@
 import { html } from "hono/html";
 import type Stripe from "stripe";
-import { type Billing, type LiveSubscription, ms, type Synced, syncCustomer } from "./billing";
+import { type Billing, isEnding, type LiveSubscription, ms, type Synced, syncCustomer } from "./billing";
 import { COUNTRIES, DAY, type Env, isDev, type PlanName, PLANS_PER_USER_PER_DAY } from "./config";
 import { money, PERIOD } from "./countries";
 import { localDate, localDaysUntil } from "./dates";
@@ -115,7 +115,7 @@ export async function runEmailJob(env: Env, now: number): Promise<void> {
        SELECT stripe_customer_id AS customer, current_period_end AS ends,
          CASE WHEN email_tried_at > ?1 - ${DAY} THEN email_tried_at ELSE 0 END AS tried,
          CASE ${DUE.map((due, i) => `WHEN ${due} THEN ${i}`).join(" ")} END AS kind
-       FROM billing WHERE cancel_at IS NULL AND kind IS NOT NULL
+       FROM billing WHERE (cancel_at IS NULL OR cancel_at > current_period_end) AND kind IS NOT NULL
      ), placed AS (
        SELECT customer, ROW_NUMBER() OVER (ORDER BY tried, kind, ends) AS turn, ROW_NUMBER() OVER (ORDER BY CASE
          WHEN kind = 2 AND ends > ?1 + ${SOON} THEN 2 WHEN tried = 0 THEN 0 WHEN kind = 0 THEN 2 ELSE 1 END, tried, kind, ends) AS place
@@ -148,7 +148,7 @@ function renewing({ billing, subscriptions }: Synced): LiveSubscription | null {
   const main = subscriptions.find((s) => s.id === billing.stripeSubscriptionId);
   // If they differ, another sync has just saved something newer, and what follows from that is for it to do.
   if (!main || main.status !== billing.status || (main.status !== "trialing" && main.status !== "active")) return null;
-  return main.ending || billing.cancelAt !== null || main.billDue !== false || main.paymentsPaused ? null : main;
+  return main.ending || isEnding(billing) || main.billDue !== false || main.paymentsPaused ? null : main;
 }
 
 async function sendStarted(env: Env, synced: Synced, now: number): Promise<void> {
@@ -227,6 +227,8 @@ export type Payment = {
   day: string;
   /** Whether it's the first for a plan they're moving to. */
   switches: boolean;
+  /** The day Premium is set to end, if that's after this payment. */
+  ends: string | null;
 };
 
 /** Null if there won't be one, or not all of it is known, which is logged. */
@@ -253,12 +255,27 @@ async function nextPayment(env: Env, billing: Billing, main: LiveSubscription, n
 
 /** The next payment going by what is saved, so without any credit or money owed. Null if not all of it is known. */
 export function savedPayment(billing: Billing, now: number): Payment | null {
-  const { currentPeriodEnd: end, nextChangeAt, currency, country } = billing;
+  const { currentPeriodEnd: end, nextChangeAt, currency, country, cancelAt } = billing;
   const switches = end !== null && nextChangeAt !== null && nextChangeAt <= end;
   const plan = switches ? billing.nextPlan : billing.plan, price = switches ? billing.nextAmount : billing.amount;
   if (end === null || !plan || price === null || !currency) return null;
-  return { amount: price, currency, plan, price, total: price, balance: 0, switches, day: localDate(end, COUNTRIES[country].timeZone, now) };
+  const day = (ms: number) => localDate(ms, COUNTRIES[country].timeZone, now);
+  const ends = cancelAt === null || isEnding(billing) ? null : day(cancelAt);
+  return { amount: price, currency, plan, price, total: price, balance: 0, switches, day: day(end), ends };
 }
+
+/** Whether Premium ends before the time that this would usually pay for is up, so that Stripe only charges for part of it. */
+const isPart = ({ ends, total, price }: Payment): boolean => ends !== null && total < price;
+
+/** What this pays for: `what`, unless it's only part of that. */
+const paidFor = (next: Payment, what: string): string => (isPart(next) ? `Llama Premium until ${next.ends}` : what);
+
+/** Whether they pay the price, and the same each time after. */
+const isUsual = (next: Payment): boolean => next.amount === next.price && !isPart(next);
+
+/** How long they go on being charged. */
+const howLong = ({ ends }: Payment): string => (ends ? `until Premium ends on ${ends}` : "until you cancel");
+const ENDS_THEN = "It ends that day.";
 
 /** Why the amount isn't the price of what it's for, to go straight after it. Empty if it is. */
 function because({ balance, total, currency }: Payment, what: string): string {
@@ -271,32 +288,35 @@ const amountFor = (next: Payment, what: string): string =>
   money(next.amount, next.currency) + (next.balance > 0 ? "" : ` for ${what}`) + because(next, what);
 
 /** What they pay each time, after a first payment that is different. */
-const usually = ({ price, plan, currency }: Payment): string => `After that, it's ${money(price, currency)} each ${PERIOD[plan]} until you cancel.`;
+const usually = (next: Payment): string =>
+  (isPart(next) ? ENDS_THEN : `After that, it's ${money(next.price, next.currency)} each ${PERIOD[next.plan]} ${howLong(next)}.`);
 
 /** The same when account credit pays for it all. Some may be left for later payments too, so no date is given for those. */
-const credited = ({ price, plan, currency }: Payment, what: string): string =>
-  `Your account credit will pay for ${what}. Premium is then ${money(price, currency)} a ${PERIOD[plan]} until you cancel, and we'll use any credit you have left first.`;
+const credited = (next: Payment, what: string): string =>
+  `Your account credit will pay for ${paidFor(next, what)}. ${isPart(next) ? ENDS_THEN
+    : `Premium is then ${money(next.price, next.currency)} a ${PERIOD[next.plan]} ${howLong(next)}, and we'll use any credit you have left first.`}`;
 
 /** What they pay on the day they move to another plan, and from then on. */
 function newPlanPayment(next: Payment): string {
-  const { amount, price, plan, currency } = next, first = `the first ${PERIOD[plan]}`;
+  const { amount, price, plan, currency } = next, first = paidFor(next, `the first ${PERIOD[plan]}`);
   if (amount === 0) return credited(next, first);
-  if (amount === price) return `We'll charge you ${money(price, currency)} then, and each ${PERIOD[plan]} until you cancel.`;
+  if (isUsual(next)) return `We'll charge you ${money(price, currency)} then, and each ${PERIOD[plan]} ${howLong(next)}.`;
   return `We'll charge you ${money(amount, currency)} then${because(next, first)}. ${usually(next)}`;
 }
 
 export type Message = { subject: string; heading: string; paragraphs: string[]; button: string };
 
 const FEATURES = `You can now open your trips in Google Maps and make ${PLANS_PER_USER_PER_DAY} AI plans a day.`;
-const NOTHING_TO_DO = "To keep Premium, you don't need to do anything.";
+const nothingToDo = ({ ends }: Payment): string =>
+  (ends ? `Premium ends on ${ends}. To keep it until then, you don't need to do anything.` : "To keep Premium, you don't need to do anything.");
 
 export function startedEmail(billing: Billing, { latestBill }: Pick<LiveSubscription, "latestBill">, next: Payment): Message {
   const { amount, price, plan, currency, day, switches } = next, period = PERIOD[plan];
   const heading = "You're on Premium", button = "Go to your account";
   if (billing.status === "trialing") {
-    const first = `the first ${period}`;
+    const first = paidFor(next, `the first ${period}`);
     const then = amount === 0 ? credited(next, first)
-      : amount === price ? `We'll then charge you ${money(price, currency)} a ${period} until you cancel.`
+      : isUsual(next) ? `We'll then charge you ${money(price, currency)} a ${period} ${howLong(next)}.`
       : `We'll then charge you ${amountFor(next, first)}. ${usually(next)}`;
     return {
       subject: "Your free trial of Llama Premium has started", heading, button,
@@ -306,7 +326,8 @@ export function startedEmail(billing: Billing, { latestBill }: Pick<LiveSubscrip
   const then = switches ? `On ${day}, you'll move to the ${plan} plan. ${newPlanPayment(next)}`
     : amount === 0 ? credited(next, `the next ${period}, starting ${day}`)
     : `Your next payment is ${money(amount, currency)} on ${day}${
-      amount === price ? `, then the same each ${period}.` : `${because(next, `the next ${period}`)}. ${usually(next)}`}`;
+      isUsual(next) ? `, then the same each ${period}${next.ends ? ` ${howLong(next)}` : ""}.`
+        : `${isPart(next) && next.balance <= 0 ? `, for ${paidFor(next, "")}` : ""}${because(next, paidFor(next, `the next ${period}`))}. ${usually(next)}`}`;
   return {
     subject: "Your Llama Premium plan has started", heading, button,
     paragraphs: [[...paidToday(billing, latestBill), then, "You can cancel at any time in your account."].join(" "), FEATURES],
@@ -329,19 +350,19 @@ function paidToday({ plan, amount: price, currency }: Billing, bill: LiveSubscri
 const uncharged = ({ amount }: Payment): string => (amount === 0 ? "." : " and you won't be charged.");
 
 export function trialEmail(next: Payment, when: "today" | "tomorrow"): Message {
-  const { day, plan, amount } = next, heading = `Your free trial ends ${when}`, what = `a ${PERIOD[plan]} of Llama Premium`;
+  const { day, plan, amount } = next, heading = `Your free trial ends ${when}`, what = paidFor(next, `a ${PERIOD[plan]} of Llama Premium`);
   return {
     subject: heading, heading, button: "Keep or cancel Premium",
     paragraphs: [
       amount === 0 ? `On ${day}, your account credit will pay for ${what}, so you won't be charged.`
         : `On ${day}, we'll charge you ${amountFor(next, what)}.`,
-      NOTHING_TO_DO, `If you don't want Premium, cancel before the trial ends${uncharged(next)}`,
+      nothingToDo(next), `If you don't want Premium, cancel before the trial ends${uncharged(next)}`,
     ],
   };
 }
 
 export function renewalEmail(next: Payment): Message {
-  const { day, plan, amount, switches } = next, what = `another ${PERIOD[plan]} of Llama Premium`;
+  const { day, plan, amount, switches } = next, what = paidFor(next, `another ${PERIOD[plan]} of Llama Premium`);
   const happens = switches ? `plan changes to ${plan} on ${day}` : `plan renews on ${day}`;
   return {
     subject: `Your Llama Premium ${happens}`, heading: `Your ${happens}`, button: "Go to your account",
@@ -349,7 +370,7 @@ export function renewalEmail(next: Payment): Message {
       switches ? `You'll move to the ${plan} plan that day. ${newPlanPayment(next)}`
         : amount === 0 ? `Your account credit will pay for ${what}, so you won't be charged.`
         : `We'll charge you ${amountFor(next, what)}.`,
-      NOTHING_TO_DO, `If you don't want ${switches ? "Premium" : `another ${PERIOD[plan]}`}, cancel before ${day}${uncharged(next)}`,
+      nothingToDo(next), `If you don't want ${switches ? "Premium" : isPart(next) ? "Premium until then" : `another ${PERIOD[plan]}`}, cancel before ${day}${uncharged(next)}`,
     ],
   };
 }

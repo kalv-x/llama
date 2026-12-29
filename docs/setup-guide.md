@@ -616,6 +616,8 @@ It takes about 5 to 10 business days to reach them. Refunds come out of your Str
 1. On the [Subscriptions page](https://dashboard.stripe.com/subscriptions), find theirs.
 2. Click the three dots, then **Cancel subscription**.
 3. Choose when. At the end of the period, they keep what they've paid for. Immediately, they lose Premium now.
+
+   **Don't choose a custom date.** If it's after their next payment, they're still charged until then, and Stripe charges for part of the last period. Their Account page shows both dates.
 4. Choose whether to refund them, then click **Cancel subscription**.
 
 If you chose the end of the period and they change their mind, they can press **Keep Premium** on their Account page.

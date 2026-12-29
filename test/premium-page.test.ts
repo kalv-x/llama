@@ -58,7 +58,7 @@ function expectMember({ html, main, text }: Page) {
 
 describe("premiumState", () => {
   const billing = (o: Partial<Billing>) => ({
-    status: "active", cancelAt: null, nextPlan: null, nextChangeAt: null, trialUsedAt: 1, ...o,
+    status: "active", currentPeriodEnd: 5, cancelAt: null, nextPlan: null, nextChangeAt: null, trialUsedAt: 1, ...o,
   }) as Billing;
   const ending = { cancelAt: 5 }, change = { nextPlan: "monthly", nextChangeAt: 5 } as const;
 
@@ -67,6 +67,8 @@ describe("premiumState", () => {
       ["failed before anything else", { status, ...ending, ...change }, "failed"]),
     ["ending before switching", { ...ending, ...change }, "ending"],
     ["ending during a trial", { status: "trialing", ...ending }, "ending"],
+    ["ending before the period does", { cancelAt: 4 }, "ending"], ["ending, with no period known", { cancelAt: 6, currentPeriodEnd: null }, "ending"],
+    ["set to end after the next payment", { cancelAt: 6 }, "active"], ["the same during a trial", { status: "trialing", cancelAt: 6 }, "trial"],
     ["switching", change, "switching"],
     ["switching during a trial", { status: "trialing", ...change }, "switching"],
     ["a switch to a plan it doesn't know", { nextChangeAt: 5 }, "switching"],

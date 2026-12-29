@@ -2,7 +2,7 @@ import type { Child } from "hono/jsx";
 import { Mark } from "./art";
 import type { User } from "./auth";
 import { type Billing, givesPremium, isLive } from "./billing";
-import { COUNTRIES, type PlanName } from "./config";
+import { COUNTRIES, DAY, type PlanName } from "./config";
 import { money, PLAN_NAMES, priceOf, yearlySaving } from "./countries";
 import { localDate, localFullDate, yearAfter } from "./dates";
 import { CardLogo } from "./icons";
@@ -449,20 +449,29 @@ function nextPayment(first: boolean, pay: ToPay | null, when: string | null): st
   return pay ? `Your ${which} payment is ${pay.amount}.${pay.why} We can't show the date right now.` : `We can't show your ${which} payment right now.`;
 }
 
-/** What happens next to a membership that carries on. */
-function whatIsNext(billing: Billing, details: MembershipDetails | null | undefined): string {
+/** Whether Stripe will only charge for part of the next period, or might. The owner can set one to end part way through it. */
+function maybePart({ cancelAt, currentPeriodEnd, plan, nextPlan }: Billing): boolean {
+  const days = plan === "monthly" && nextPlan !== "yearly" ? 31 : 366;
+  return cancelAt !== null && currentPeriodEnd !== null && cancelAt < currentPeriodEnd + days * DAY;
+}
+
+/** What happens next to a membership that carries on, and when it ends if that's known. */
+const whatIsNext = (billing: Billing, details: MembershipDetails | null | undefined): string =>
+  [nextUp(billing, details), billing.cancelAt !== null && `Premium ends on ${dayOf(billing)(billing.cancelAt)}.`].filter(Boolean).join(" ");
+
+function nextUp(billing: Billing, details: MembershipDetails | null | undefined): string {
   const { status, plan, amount, currency, currentPeriodEnd, nextPlan, nextAmount, nextChangeAt } = billing;
   const first = status === "trialing", due = dueNow(details), on = (ms: number | null) => (ms === null ? null : `on ${dayOf(billing)(ms)}`);
-  const forPlan = toPay(plan, amount, currency, details), when = on(currentPeriodEnd);
+  const part = maybePart(billing), forPlan = part ? null : toPay(plan, amount, currency, details), when = on(currentPeriodEnd);
   if (premiumState(billing).kind !== "switching") {
     // An older bill that hasn't been paid holds up a switch too.
     const holdUp = details?.owed ? OWING : due && "You can switch plan once it goes through.";
-    return [due ?? nextPayment(first, forPlan, when), plan && holdUp].filter(Boolean).join(" ");
+    return [due ?? nextPayment(first, forPlan, when), plan && billing.cancelAt === null && holdUp].filter(Boolean).join(" ");
   }
 
   // The switch usually comes with the next payment, which is then for the new plan. If it comes later, it's for this one.
   const order = nextChangeAt === null || currentPeriodEnd === null ? null : nextChangeAt - currentPeriodEnd;
-  const pay = order === null ? null : order > 0 ? forPlan : toPay(nextPlan, nextAmount, currency, details);
+  const pay = order === null || part ? null : order > 0 ? forPlan : toPay(nextPlan, nextAmount, currency, details);
   // The new price is left out where the payment has it, so that nothing is said twice.
   const price = !due && pay && "amount" in pay && order !== null && order <= 0 ? null : priceOf(nextPlan, nextAmount, currency);
   const what = !nextPlan ? "Your plan will change"
@@ -493,7 +502,8 @@ const Subscription = ({ billing, kind, details, chargesOver }: {
   }
   // Once the first payment is due, the trial is over, whatever Stripe still calls it.
   const trial = status === "trialing" && !details?.dueNow;
-  const other = kind !== "switching" && plan && !details?.billDue ? (plan === "monthly" ? "yearly" : "monthly") : null;
+  // There's no switch for one that is set to end, even if that's after the next payment.
+  const other = kind !== "switching" && plan && cancelAt === null && !details?.billDue ? (plan === "monthly" ? "yearly" : "monthly") : null;
   const saving = other === "yearly" ? yearlySaving(amount, currency) : null;
   return (
     <Highlight title={plan ? `${PLAN_NAMES[plan]} plan${trial ? ", free trial" : ""}` : trial ? "You're on a free trial" : "You're on Premium"}>

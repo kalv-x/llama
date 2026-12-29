@@ -1,5 +1,5 @@
 import type { User } from "./auth";
-import { type Billing, getBilling, givesPremium, isLive } from "./billing";
+import { type Billing, getBilling, givesPremium, isEnding, isLive } from "./billing";
 import { type CountryCode, type Env, FREE_PLANS_PER_MONTH, type PlanName, PLANS_PER_USER_PER_DAY } from "./config";
 
 /** Whether this person has Premium, going by what Stripe last said about their subscription. */
@@ -16,7 +16,7 @@ export function premiumState(billing: Billing | null): PremiumState {
   // Asked first, because a subscription that has ended can still have dates.
   if (!billing || !isLive(billing.status)) return { kind: "offer", trial: billing?.trialUsedAt == null };
   if (billing.status !== "active" && billing.status !== "trialing") return { kind: "failed" };
-  if (billing.cancelAt !== null) return { kind: "ending" };
+  if (isEnding(billing)) return { kind: "ending" };
   if (billing.nextPlan !== null || billing.nextChangeAt !== null) return { kind: "switching" };
   return { kind: billing.status === "trialing" ? "trial" : "active" };
 }

@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { type Billing, getBilling, givesPremium, idOf, isDue, isLive, type LiveSubscription, ms, subscriptionOf, type Synced, syncCustomer } from "./billing";
+import { type Billing, getBilling, givesPremium, idOf, isDue, isEnding, isLive, type LiveSubscription, ms, subscriptionOf, type Synced, syncCustomer } from "./billing";
 import { DAY, type Env, type PlanName } from "./config";
 import { PLAN_NAMES } from "./countries";
 import { type PremiumState, premiumState } from "./premium";
@@ -268,8 +268,8 @@ export async function release(stripe: Stripe, subscription: string, schedule: st
 export async function keepMembership(env: Env, user: User): Promise<Changed> {
   const before = await syncBefore(env, user);
   if (typeof before === "string") return before;
-  const { stripeCustomerId: customer, stripeSubscriptionId: id, status, cancelAt } = before.billing;
-  if (!id || !isLive(status) || cancelAt === null) return "nothing";
+  const { stripeCustomerId: customer, stripeSubscriptionId: id, status } = before.billing;
+  if (!id || !isLive(status) || !isEnding(before.billing)) return "nothing";
 
   let worked = true;
   try {
@@ -286,7 +286,7 @@ export async function keepMembership(env: Env, user: User): Promise<Changed> {
   if (worked) return "done";
   if (!after) return "unknown";
   if (!isLive(after.billing.status)) return "nothing";
-  return after.billing.cancelAt === null ? "done" : "failed";
+  return isEnding(after.billing) ? "failed" : "done";
 }
 
 /** Whether they are on this plan, or will be once a switch that is waiting happens. */
@@ -322,7 +322,7 @@ export function sayChange(
   const { kind } = premiumState(billing);
   if (result.startsWith("card-")) return sayCard(result, kind, live !== null, details);
   const rowCancelled = kind === "ending" || billing?.status === "canceled";
-  const rowKept = kind !== "offer" && billing?.cancelAt === null;
+  const rowKept = kind !== "offer" && !isEnding(billing!);
 
   // The plan that a switch was to. Only a switch to yearly is paid for.
   const refused = result === "declined" || result === "approve";
