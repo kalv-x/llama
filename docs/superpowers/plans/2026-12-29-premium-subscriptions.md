@@ -333,7 +333,7 @@ CREATE INDEX billing_by_period ON billing (status, current_period_end);
 **Interfaces:**
 - Consumes: `findPrice`, `ensureCustomer`, `syncCustomer`, `getBilling`, `isLive`
 - Produces:
-  - `startCheckout(env: Env, user: User, o: { plan: PlanName; country: CountryCode; origin: string; tripId?: string }): Promise<{ url: string } | { problem: "subscribed" | "failed" }>`
+  - `startCheckout(env: Env, user: User, o: { plan: PlanName; country: CountryCode; origin: string; tripId?: string }): Promise<{ url: string } | { problem: "subscribed" | "checking" | "failed" }>`
   - `finishCheckout(env: Env, user: User, sessionId: string): Promise<"done" | "later" | "open" | "unknown">`
   - Routes `POST /premium/checkout` (fields `plan`, `country`, `trip`) and `GET /premium/welcome?session_id=&trip=`, both needing sign-in
 
@@ -375,9 +375,9 @@ it("asks Stripe for exactly what the page showed", async () => {
 - [ ] **Step 3: Implement `startCheckout` in this order.** The order prevents double payment:
   1. `ensureCustomer`, then `syncCustomer`. Live subscription: return `subscribed`.
   2. `findPrice`. Null or a different amount: log and return `failed`.
-  3. Expire the customer's open sessions. If one can't be expired, sync again: live returns `subscribed`, otherwise `failed`.
+  3. Expire the customer's open sessions. If one can't be expired, sync again: live returns `subscribed`, otherwise `checking`, because it may have just been paid.
   4. Create the session, with `client_reference_id` set to the user ID.
-  5. List open sessions again. Keep the newest (`created`, then `id`), expire the rest, and return the kept one's URL. Two simultaneous requests then agree on the same session.
+  5. List open sessions again. Keep the newest (`created`, then `id`), expire the rest, and return the kept one's URL. Two simultaneous requests then agree on the same session. If the kept one is for another plan or currency, return `failed`, so nobody lands on a price they didn't choose.
 
   `success_url` is `<origin>/premium/welcome?session_id={CHECKOUT_SESSION_ID}` plus `&trip=` when there is one; keep the braces unencoded. `cancel_url` is `<origin>/premium`. `finishCheckout` checks both `client_reference_id` and the stored customer.
 
@@ -429,7 +429,7 @@ it("asks Stripe for exactly what the page showed", async () => {
   - `cf-ipcountry: FR` shows "Premium is available in Australia, New Zealand and Singapore for now" with a link for each, and no checkout form.
   - Signed out: the button leads to sign-in and returns to `/premium` with the country, feature and trip kept.
   - From a locked feature: the explanation still shows, and the checkout form carries the trip.
-  - `?problem=checkout` shows "We couldn't open the payment page. You haven't been charged." `?problem=portal` shows "We couldn't open the billing page. Try again in a minute."
+  - `?problem=checkout` shows "We couldn't open the payment page. You haven't been charged." `?problem=checking` shows "We're still checking an earlier payment. Wait a minute, then reload this page." `?problem=portal` shows "We couldn't open the billing page. Try again in a minute."
   - Signed-in people see a "Premium" link in the header when sales are on.
   - **Sales off:** `/premium` and `/pricing` still say "coming soon", there's no header link, and the checkout, welcome and manage routes return 404.
 
