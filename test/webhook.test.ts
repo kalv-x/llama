@@ -1,12 +1,14 @@
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import Stripe from "stripe";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { User } from "../src/auth";
 import { ensureCustomer, getBilling } from "../src/billing";
 import type { Env } from "../src/config";
+import worker from "../src/index";
 import { WEBHOOK_EVENTS } from "../src/webhook";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { post, resetDb, send, signIn } from "./helpers";
+import { ORIGIN, post, resetDb, send, signIn } from "./helpers";
 
 let stripe: FakeStripe;
 let user: User;
@@ -138,6 +140,21 @@ describe("a request that can't be trusted", () => {
     expect((await row()).status).toBeNull();
     expect(logs.error).toHaveBeenCalledOnce();
     for (const secret of [customer, "evt_", "whsec", "v1="]) expect(logs.text()).not.toContain(secret);
+    expect(logs.text()).not.toContain("snapshot");
+  });
+
+  it.each([
+    ["a thin event", JSON.stringify({ id: "evt_1", object: "v2.core.event", type: "v1.invoice.paid" })],
+    ["something that isn't JSON", "evt_1"],
+  ])("because it's %s, though signed, gets a 400 and tells the owner what to choose in Stripe", async (_, body) => {
+    const signature = await sign(body);
+    const response = await deliver(body, signature);
+    expect(response.status).toBe(400);
+    expect(await response.text()).toBe("Bad request");
+    expect(stripe.calls).toEqual([]);
+    expect(logs.error).toHaveBeenCalledOnce();
+    expect(logs.text()).toContain("Choose snapshot events");
+    for (const secret of ["evt_1", "whsec", signature]) expect(logs.text()).not.toContain(secret);
   });
 });
 
@@ -158,13 +175,18 @@ describe("when it can't be handled", () => {
   });
 
   it.each([
-    ["without a webhook secret", { STRIPE_WEBHOOK_SECRET: "" }],
-    ["without a Stripe key", { STRIPE_SECRET_KEY: "" }],
-    ["with a problem", { SITE_URL: "" }],
-  ])("gets a 503 while sales are off (%s), whatever its signature", async (_, off) => {
+    ["without a webhook secret", { STRIPE_WEBHOOK_SECRET: "" }, null],
+    ["without a Stripe key", { STRIPE_SECRET_KEY: "" }, null],
+    ["with a problem, which is logged", { SITE_URL: "" }, "SITE_URL isn't set, so emails couldn't link back to the site."],
+  ])("gets a 503 while sales are off (%s), whatever its signature", async (_, off, problem) => {
     const body = eventBody("invoice.paid");
     for (const signature of [await sign(body), undefined]) {
-      expect((await deliver(body, signature, { env: off })).status).toBe(503);
+      logs.error.mockClear();
+      const response = await deliver(body, signature, { env: off });
+      expect(response.status).toBe(503);
+      expect(await response.text()).toBe("Not available");
+      if (problem) expect(logs.text()).toContain(problem);
+      else expect(logs.text()).toBe("");
     }
     expect(stripe.calls).toEqual([]);
   });
@@ -194,11 +216,34 @@ describe("a checkout from outside the launch countries", () => {
   });
 });
 
+/** Posts to a full address with no Origin. Gives the address the worker saw and the status it answered. */
+async function reachedAs(address: string, override?: string) {
+  const request = new Request<unknown, IncomingRequestCfProperties>(address, { method: "POST" });
+  if (override) Object.defineProperty(request, "url", { value: override });
+  const ctx = createExecutionContext();
+  const { status } = await worker.fetch!(request, env, ctx);
+  await waitOnExecutionContext(ctx);
+  return { url: request.url, status };
+}
+
 describe("the origin check", () => {
   it.each(["/stripe/webhook/extra", "/stripe/webhook/", "/Stripe/Webhook", "/stripe", "/logout"])(
     "still covers POST %s", async (path) => {
       expect((await send(path, { method: "POST" }, {})).status).toBe(403);
     });
+
+  // Written with the origin, because on their own "//stripe" would be read as another site.
+  it.each(["/stripe%2Fwebhook", "//stripe/webhook"])("still covers POST %s, which arrives as written", async (path) => {
+    const reached = await reachedAs(ORIGIN + path);
+    expect(reached).toMatchObject({ url: ORIGIN + path, status: 403 });
+  });
+
+  it("still covers POST /stripe/webhook/../../logout, tidied to /logout or not", async () => {
+    const url = `${ORIGIN}/stripe/webhook/../../logout`;
+    expect(await reachedAs(url)).toMatchObject({ url: `${ORIGIN}/logout`, status: 403 });
+    // Request always tidies ".." away, so the address is put back by hand.
+    expect(await reachedAs(url, url)).toMatchObject({ url, status: 403 });
+  });
 
   it.each(["PUT", "PATCH", "DELETE"])("still covers %s /stripe/webhook", async (method) => {
     expect((await send("/stripe/webhook", { method }, {})).status).toBe(403);

@@ -1,7 +1,7 @@
 import Stripe from "stripe";
 import { syncCustomer } from "./billing";
 import { COUNTRIES, type Env } from "./config";
-import { salesOn, stripeFor } from "./stripe";
+import { salesOn, salesProblem, stripeFor } from "./stripe";
 
 /** What the webhook in Stripe must send. */
 export const WEBHOOK_EVENTS: string[] = [
@@ -28,16 +28,23 @@ const reply = (status: 200 | 400 | 500 | 503, text: string) => new Response(text
  * The event only says which customer to ask Stripe about.
  */
 export async function handleWebhook(env: Env, body: string, signature: string | undefined): Promise<Response> {
-  if (!salesOn(env)) return reply(503, "Not available");
+  if (!salesOn(env)) {
+    // Without this line, the owner would only see Stripe's deliveries fail. A missing secret is just sales being off.
+    const problem = salesProblem(env);
+    if (problem) console.error(`Webhook refused: ${problem}`);
+    return reply(503, "Not available");
+  }
 
   let event: Stripe.Event;
   try {
     event = await stripeFor(env).webhooks.constructEventAsync(
       body, signature ?? "", env.STRIPE_WEBHOOK_SECRET!, undefined, Stripe.createSubtleCryptoProvider(),
     );
-  } catch {
-    // The error holds the body and signature, so it isn't logged.
-    console.error("Webhook refused: the signature didn't check out");
+  } catch (error) {
+    // The error can hold the body and signature, so it isn't logged.
+    console.error(error instanceof Stripe.errors.StripeSignatureVerificationError
+      ? "Webhook refused: the signature didn't check out"
+      : "Webhook refused: Stripe signed it, but it isn't an event Llama can read. Choose snapshot events, not thin ones, in Stripe.");
     return reply(400, "Bad request");
   }
   if (!WEBHOOK_EVENTS.includes(event.type)) return reply(200, "Ignored");
