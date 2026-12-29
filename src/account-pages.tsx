@@ -177,7 +177,7 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
                 : details.card ? <CardInUse card={details.card} /> : <p>There's no card on your account.</p>}
               {canChange && <ChangeCard popup={popup} details={details} />}
             </div>
-            {canChange && !details && <p>We can't check what you owe either, so you won't be charged when you change your card.</p>}
+            {canChange && !details && <p>You can still change it, and you won't be charged when you do.</p>}
             {canChange && owed && (
               <>
                 <p>You owe {money(owed.amount, owed.currency)}. Change your card to pay it.</p>
@@ -333,10 +333,10 @@ const PaidSwitch = ({ quote, day }: { quote: SwitchQuote; day: (ms: number) => s
 };
 
 /** Why someone can't switch plan for now. */
-export const NoSwitchPage = ({ site, why }: { site: Site; why: "due" | "several" }) => (
+export const NoSwitchPage = ({ site, why }: { site: Site; why: "due" | "owing" | "several" }) => (
   <Layout site={site} title="Switch plan | Llama">
     <h1>Switch plan</h1>
-    <p>{why === "due" ? BILL_DUE
+    <p>{why === "due" ? BILL_DUE : why === "owing" ? OWING
       : "You have more than one subscription, so you can't switch plan. Cancel Premium first, then choose a plan."}</p>
     <div class="actions">
       <a class="button" href="/account">Back to Account</a>

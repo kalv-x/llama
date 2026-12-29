@@ -13,6 +13,7 @@ import {
 const LIST = "/v1/subscriptions", PREVIEW = "/v1/invoices/create_preview";
 const IN_A_MONTH = Date.UTC(2027, 0, 29) / 1000;
 const DUE = "You can switch plan once your latest payment goes through.";
+const OWING = "You can switch plan once you've paid what you owe.";
 const SEVERAL = "You have more than one subscription, so you can't switch plan. Cancel Premium first, then choose a plan.";
 const DECLINED = "Your card was declined, so nothing has changed. Change your card, then switch again.";
 const APPROVE = "Nothing has changed. Your bank needs to approve this payment, which you can't do here yet.";
@@ -658,11 +659,17 @@ describe("when it can't be offered", () => {
     ...["past_due", "unpaid", "paused"].map((status) =>
       [`a payment has failed (${status})`, "monthly", { status }, () => {}, DUE] as (typeof cases)[number]),
     ["a new bill hasn't been charged yet", "monthly", {}, (s) => void stripe.addDraft(s, 7500), DUE],
-    ["a bill is open", "monthly", {}, (s) => void (stripe.addDraft(s, 7500).status = "open"), DUE],
+    ["a bill is open", "monthly", {}, (s) => void (stripe.addDraft(s, 7500).status = "open"), OWING],
     ["an older bill is due, behind a paid one", "monthly", {}, (s) => {
       stripe.addDraft(s, 7500);
       stripe.addInvoice({ customer: s.customer, subscription: s.id, amount_paid: 100 });
     }, DUE],
+    ["an older bill is unpaid, behind a paid one", "monthly", {}, (s) => {
+      stripe.addInvoice({ customer: s.customer, subscription: s.id, status: "open", amount_due: 7500 });
+      stripe.addInvoice({ customer: s.customer, subscription: s.id, amount_paid: 100 });
+    }, OWING],
+    ["a payment has failed, with its bill", "monthly", { status: "past_due" }, (s) =>
+      void stripe.addInvoice({ customer: s.customer, subscription: s.id, status: "open", amount_due: 7500 }), OWING],
     ["there are two subscriptions", "monthly", {}, (s) =>
       void stripe.addSubscription({ customer: s.customer, currency: "nzd", periodEnd: NEXT_YEAR }), SEVERAL],
   ];

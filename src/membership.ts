@@ -6,15 +6,44 @@ import { PLAN_NAMES } from "./countries";
 import { type PremiumState, premiumState } from "./premium";
 import { errorForLog, RETRIES, stripeFor } from "./stripe";
 
+/** How long the Account page waits for Stripe, in milliseconds. */
+const PATIENCE = 5_000;
+
+/** Waits for an answer from Stripe, but no longer than is left. */
+export type Limit = <T>(ask: () => Promise<T>) => Promise<T>;
+
+/**
+ * Starts the clock. Everything that's given the same limit shares its time, so a page can't add up several waits. An
+ * answer that comes too late is ignored, even if it's an error.
+ */
+export function startLimit(): Limit {
+  const ends = Date.now() + PATIENCE;
+  return async (ask) => {
+    const tooLong = () => new Error(`Stripe took over ${PATIENCE / 1000} seconds`), left = ends - Date.now();
+    if (left <= 0) throw tooLong();
+    let timer: ReturnType<typeof setTimeout>;
+    try {
+      return await Promise.race([ask(), new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(tooLong()), left);
+      })]);
+    } finally {
+      clearTimeout(timer!);
+    }
+  };
+}
+
 /** Someone's row, and their live subscriptions if Stripe has just been asked. `live` is null if it couldn't be. */
 export type Latest = { billing: Billing | null; live: LiveSubscription[] | null };
 
-/** Their row, brought up to date if Stripe can be asked and as it was saved if not. Null if they have no customer. */
-export async function refreshBilling(env: Env, user: User): Promise<Latest> {
+/**
+ * Their row, brought up to date if Stripe can be asked and as it was saved if not. Null if they have no customer. Without
+ * a limit, it waits for as long as Stripe takes.
+ */
+export async function refreshBilling(env: Env, user: User, limit: Limit = (ask) => ask()): Promise<Latest> {
   const stored = await getBilling(env, user.id);
   if (!stored) return { billing: null, live: [] };
   try {
-    const synced = await syncCustomer(env, stored.stripeCustomerId, RETRIES);
+    const synced = await limit(() => syncCustomer(env, stored.stripeCustomerId, RETRIES));
     return { billing: synced?.billing ?? stored, live: synced?.subscriptions ?? [] };
   } catch (error) {
     console.error(`Customer ${stored.stripeCustomerId} couldn't be synced:`, errorForLog(error));
@@ -279,8 +308,6 @@ function sayCard(
   return { say: result === "card-declined" && !owes ? null : result, showRow };
 }
 
-/** How long the Account page waits for the card and receipts, in milliseconds. */
-const PATIENCE = 5_000;
 const MOST_RECEIPTS = 12;
 
 /**
@@ -313,18 +340,12 @@ export const billsShown = (bills: Pick<OpenBill, "id" | "amount">[] | null): str
   (bills ? bills.map(({ id, amount }) => `${id}.${amount}`).sort().join() : "unknown");
 
 /** The card they pay with and their latest payments, as Stripe has them now. Null if Stripe can't say, or is too slow. */
-export async function membershipDetails(env: Env, billing: Billing): Promise<MembershipDetails | null> {
-  let timer: ReturnType<typeof setTimeout>;
-  const tooLong = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Stripe took over ${PATIENCE / 1000} seconds`)), PATIENCE);
-  });
+export async function membershipDetails(env: Env, billing: Billing, limit: Limit = startLimit()): Promise<MembershipDetails | null> {
   try {
-    return await Promise.race([readDetails(stripeFor(env, RETRIES), billing), tooLong]);
+    return await limit(() => readDetails(stripeFor(env, RETRIES), billing));
   } catch (error) {
     console.error(`The card and receipts of customer ${billing.stripeCustomerId} couldn't be read:`, errorForLog(error));
     return null;
-  } finally {
-    clearTimeout(timer!);
   }
 }
 

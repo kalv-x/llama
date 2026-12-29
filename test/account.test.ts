@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../src/auth";
 import { getBilling } from "../src/billing";
 import type { CountryCode } from "../src/config";
@@ -231,6 +231,9 @@ describe("what a subscriber sees", () => {
     expect(await membership()).toBe("Premium Premium ends on 5 January Keep Premium");
     // Straight after cancelling, Stripe has just said that nothing is left to charge.
     expect(await membership("/account?change=cancelled")).toBe("Premium Premium ends on 5 January You won't be charged again. Keep Premium");
+    // So nothing on the page may wonder whether they owe something.
+    expect((await visit("/account?change=cancelled")).part("account-card")).toBe("Payment card We can't show your card right now."
+      + " Change card You can still change it, and you won't be charged when you do.");
   });
 
   it.each(["/account", "/account?change=cancelled"])("cancelled, with an older bill that they still owe (%s)", async (path) => {
@@ -243,12 +246,36 @@ describe("what a subscriber sees", () => {
     expect(page.text).not.toContain("won't be charged");
   });
 
-  it.each([
-    ["unpaid", {}, false], ["paused", {}, false], ["paused", { cancel_at_period_end: true }, true], ["canceled", {}, true],
-  ])("cancelled, with another subscription that is %s (%o)", async (status, o, promised) => {
+  const ENDING = { cancel_at_period_end: true };
+  it.each<[string, Record<string, unknown>, "a bill" | "a paid bill" | "no bill", boolean]>([
+    ["unpaid", {}, "no bill", false], ["paused", {}, "no bill", false], ["paused", ENDING, "no bill", true], ["canceled", {}, "no bill", true],
+    // Stripe still collects a bill it has made from one that is set to end.
+    ...["active", "trialing", "past_due", "unpaid", "paused"].flatMap((status): [string, Record<string, unknown>, "a bill" | "a paid bill", boolean][] =>
+      [[status, ENDING, "a bill", false], [status, ENDING, "a paid bill", true]]),
+  ])("cancelled, with another subscription that is %s (%o) and has %s", async (status, o, bill, promised) => {
     const { customer } = await subscriber({ cancel_at: IN_A_WEEK });
-    stripe.addSubscription({ customer, status, periodEnd: NEXT_YEAR, ...o });
+    const { id: subscription } = stripe.addSubscription({ customer, status, periodEnd: NEXT_YEAR, ...o });
+    if (bill === "a bill") stripe.addInvoice({ customer, subscription, status: "open", amount_due: 5900 });
+    if (bill === "a paid bill") stripe.addInvoice({ customer, subscription, amount_paid: 5900 });
     expect(await membership()).toBe(`Premium Premium ends on 5 January ${promised ? "You won't be charged again. " : ""}Keep Premium`);
+  });
+
+  it("cancelled, with another subscription whose bill Stripe doesn't tell about", async () => {
+    const { customer } = await subscriber({ cancel_at: IN_A_WEEK });
+    const { id: subscription } = stripe.addSubscription({ customer, periodEnd: NEXT_YEAR, ...ENDING });
+    stripe.addInvoice({ customer, subscription, amount_paid: 5900 });
+    stripe.listsBills = false;
+    expect(await membership()).toBe("Premium Premium ends on 5 January Keep Premium");
+  });
+
+  it.each([
+    ["active", "Your next payment is A$59 on"], ["trialing", "Your first payment is A$59 on"], ["past_due", "We couldn't take your payment"],
+  ])("another subscription instead of the cancelled one, while it's %s and carries on", async (status, expected) => {
+    const { customer } = await subscriber({ cancel_at: IN_A_WEEK });
+    stripe.addSubscription({ customer, status, periodEnd: NEXT_YEAR });
+    const page = await visit("/account");
+    expect(page.part("membership")).toContain(expected);
+    expect(page.text).not.toMatch(/Premium ends|charged again/);
   });
 
   it("asks Stripe again once it's cancelled, and shows it as it was saved if that fails", async () => {
@@ -262,6 +289,59 @@ describe("what a subscriber sees", () => {
     stripe = fakeStripe();
     Object.assign(await subscriber({ cancel_at: IN_A_WEEK }), { cancel_at: null });
     expect(await membership()).toBe("Premium Yearly plan Your next payment is A$59 on 5 January 2028. Switch to monthly");
+  });
+
+  describe("when Stripe doesn't answer", () => {
+    /** Opens the page with the question about their subscriptions held up, and a clock that only moves when told to. */
+    async function openSlowly(path: string) {
+      const held = stripe.holdNextAnswer("GET /v1/subscriptions");
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: NOW });
+      const opened: { page?: Page } = {};
+      const loading = visit(path).then((page) => void (opened.page = page));
+      await held.answered;
+      return { ...held, opened, loading };
+    }
+
+    it.each<[string, Record<string, unknown>, string]>([
+      ["cancelled", { cancel_at: IN_A_WEEK }, "Premium Premium ends on 5 January Keep Premium"],
+      ["with a failed payment", { status: "past_due" }, "Premium We couldn't take your payment Change your card to keep Premium."],
+    ])("shows someone %s what was saved, after 5 seconds in all", async (_, o, expected) => {
+      const { id } = await subscriber(o);
+      const { opened, loading, arrive } = await openSlowly("/account");
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(opened.page).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      // Without another 5 seconds for the card and receipts.
+      await loading;
+      expect(opened.page!.part("membership")).toContain(expected);
+      expect(opened.page!.part("account-receipts")).toBe("Receipts We can't show your receipts right now.");
+      expect(logs.text()).toContain("5 seconds");
+      expect(stripe.calls.filter((c) => c.path === "/v1/invoices" || c.path.includes(id))).toEqual([]);
+      arrive();
+    });
+
+    it("has nothing left to go wrong if the answer is an error by then", async () => {
+      await subscriber({ cancel_at: IN_A_WEEK });
+      stripe.fail("/v1/subscriptions", 500);
+      const { loading, arrive } = await openSlowly("/account");
+      await vi.advanceTimersByTimeAsync(5_000);
+      await loading;
+      arrive();
+      // Long enough for its retry to fail too. An error that nobody handles fails the tests.
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+
+    it("keeps waiting after a change, because only Stripe can say how it went", async () => {
+      await subscriber({ cancel_at: IN_A_WEEK });
+      const { opened, loading, arrive } = await openSlowly("/account?change=cancelled");
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(opened.page).toBeUndefined();
+      arrive();
+      await loading;
+      expect(opened.page!.text).toContain("Premium cancelled.");
+      // The card and receipts then have their own 5 seconds.
+      expect(opened.page!.part("account-receipts")).toBe("Receipts No receipts yet.");
+    });
   });
 
   it("switching to monthly", async () => {

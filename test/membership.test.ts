@@ -838,7 +838,7 @@ describe("the card and receipts", () => {
     expect(page.text).toContain("Yearly plan Your next payment is on 5 January 2028. Switch to monthly");
     expect(page.main).toContain(CANCEL_LINK);
     expect(page.part("account-card"))
-      .toBe(`Payment card ${NO_CARD} Change card We can't check what you owe either, so you won't be charged when you change your card.`);
+      .toBe(`Payment card ${NO_CARD} Change card You can still change it, and you won't be charged when you do.`);
     expect(page.part("account-receipts")).toBe(`Receipts ${NO_RECEIPTS}`);
     expectLogged(customer().id, "StripeAPIError 500");
     // One quick retry.

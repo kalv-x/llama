@@ -15,7 +15,7 @@ import { LEGAL, type LegalName } from "./legal";
 import { LegalTextPage } from "./legal-pages";
 import {
   cancelMembership, type ChangeResult, endForTesting, isChangeResult, keepMembership, latestBilling, membershipDetails,
-  previewCancel, refreshBilling, sayChange,
+  previewCancel, refreshBilling, sayChange, startLimit,
 } from "./membership";
 import {
   CodePage, ComingSoonPage, EditDayPage, LandingPage, LoginPage, MessagePage, NewTripPage, PlaceholderPage, PricingPage,
@@ -262,12 +262,17 @@ app.get("/account", whenMembers, signedIn, async (c) => {
   const stored = await getBilling(c.env, user.id);
   // They may have just changed something here, or paid a failed bill on its page at Stripe, before the webhook arrives.
   // And someone who has cancelled is only told that they won't be charged if Stripe says that nothing else is running.
-  const latest = isChangeResult(change) || updated === "1" || ["failed", "ending"].includes(premiumState(stored).kind)
-    ? await refreshBilling(c.env, user) : { billing: stored, live: null };
-  const { billing } = latest, details = billing ? await membershipDetails(c.env, billing) : undefined;
+  const changed = isChangeResult(change), refresh = changed || updated === "1" || ["failed", "ending"].includes(premiumState(stored).kind);
+  // After a change there's no limit to how long Stripe is waited for, because only it can say how that went. The card and
+  // receipts have their own limit then. Otherwise the whole page has one, and shows what was saved once that's over.
+  const limit = changed ? undefined : startLimit();
+  const latest = refresh ? await refreshBilling(c.env, user, limit) : { billing: stored, live: null };
+  const { billing } = latest, details = billing ? await membershipDetails(c.env, billing, limit) : undefined;
   const { say, showRow } = isChangeResult(change) ? sayChange(change, latest, details) : { say: null, showRow: true };
   // If Stripe couldn't be asked, only a cancellation of everything that has just worked tells.
-  const nothingElse = latest.live ? latest.live.every((s) => s.ending || s.id === billing?.stripeSubscriptionId) : say === "cancelled";
+  // One that is set to end can still have a bill to collect. Those of the subscription shown are in its details.
+  const nothingElse = latest.live
+    ? latest.live.every((s) => (s.ending && s.billDue === false) || s.id === billing?.stripeSubscriptionId) : say === "cancelled";
   // Only someone with a membership can change their card, whether or not anyone new can buy.
   const popupKey = showRow && premiumState(billing).kind !== "offer" ? keyForPopup(c) : undefined;
   return page(c, (
@@ -307,6 +312,12 @@ app.get("/account/switch", whenMembers, signedIn, async (c) => {
   const found = await quoteSwitch(c.env, c.get("user")!, to);
   if (found === "failed") return afterChange(c, `not-switched-${to}`);
   if (found === "nothing") return c.redirect("/account", 303);
+  if (found === "due") {
+    // Read in the same way as for the Account page, so that both say the same.
+    const billing = await ifReadable(getBilling(c.env, c.get("user")!.id));
+    const owes = billing && (await membershipDetails(c.env, billing))?.owed;
+    return page(c, <NoSwitchPage site={site(c)} why={owes ? "owing" : "due"} />);
+  }
   if (typeof found === "string") return page(c, <NoSwitchPage site={site(c)} why={found} />);
   return page(c, <SwitchPage site={site(c)} {...found} changed={c.req.query("changed") === "1"} />);
 });
