@@ -26,6 +26,33 @@ describe("whether sales are on", () => {
     expect(salesProblem({ ...live, STRIPE_SECRET_KEY: key, DEV_MODE: "true" })).toContain("your own computer");
     expect(salesOn({ ...live, STRIPE_SECRET_KEY: key, SHOW_CODES: "true" })).toBe(false);
   });
+  // A key pasted with a space in front must not get past the checks for live ones, nor one of a kind Llama doesn't know.
+  it.each([" sk_live_HUSH", "\tsk_live_HUSH", "\nrk_live_HUSH", "sk_live_HUSH ", "rk_live_HUSH\t", "sk_HUSH", "SK_LIVE_HUSH",
+    "sk_org_live_HUSH", " sk_test_HUSH", "\trk_test_HUSH", "nonsense_HUSH", " "])("treats %j as a live key, and doesn't repeat it", (key) => {
+    const settings = { ...live, STRIPE_SECRET_KEY: key };
+    const problems = [
+      salesProblem(settings), salesProblem({ ...settings, SHOW_CODES: "true" }), salesProblem({ ...settings, DEV_MODE: "true" }),
+      salesProblem({ ...settings, STRIPE_PUBLISHABLE_KEY: "pk_test_HUSH" }),
+    ];
+    for (const [i, part] of ["terms", "SHOW_CODES", "your own computer", "STRIPE_PUBLISHABLE_KEY"].entries()) expect(problems[i]).toContain(part);
+    expect(problems.join()).not.toContain("HUSH");
+    expect([membersOn(settings), salesOn(settings)]).toEqual([true, false]);
+    for (const unsafe of [{ SHOW_CODES: "true" }, { DEV_MODE: "true" }]) expect(membersOn({ ...settings, ...unsafe })).toBe(false);
+  });
+  it.each(["sk_test_x", "rk_test_x", "sk_test_x ", "rk_test_x\t"])("still sells with sandbox key %j", (key) => {
+    for (const more of [{}, { SHOW_CODES: "true" }, { DEV_MODE: "true" }]) {
+      expect(salesOn({ ...env, STRIPE_SECRET_KEY: key, ...more })).toBe(true);
+    }
+  });
+  it.each(["pk_x_HUSH", "pk_HUSH", " pk_live_HUSH", "\tpk_live_HUSH", " pk_test_HUSH", "PK_LIVE_HUSH"])(
+    "refuses publishable key %j with either kind of secret key", (key) => {
+      for (const settings of [env, live]) {
+        expect(publishableKey({ ...settings, STRIPE_PUBLISHABLE_KEY: key })).toBeUndefined();
+        const problem = salesProblem({ ...settings, STRIPE_PUBLISHABLE_KEY: key });
+        expect(problem).toContain("STRIPE_PUBLISHABLE_KEY");
+        expect(problem).not.toContain(key.trim());
+      }
+    });
   it("refuses a live key while the legal pages are placeholders", () => {
     expect(salesProblem(live)).toContain("terms");
   });

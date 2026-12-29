@@ -35,6 +35,7 @@ export async function sendCode(env: Env, email: string, ip: string): Promise<Sen
 
   const now = Date.now();
   await env.DB.prepare("DELETE FROM login_sends WHERE created_at < ?").bind(now - HOUR).run();
+  await env.DB.prepare("DELETE FROM login_codes WHERE expires_at < ?").bind(now - HOUR).run();
   const allowed = await env.DB.prepare(
     `INSERT INTO login_sends (email, ip, created_at)
      SELECT ?1, ?2, ?3

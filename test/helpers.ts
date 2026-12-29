@@ -5,7 +5,7 @@ import type { User } from "../src/auth";
 import { findCustomer, syncCustomer } from "../src/billing";
 import { type CountryCode, type Env, SESSION_LIFETIME } from "../src/config";
 import worker from "../src/index";
-import { LEGAL, type LegalName } from "../src/legal";
+import { LEGAL, LEGAL_NAMES, type LegalName } from "../src/legal";
 import type { FakeStripe } from "./fake-stripe";
 
 export const ORIGIN = "https://llama.test";
@@ -144,7 +144,7 @@ export function brokenDb(text: string): Partial<Env> {
 const REAL_LEGAL = { ...LEGAL };
 
 /** Changes the legal pages, or only the ones named, until the test ends. */
-export function changeLegal(changes: object, names = Object.keys(LEGAL) as LegalName[]) {
+export function changeLegal(changes: object, names: readonly LegalName[] = LEGAL_NAMES) {
   for (const name of names) LEGAL[name] = { ...LEGAL[name], ...changes };
   onTestFinished(() => void Object.assign(LEGAL, REAL_LEGAL));
 }

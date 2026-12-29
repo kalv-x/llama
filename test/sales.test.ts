@@ -47,11 +47,16 @@ const CLOSURES: [string, Partial<Env>, string | null][] = [
   ["SITE_URL is missing", { PREMIUM_SALES: "open", SITE_URL: undefined }, "SITE_URL"],
   ["the publishable key is a secret key", { PREMIUM_SALES: "open", STRIPE_PUBLISHABLE_KEY: "sk_test_oops" }, "STRIPE_PUBLISHABLE_KEY"],
   ["a live key has only placeholder legal pages", { PREMIUM_SALES: "open", ...LIVE }, "terms"],
+  ["a live key was pasted with a space in front", { PREMIUM_SALES: "open", ...LIVE, STRIPE_SECRET_KEY: " sk_live_x" }, "terms"],
 ];
 
 describe.each(CLOSURES)("while %s", (_, closed, reason) => {
   const o = (who?: string) => ({ cookie: who, env: closed });
-  const expectReason = () => (reason ? expect(logs.text()).toContain(reason) : expect(logs.text()).toBe(""));
+  const expectReason = () => {
+    if (reason) expect(logs.text()).toContain(reason);
+    else expect(logs.text()).toBe("");
+    expect(logs.text()).not.toMatch(/[sp]k_(live|test)_\w/); // No part of a key.
+  };
 
   describe("someone without a membership", () => {
     it.each(["/premium", "/premium?feature=route&country=NZ&plan=monthly&pay=1&problem=checkout", "/premium?problem=checking"])(

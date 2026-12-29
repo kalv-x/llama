@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 import { type Currency, type Env, isDev, LOOKUP_KEYS, type PlanName, STRIPE_API_VERSION } from "./config";
-import { unfinishedPages } from "./legal";
+import { legalProblem } from "./legal";
 
 /** For when someone is waiting for the page, so Stripe gets one quick retry. */
 export const RETRIES = 1;
@@ -27,13 +27,14 @@ export function errorForLog(error: unknown): string {
 }
 
 const hasSecrets = (env: Env) => Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET);
-const isLive = (env: Env) => /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY ?? "");
+/** Any key that isn't plainly a sandbox one counts, so that a typo such as a space in front can't get past what is checked for live keys. */
+const isLive = ({ STRIPE_SECRET_KEY: key }: Env) => Boolean(key) && !/^(sk|rk)_test_/.test(key!);
 
 /** Why the Stripe key mustn't be used here at all, even for members. Null if it may. */
 function unsafeKey(env: Env): string | null {
   if (!isLive(env)) return null;
   if (env.SHOW_CODES === "true") return "A live Stripe key can't be used while SHOW_CODES is \"true\": anyone can sign in as anyone.";
-  if (isDev(env)) return "A live Stripe key can't be used on your own computer. Use a sandbox key.";
+  if (isDev(env)) return "A live Stripe key can't be used on your own computer. Use a sandbox key, which starts with sk_test_ or rk_test_.";
   return null;
 }
 
@@ -41,7 +42,7 @@ function unsafeKey(env: Env): string | null {
 function badPublishableKey({ STRIPE_PUBLISHABLE_KEY: key, ...env }: Env): string | null {
   if (!key) return null;
   if (!key.startsWith("pk_")) return "STRIPE_PUBLISHABLE_KEY isn't a publishable key. Those start with pk_.";
-  return key.startsWith("pk_live_") === isLive(env) ? null
+  return key.startsWith(isLive(env) ? "pk_live_" : "pk_test_") ? null
     : "STRIPE_PUBLISHABLE_KEY and STRIPE_SECRET_KEY must both be sandbox keys or both be live keys.";
 }
 
@@ -56,8 +57,8 @@ export function salesProblem(env: Env): string | null {
   if (unsafe) return unsafe;
   const badKey = badPublishableKey(env);
   if (badKey) return badKey;
-  const unfinished = isLive(env) ? unfinishedPages() : [];
-  if (unfinished.length) return `A live Stripe key can't be used until these pages are final in src/legal.ts: ${unfinished.join(", ")}.`;
+  const unfinished = isLive(env) ? legalProblem() : null;
+  if (unfinished) return `A live Stripe key can't be used until the pages in src/legal.ts are final: ${unfinished}.`;
   if (!env.SITE_URL && !isDev(env)) return "SITE_URL isn't set, so emails couldn't link back to the site.";
   return null;
 }
