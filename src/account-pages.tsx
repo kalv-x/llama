@@ -4,7 +4,7 @@ import { type Billing, givesPremium, isLive } from "./billing";
 import { COUNTRIES, type PlanName } from "./config";
 import { aMonth, money, priceOf, yearlySaving } from "./countries";
 import { localDate, localFullDate, yearAfter } from "./dates";
-import { type Ending, endingsShown, type MembershipDetails, type Said } from "./membership";
+import { billsShown, type Ending, endingsShown, type MembershipDetails, type Said } from "./membership";
 import { Layout, Problem, type Site } from "./pages";
 import { type PremiumState, premiumState } from "./premium";
 import { PayPopup } from "./premium-pages";
@@ -46,6 +46,12 @@ const CHANGES: Record<Said, { worked: boolean; text: Child }> = {
   "keep-plan-unknown": { worked: false, text: UNKNOWN },
   "card-changed": { worked: true, text: "Your card has been changed." },
   "card-paid": { worked: true, text: "Your card has been changed, and your payment went through." },
+  "card-partly-paid": { worked: false, text: "Your card has been changed, and a payment went through with it, but you still owe more." },
+  "card-owing": { worked: true, text: "Your card has been changed, but a payment is still due." },
+  "card-replaced": { worked: true, text: "You've changed your card since then, so nothing has changed." },
+  "card-amount-changed": {
+    worked: false, text: "The amount you owe has changed. Check it below, then change your card again.",
+  },
   "card-declined": {
     worked: false, text: "Your new card is saved, but it couldn't be charged, so your payment is still due. Try another card.",
   },
@@ -62,18 +68,34 @@ const Changed = ({ result }: { result: Said }) => {
   return worked ? <p class="notice" role="status">{text}</p> : <Problem>{text}</Problem>;
 };
 
-/** What a new card will be charged for, said before they enter it. */
+/** What a new card will be charged for, said before they enter it. Only what is said here is ever charged. */
 const cardUse = (details: MembershipDetails | null | undefined): string => {
-  if (!details) return "If a payment is due, we'll take it from your new card.";
+  if (!details) return "We can't check whether you owe anything right now. Only your card will change, and nothing is charged when you save it.";
   const { owed } = details;
   return owed ? `We'll use your new card to pay the ${money(owed.amount, owed.currency)} you owe, and for any payments after that.`
     : "You aren't charged for changing your card. We'll use the new one for any payments from now on.";
 };
 
 /** public/pay.js opens Stripe's form for it in the pop-up, if there is one. If not, it leads to Stripe's own page. */
-const ChangeCard = ({ popup }: { popup: boolean }) => (
-  <form method="post" action="/account/card" data-pay={popup || undefined}><button class="button">Change card</button></form>
+const ChangeCard = ({ popup, details, loud }: { popup: boolean; details: MembershipDetails | null | undefined; loud?: boolean }) => (
+  <form method="post" action="/account/card" data-pay={popup || undefined}>
+    <input type="hidden" name="owed" value={billsShown(details ? details.owed?.bills ?? [] : null)} />
+    <button class={loud ? "button" : "button quiet"}>Change card</button>
+  </form>
 );
+
+/** The way to each open bill at Stripe, to approve it or to pay it with another card. */
+const BillLinks = ({ billing, details }: { billing: Billing; details: MembershipDetails | null | undefined }) => {
+  const bills = details?.owed?.bills ?? [];
+  return (
+    <>{bills.map(({ url, amount, date }) => url && (
+      <a class="button quiet" href={url}>
+        {bills.length === 1 ? "Approve or pay this bill"
+          : `Approve or pay the ${money(amount, details!.owed!.currency)} bill from ${localDate(date, COUNTRIES[billing.country].timeZone)}`}
+      </a>
+    ))}</>
+  );
+};
 
 export const AccountPage = ({ site, user, billing, details, change, showRow = true, selling, popupKey }: {
   site: Site; user: User; billing: Billing | null;
@@ -89,13 +111,21 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
   popupKey?: string;
 }) => {
   const state = premiumState(billing), popup = Boolean(popupKey);
-  // After a failed payment the button is beside what it's for, instead of beside the card.
-  const cardButton = showRow && state.kind !== "offer" && state.kind !== "failed" ? <ChangeCard popup={popup} /> : null;
+  const owed = details?.owed;
+  // After a failed payment, these are beside what they're for instead of beside the card.
+  const changeCard = showRow && state.kind !== "offer" && state.kind !== "failed" ? (
+    <>
+      {(owed || !details) && <p>{cardUse(details)}</p>}
+      <div class="actions"><ChangeCard popup={popup} details={details} /><BillLinks billing={billing!} details={details} /></div>
+    </>
+  ) : null;
   return (
     <Layout site={site} title="Account | Llama" popup={popupKey && (
       <PayPopup
         stripeKey={popupKey} title="Change card" loading="Loading the card form…"
         problem="Something went wrong while saving your card, so try again, or close this and start over."
+        // Stripe's form always says "Total due" and nothing, because it only saves the card.
+        below={owed && <p>When you save, we'll charge this card the {money(owed.amount, owed.currency)} you owe.</p>}
       >
         <p>{cardUse(details)}</p>
       </PayPopup>
@@ -110,22 +140,22 @@ export const AccountPage = ({ site, user, billing, details, change, showRow = tr
             <Subscription billing={billing!} kind={state.kind} details={details} popup={popup} />
           )}
       </section>
-      {billing && details !== undefined && <CardAndReceipts billing={billing} details={details} button={cardButton} />}
+      {billing && details !== undefined && <CardAndReceipts billing={billing} details={details} changeCard={changeCard} />}
     </Layout>
   );
 };
 
-const CardAndReceipts = ({ billing, details, button }: {
+const CardAndReceipts = ({ billing, details, changeCard }: {
   billing: Billing; details: MembershipDetails | null;
-  /** To change the card, if that belongs here. */
-  button: Child;
+  /** The way to change the card, if that belongs here. */
+  changeCard: Child;
 }) => {
   if (!details) {
     return (
       <section class="membership">
         <h2>Card and receipts</h2>
         <p>We can't show your card and receipts right now. Try again in a minute.</p>
-        {button}
+        {changeCard}
       </section>
     );
   }
@@ -133,7 +163,7 @@ const CardAndReceipts = ({ billing, details, button }: {
   const { timeZone } = COUNTRIES[billing.country];
   return (
     <>
-      {(card || button) && <section class="membership"><h2>Card</h2>{card && <p>{card}</p>}{button}</section>}
+      {(card || changeCard) && <section class="membership"><h2>Card</h2>{card && <p>{card}</p>}{changeCard}</section>}
       {(receipts.length > 0 || isLive(billing.status)) && (
         <section class="membership">
           <h2>Receipts</h2>
@@ -343,8 +373,7 @@ const Subscription = ({ billing, kind, details, popup }: {
       {about[kind]()}
       <div class="actions">
         {kind === "ending" && <form method="post" action="/account/keep"><button class="button">Keep Premium</button></form>}
-        {kind === "failed" && <ChangeCard popup={popup} />}
-        {kind === "failed" && details?.owed?.url && <a class="button quiet" href={details.owed.url}>Approve or pay this bill</a>}
+        {kind === "failed" && <><ChangeCard popup={popup} details={details} loud /><BillLinks billing={billing} details={details} /></>}
         {other && !billDue && <a class="button quiet" href={`/account/switch?to=${other}`}>Switch to {other}</a>}
         {kind === "switching" && (
           <form method="post" action="/account/keep-yearly"><button class="button quiet">Keep {plan ?? "my plan"}</button></form>

@@ -142,10 +142,12 @@ const PaySummary = ({ plan, country, trial }: { plan: PlanName; country: Country
 };
 
 /** Holds Stripe's form. It stays hidden without public/pay.js, which opens it for any form that has data-pay. */
-export const PayPopup = ({ stripeKey, title, loading, problem, children }: {
+export const PayPopup = ({ stripeKey, title, loading, problem, below, children }: {
   stripeKey: string; title: string; loading: string;
   /** For when Stripe's form doesn't say itself what went wrong. */
-  problem: string; children?: Child;
+  problem: string;
+  /** Goes right under Stripe's form, and so beside its button. */
+  below?: Child; children?: Child;
 }) => (
   <div class="pay" data-pay-popup data-key={stripeKey} hidden>
     <div class="pay-panel" role="dialog" aria-modal="true" aria-labelledby="pay-title" tabindex={-1}>
@@ -156,6 +158,7 @@ export const PayPopup = ({ stripeKey, title, loading, problem, children }: {
       {children}
       <p data-pay-loading role="status">{loading}</p>
       <div data-pay-form></div>
+      {below}
       <p class="problem" role="alert" data-pay-problem hidden>{problem}</p>
     </div>
   </div>

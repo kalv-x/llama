@@ -253,14 +253,14 @@ app.get("/account", whenMembers, signedIn, async (c) => {
   // that they have nothing.
   const latest = isChangeResult(change) || updated === "1"
     ? await refreshBilling(c.env, user) : { billing: await getBilling(c.env, user.id), live: null };
-  const { say, showRow } = isChangeResult(change) ? sayChange(change, latest) : { say: null, showRow: true };
-  const { billing } = latest;
+  const { billing } = latest, details = billing ? await membershipDetails(c.env, billing) : undefined;
+  const { say, showRow } = isChangeResult(change) ? sayChange(change, latest, details) : { say: null, showRow: true };
   // Only someone with a membership can change their card, whether or not anyone new can buy.
   const popupKey = showRow && premiumState(billing).kind !== "offer" ? keyForPopup(c) : undefined;
   return page(c, (
     <AccountPage
       site={site(c)} user={user} billing={billing} change={say} showRow={showRow} selling={salesOn(c.env)} popupKey={popupKey}
-      details={billing ? await membershipDetails(c.env, billing) : undefined}
+      details={details}
     />
   ));
 });
@@ -321,9 +321,12 @@ app.post("/account/keep-yearly", whenMembers, signedIn, async (c) => {
 });
 
 app.post("/account/card", whenMembers, signedIn, async (c) => {
-  const started = await startCardChange(c.env, c.get("user")!, { origin: new URL(c.req.url).origin, inPage: fromScript(c) });
+  const started = await startCardChange(c.env, c.get("user")!, {
+    origin: new URL(c.req.url).origin, inPage: fromScript(c), owed: await field(c, "owed"),
+  });
   if ("clientSecret" in started) return c.json(started);
-  return "url" in started ? c.redirect(started.url, 303) : goTo(c, "/account?change=card-not-opened");
+  if ("url" in started) return c.redirect(started.url, 303);
+  return goTo(c, `/account?change=${started.problem === "changed" ? "card-amount-changed" : "card-not-opened"}`);
 });
 
 /** Where Stripe sends someone who has entered a new card. */
@@ -333,7 +336,8 @@ app.get("/account/card/done", whenMembers, signedIn, async (c) => {
   if (result === "open") return c.redirect("/account", 303);
   if (typeof result === "object") return c.redirect(result.approve, 303);
   return afterChange(c, ({
-    done: "card-changed", paid: "card-paid", declined: "card-declined", later: "card-unknown",
+    done: "card-changed", paid: "card-paid", partly: "card-partly-paid", declined: "card-declined", replaced: "card-replaced",
+    later: "card-unknown",
   } as const)[result]);
 });
 

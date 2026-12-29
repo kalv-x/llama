@@ -118,14 +118,14 @@ export async function startCheckout(
 const subscribed = (synced: Synced | null): boolean =>
   synced !== null && (synced.live || isLive(synced.billing.status));
 
-/** The customer's payment pages that could still be paid, newest first. */
-async function openSessions(stripe: Stripe, customer: string): Promise<Stripe.Checkout.Session[]> {
+/** The customer's pages at Stripe that could still be paid, or take a card, newest first. */
+export async function openSessions(stripe: Stripe, customer: string): Promise<Stripe.Checkout.Session[]> {
   const { data } = await stripe.checkout.sessions.list({ customer, status: "open", limit: 100 });
   return data.sort((a, b) => b.created - a.created || (a.id < b.id ? 1 : -1));
 }
 
-/** Makes sure none of these can be paid. False if one was paid first, or might still be. */
-async function expireAll(stripe: Stripe, sessions: Stripe.Checkout.Session[]): Promise<boolean> {
+/** Makes sure none of these can be used. False if one was used first, or might still be. */
+export async function expireAll(stripe: Stripe, sessions: Stripe.Checkout.Session[]): Promise<boolean> {
   const expired = await Promise.all(sessions.map(async ({ id }) => {
     try {
       await stripe.checkout.sessions.expire(id);

@@ -195,23 +195,28 @@ const CHANGE_RESULTS = [
   "switched-monthly", "switched-yearly", "switch-unknown-monthly", "switch-unknown-yearly", "not-switched-monthly", "not-switched-yearly",
   "declined", "approve", "set-to-end",
   "kept-plan", "not-kept-plan", "keep-plan-unknown",
-  "card-changed", "card-paid", "card-declined", "card-unknown", "card-not-opened",
+  "card-changed", "card-paid", "card-partly-paid", "card-declined", "card-unknown", "card-not-opened", "card-replaced", "card-amount-changed",
 ] as const;
 export type ChangeResult = (typeof CHANGE_RESULTS)[number];
 export const isChangeResult = (value: string | undefined): value is ChangeResult =>
   (CHANGE_RESULTS as readonly (string | undefined)[]).includes(value);
 
-/** What the page can say about it. "still-on" is a cancellation that turned out not to have worked. */
-export type Said = ChangeResult | "still-on";
+/**
+ * What the page can say about it. "still-on" is a cancellation that turned out not to have worked, and "card-owing" is a
+ * new card while something is still owed.
+ */
+export type Said = ChangeResult | "still-on" | "card-owing";
 
 /**
  * What the Account page should say about a change, if anything, and whether the row can be shown beside it. The address
  * may be old, so what Stripe has just said always wins. If Stripe couldn't be asked, the row may be from before the
  * change, and then it's hidden rather than saying the opposite.
  */
-export function sayChange(result: ChangeResult, { billing, live }: Latest): { say: Said | null; showRow: boolean } {
+export function sayChange(
+  result: ChangeResult, { billing, live }: Latest, details?: MembershipDetails | null,
+): { say: Said | null; showRow: boolean } {
   const { kind } = premiumState(billing);
-  if (result.startsWith("card-")) return sayCard(result, kind, { billing, live });
+  if (result.startsWith("card-")) return sayCard(result, kind, live !== null, details);
   const rowCancelled = kind === "ending" || billing?.status === "canceled";
   const rowKept = kind !== "offer" && billing?.cancelAt === null;
 
@@ -247,15 +252,22 @@ export function sayChange(result: ChangeResult, { billing, live }: Latest): { sa
   return { say: say(), showRow: true };
 }
 
-/** The same, about a change of card. The card itself is read from Stripe each time the page is shown. */
-function sayCard(result: ChangeResult, kind: PremiumState["kind"], { billing, live }: Latest): { say: Said | null; showRow: boolean } {
+/**
+ * The same, about a change of card. Whether anything is still owed goes by all the open bills. The state doesn't tell:
+ * Stripe calls a subscription active once its latest bill is paid, even if an older one isn't.
+ */
+function sayCard(
+  result: ChangeResult, kind: PremiumState["kind"], synced: boolean, details: MembershipDetails | null | undefined,
+): { say: Said | null; showRow: boolean } {
   if (kind === "offer") return { say: null, showRow: true };
-  const failed = kind === "failed";
+  const paid = result === "card-paid" || result === "card-partly-paid";
   // The row may be from before the payment.
-  if (!live) return { say: result, showRow: !(result === "card-unknown" || (result === "card-paid" && failed)) };
-  const owes = failed || live.some((s) => s.id === billing!.stripeSubscriptionId && s.billDue !== false);
-  const outOfDate = (result === "card-paid" && failed) || (result === "card-declined" && !owes);
-  return { say: outOfDate ? null : result, showRow: true };
+  const showRow = synced || !(result === "card-unknown" || (paid && kind === "failed"));
+  if (!details) return { say: result, showRow };
+  const owes = details.owed !== null;
+  if (paid) return { say: owes ? "card-partly-paid" : "card-paid", showRow };
+  if (result === "card-changed" && owes) return { say: "card-owing", showRow };
+  return { say: result === "card-declined" && !owes ? null : result, showRow };
 }
 
 /** How long the Account page waits for the card and receipts, in milliseconds. */
@@ -267,9 +279,18 @@ export type MembershipDetails = {
   card: string | null; receipts: { date: number; amount: number; currency: string; url: string }[];
   /** Whether a payment for their subscription hasn't gone through yet. */
   billDue: boolean;
-  /** What they owe for it on bills that can be paid now, and where at Stripe to pay the newest. Null if nothing. */
-  owed: { amount: number; currency: string; url: string | null } | null;
+  /** What they owe for it on bills that can be paid now, newest first. Null if nothing. */
+  owed: { amount: number; currency: string; bills: OpenBill[] } | null;
 };
+/** `url` is where to pay it at Stripe, if that's known. */
+type OpenBill = { id: string; amount: number; date: number; url: string | null };
+
+/**
+ * The bills that a page said a new card would pay, as its form sends them back. Null is when they couldn't be read. Only
+ * ever compared with what applies by then.
+ */
+export const billsShown = (bills: Pick<OpenBill, "id" | "amount">[] | null): string =>
+  (bills ? bills.map(({ id, amount }) => `${id}.${amount}`).sort().join() : "unknown");
 
 /** The card they pay with and their latest payments, as Stripe has them now. Null if Stripe can't say, or is too slow. */
 export async function membershipDetails(env: Env, billing: Billing): Promise<MembershipDetails | null> {
@@ -304,7 +325,8 @@ async function readDetails(
   const open = due.filter((invoice) => invoice.status === "open");
   const owed = open.length === 0 ? null : {
     amount: open.reduce((sum, invoice) => sum + invoice.amount_due, 0), currency: open[0].currency,
-    url: isStripeLink(open[0].hosted_invoice_url) ? open[0].hosted_invoice_url : null,
+    bills: open.map(({ id, amount_due: amount, created, hosted_invoice_url: url }) =>
+      ({ id, amount, date: ms(created), url: isStripeLink(url) ? url : null })),
   };
   const receipts = invoices.filter((invoice) => invoice.status === "paid" && invoice.amount_paid > 0).flatMap((invoice) => {
     if (!isStripeLink(invoice.invoice_pdf)) {

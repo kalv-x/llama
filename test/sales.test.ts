@@ -173,10 +173,10 @@ describe.each(CLOSURES)("while %s", (_, closed, reason) => {
       const subscription = await subscribe(stripe, user, { status: "past_due" });
       stripe.addInvoice({ customer: subscription.customer, subscription: subscription.id, status: "open", amount_due: 5900 });
       // With a wrong publishable key, that's on Stripe's own page.
-      const { html, main } = await visit("/account");
-      expect(main).toContain('action="/account/card"');
+      const { html, hidden } = await visit("/account");
+      const form = hidden('<form method="post" action="/account/card"');
       expect(html).not.toMatch(/sk_test_oops/);
-      expect(await press("/account/card")).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+      expect(await press("/account/card", form)).toMatch(/^https:\/\/checkout\.stripe\.com\//);
       const [session] = stripe.sessions;
       stripe.enterCard(session);
       const finished = await get(`/account/card/done?session_id=${session.id}`, o(cookie));

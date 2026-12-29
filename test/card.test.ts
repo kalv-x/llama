@@ -11,16 +11,24 @@ import {
 } from "./helpers";
 
 const SESSIONS = "/v1/checkout/sessions", LIST = "/v1/subscriptions";
-const BUTTON = '<form method="post" action="/account/card" data-pay="true"><button class="button">Change card</button></form>';
-const BUTTON_ALONE = '<form method="post" action="/account/card"><button class="button">Change card</button></form>';
+const FORM = '<form method="post" action="/account/card"';
+/** The button, and what its form says was shown. It only stands out when a payment has failed. */
+const button = ({ owed = "", quiet = true, popup = true } = {}) => `${FORM}${popup ? ' data-pay="true"' : ""}><input type="hidden" name="owed" value="${owed}"/>`
+  + `<button class="${quiet ? "button quiet" : "button"}">Change card</button></form>`;
+const OWING = "Your card has been changed, but a payment is still due.";
+const PARTLY = "Your card has been changed, and a payment went through with it, but you still owe more.";
+const REPLACED = "You've changed your card since then, so nothing has changed.";
+const AMOUNT_CHANGED = "The amount you owe has changed. Check it below, then change your card again.";
+const NO_CHARGE = "You aren't charged for changing your card.";
+const ONLY_CARD = "We can't check whether you owe anything right now. Only your card will change, and nothing is charged when you save it.";
 const CHANGED = "Your card has been changed.";
 const PAID = "Your card has been changed, and your payment went through.";
 const DECLINED = "Your new card is saved, but it couldn't be charged, so your payment is still due.";
 const UNKNOWN = "We couldn't check whether that went through.";
 const NOT_OPENED = "We couldn't open the card form. Try again in a minute.";
 const FAILED = "We couldn't take your payment. Change your card to keep Premium.";
-const [CARD_CHANGED, CARD_PAID, CARD_DECLINED, CARD_UNKNOWN, CARD_NOT_OPENED] =
-  ["changed", "paid", "declined", "unknown", "not-opened"].map((how) => `/account?change=card-${how}`);
+const [CARD_CHANGED, CARD_PAID, CARD_DECLINED, CARD_UNKNOWN, CARD_NOT_OPENED, CARD_PARTLY, CARD_REPLACED, CARD_AMOUNT_CHANGED] =
+  ["changed", "paid", "declined", "unknown", "not-opened", "partly-paid", "replaced", "amount-changed"].map((how) => `/account?change=card-${how}`);
 
 let stripe: FakeStripe;
 let user: User;
@@ -57,12 +65,15 @@ async function failedMember(o: Record<string, unknown> = {}) {
   return { subscription, bill: openBill(subscription) };
 }
 
-const ask = (o: Parameters<typeof post>[2] = {}) => post("/account/card", {}, { cookie, ...o });
-const askFromPage = (o: Partial<Env> = {}) => ask({ env: o, headers: { accept: "application/json" } });
+const ask = (o: Parameters<typeof post>[2] = {}, form: Record<string, string> = {}) => post("/account/card", form, { cookie, ...o });
+const IN_PAGE = { headers: { accept: "application/json" } };
+const askFromPage = (form?: Record<string, string>) => ask(IN_PAGE, form);
+/** What the page's form sends. */
+const shown = async () => (await visit("/account")).hidden(FORM);
 
-/** Presses the button, and gives the session it made. */
-async function start(): Promise<Record<string, any>> {
-  expect((await askFromPage()).status).toBe(200);
+/** Opens the Account page, presses the button, and gives the session it made. */
+async function start(form?: Record<string, string>): Promise<Record<string, any>> {
+  expect(await (await askFromPage(form ?? await shown())).json()).toHaveProperty("clientSecret");
   return stripe.sessions.at(-1)!;
 }
 /** Where Stripe sends someone once they have entered a card. */
@@ -114,7 +125,7 @@ describe("starting", () => {
 
   it.each(["trialing", "active", "past_due", "unpaid", "paused"])("works while %s", async (status) => {
     await member({ status });
-    expect(await startCardChange(env, user, { origin: ORIGIN, inPage: true })).toHaveProperty("clientSecret");
+    expect(await startCardChange(env, user, { origin: ORIGIN, inPage: true, owed: "" })).toHaveProperty("clientSecret");
   });
 
   it("makes no session without a live membership", async () => {
@@ -299,7 +310,7 @@ describe("with a payment that failed", () => {
     expect(others.map((b) => b.status)).toEqual(["open", "open", "open"]);
   });
 
-  it("pays all that the subscription owes, the newest first, and stops if one is refused", async () => {
+  it("pays all that the page showed, the newest first, and stops if one is refused", async () => {
     const { subscription, bill: older } = await failedMember(), newer = openBill(subscription);
     const { path } = await enter();
     stripe.cardProblem = { code: "card_declined" };
@@ -308,6 +319,131 @@ describe("with a payment that failed", () => {
     stripe.cardProblem = null;
     expect(await finish(path)).toBe(CARD_PAID);
     expect([older.status, newer.status]).toEqual(["paid", "paid"]);
+  });
+
+  it.each([
+    ["is refused", { code: "card_declined" }], ["needs the bank's approval", { code: "invoice_payment_intent_requires_action" }],
+    ["fails", { code: "api_error", status: 500 }],
+  ])("says that one was paid if the next %s, and leads to that one", async (_, problem) => {
+    const { subscription, bill: older } = await failedMember();
+    openBill(subscription, { amount_due: 1200 });
+    const { path } = await enter();
+    const second = stripe.holdNextAnswer(`POST /v1/invoices/${stripe.invoices[1].id}/pay`);
+    const finishing = finish(path);
+    await second.answered;
+    stripe.cardProblem = problem;
+    second.arrive();
+    const back = await finishing;
+    expect(back).toBe(CARD_PARTLY);
+    const page = await visit(back);
+    // Paying the latest one makes Stripe call the subscription active, but the other is still owed.
+    expect(subscription.status).toBe("active");
+    expect(page.main).toContain(`<p class="problem" role="alert">${PARTLY}</p>`);
+    expect(page.text).toContain("to pay the A$59 you owe");
+    expect(page.main).toContain(`href="${older.hosted_invoice_url}">Approve or pay this bill</a>`);
+  });
+});
+
+describe("what the page showed is all that is paid", () => {
+  const CHANGE = "Your card has been changed";
+
+  it("puts the bills it showed with the session, and nothing else about them", async () => {
+    const { subscription, bill } = await failedMember(), other = openBill(subscription, { amount_due: 1200 });
+    const form = await shown();
+    expect(form).toEqual({ owed: `${bill.id}.5900,${other.id}.1200` });
+    const { metadata } = await start(form);
+    expect(metadata).toEqual({ [bill.id]: "5900", [other.id]: "1200" });
+  });
+
+  it("charges nothing for a bill that failed while they entered their card", async () => {
+    const subscription = await member(), page = await visit("/account");
+    expect(page.html).toContain(NO_CHARGE);
+    const { card, path } = await enter();
+    subscription.status = "past_due";
+    const bill = openBill(subscription);
+    const back = await finish(path);
+    expect(back).toBe(CARD_CHANGED);
+    expect(payments()).toEqual([]);
+    expect(bill.status).toBe("open");
+    expect(cardsInUse(subscription)).toEqual([card.id, card.id]);
+    const after = await visit(back);
+    expect(after.text).toContain(OWING);
+    expect(after.text).toContain("to pay the A$59 you owe");
+  });
+
+  it("pays the bill it showed, not one that came since, and says there is more", async () => {
+    const subscription = await member({ status: "past_due" }), first = openBill(subscription, { amount_due: 1200 });
+    const { path } = await enter();
+    const second = openBill(subscription, { amount_due: 1200 });
+    const back = await finish(path);
+    expect(back).toBe(CARD_PARTLY);
+    expect([first.status, second.status]).toEqual(["paid", "open"]);
+    const page = await visit(back);
+    expect(page.text).toContain(PARTLY);
+    expect(page.text).toContain("to pay the A$12 you owe");
+  });
+
+  it.each([[5901, "open", CARD_CHANGED], [5900, "paid", CARD_PAID], [100, "paid", CARD_PAID]])(
+    "pays a bill of 5900 only if it's no more by then (%s)", async (amount_due, status, expected) => {
+      const { bill } = await failedMember(), { path } = await enter();
+      bill.amount_due = amount_due;
+      expect(await finish(path)).toBe(expected);
+      expect(bill.status).toBe(status);
+    });
+
+  it("charges nothing for a later bill when an old link is opened", async () => {
+    const { subscription } = await failedMember(), { path } = await enter();
+    await finish(path);
+    subscription.status = "past_due";
+    const later = openBill(subscription);
+    stripe.calls.length = 0;
+    await finish(path);
+    expect(payments()).toEqual([]);
+    expect(later.status).toBe("open");
+  });
+
+  it.each<[string, (subscription: Record<string, any>, bill: Record<string, any>) => void]>([
+    ["another bill has come", (s) => void openBill(s, { amount_due: 1200 })],
+    ["the bill is for more", (_, b) => void (b.amount_due = 6000)],
+    ["the bill is for less", (_, b) => void (b.amount_due = 100)],
+    ["the bill has been paid", (_, b) => void (b.status = "paid")],
+  ])("opens no card page if %s since, and shows what is owed now", async (_, change) => {
+    const { subscription, bill } = await failedMember(), form = await shown();
+    change(subscription, bill);
+    expect(await (await askFromPage(form)).json()).toEqual({ redirect: CARD_AMOUNT_CHANGED });
+    const back = (await ask({}, form)).headers.get("location")!;
+    expect(back).toBe(CARD_AMOUNT_CHANGED);
+    expect(stripe.sessions).toEqual([]);
+    expect((await visit(back)).main).toContain(`<p class="problem" role="alert">${AMOUNT_CHANGED}</p>`);
+    expect((await ask({}, await shown())).headers.get("location")).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+  });
+
+  it.each<Record<string, string>>([{}, { owed: "" }, { owed: "nonsense" }])("opens none for a form that doesn't say what is owed (%o)", async (form) => {
+    await failedMember();
+    expect((await ask({}, form)).headers.get("location")).toBe(CARD_AMOUNT_CHANGED);
+  });
+
+  it("promises no charge if the bills can't be read, and makes none", async () => {
+    const { subscription, bill } = await failedMember();
+    stripe.fail("GET /v1/invoices", 500, 2);
+    const page = await visit("/account");
+    expect(page.main).toContain(ONLY_CARD);
+    expect(page.html.slice(page.html.indexOf("</footer>"))).toContain(ONLY_CARD);
+    expect(page.html).not.toMatch(/you owe\.|we'll charge/);
+    const session = await start(page.hidden(FORM));
+    expect(session.metadata).toEqual({});
+    const card = stripe.enterCard(session);
+    expect(await finish(finishPath(session))).toBe(CARD_CHANGED);
+    expect(payments()).toEqual([]);
+    expect(bill.status).toBe("open");
+    expect(cardsInUse(subscription)).toEqual([card.id, card.id]);
+  });
+
+  it("says only that the card changed if what is owed can't be read afterwards", async () => {
+    await member();
+    const back = await finish((await enter()).path);
+    stripe.fail("GET /v1/invoices", 500);
+    expect((await visit(back)).text).toContain(`${CHANGE}.`);
   });
 });
 
@@ -342,10 +478,12 @@ describe("the finish page loaded again", () => {
     const bill = openBill(subscription);
     subscription.status = "past_due";
     stripe.calls.length = 0;
-    expect(await finish(old.path)).toBe("/account");
+    const back = await finish(old.path);
+    expect(back).toBe(CARD_REPLACED);
     expect(writes()).toEqual([]);
     expect(cardsInUse(subscription)).toEqual([card.id, card.id]);
     expect(bill.status).toBe("open");
+    expect((await visit(back)).main).toContain(`<p class="notice" role="status">${REPLACED}</p>`);
   });
 
   it("nor after buying Premium again", async () => {
@@ -353,9 +491,42 @@ describe("the finish page loaded again", () => {
     Object.assign(first, { status: "canceled", ended_at: NOW / 1000 });
     stripe.sessions.push({ id: "cs_test_again", mode: "subscription", status: "complete", customer: customer().id, created: NOW / 1000 + 60 });
     const second = stripe.addSubscription({ customer: customer().id, default_payment_method: "pm_new" });
-    expect(await finish(path)).toBe("/account");
+    expect(await finish(path)).toBe(CARD_REPLACED);
     expect(writes()).toEqual([]);
     expect(second.default_payment_method).toBe("pm_new");
+  });
+
+  it("stops an earlier card page from being used once another is opened", async () => {
+    await member();
+    const first = await start();
+    // Someone subscribing isn't affected.
+    stripe.sessions.push({ id: "cs_test_buy", mode: "subscription", status: "open", customer: customer().id, created: NOW / 1000 - 60 });
+    stripe.sessions.push({ id: "cs_test_other", mode: "setup", status: "open", customer: "cus_other", created: NOW / 1000 - 60 });
+    vi.setSystemTime(NOW + 60_000);
+    const second = await start();
+    expect(first.status).toBe("expired");
+    expect(stripe.sessions.filter((s) => s.status === "open").map((s) => s.id)).toEqual(["cs_test_buy", "cs_test_other", second.id]);
+  });
+
+  it("leaves one page that works from two clicks at once", async () => {
+    await member();
+    const form = await shown(), made = stripe.holdNextAnswer(`POST ${SESSIONS}`);
+    const first = askFromPage(form);
+    await made.answered;
+    await askFromPage(form);
+    made.arrive();
+    await first;
+    expect(stripe.sessions.map((s) => s.status)).toEqual(["expired", "open"]);
+  });
+
+  it.each([`GET ${SESSIONS}`, /\/expire$/])("still opens the new page if the earlier one can't be closed (%s)", async (route) => {
+    await member();
+    await start();
+    vi.setSystemTime(NOW + 60_000);
+    stripe.fail(route, 500);
+    await start();
+    expect(stripe.sessions.map((s) => s.status)).toEqual(["open", "open"]);
+    expectLogged("StripeAPIError 500");
   });
 
   it("still works if a newer page was opened but no card was entered", async () => {
@@ -536,7 +707,7 @@ describe("the Account page", () => {
     await member({ status, ...o });
     const { main, html } = await visit("/account");
     expect(main.split("Change card</button>")).toHaveLength(2);
-    expect(main).toContain(BUTTON);
+    expect(main).toContain(button({ quiet: !["past_due", "unpaid", "paused"].includes(status) }));
     expect(html).toContain('<script src="/pay.js" defer=""></script>');
     const [security, opener] = await policy();
     expect(security).toContain("script-src 'self' https://js.stripe.com");
@@ -549,57 +720,57 @@ describe("the Account page", () => {
     const popup = html.slice(html.indexOf("</footer>")).split("</body>")[0];
     expect(popup).toMatch(/^<\/footer><div class="pay" data-pay-popup="true" data-key="pk_test_fake" hidden="">/);
     expect(popup).toContain('<h2 id="pay-title">Change card</h2>');
-    expect(popup).toContain("You aren't charged for changing your card.");
+    expect(popup).toContain(NO_CHARGE);
+    expect(popup).not.toMatch(/you owe|When you save/);
     expect(popup).toContain("Loading the card form…");
     expect(popup).toMatch(/data-pay-problem="true" hidden="">Something went wrong while saving your card/);
     expect(popup).not.toMatch(/trial|Subscribe|data-pay-plan|Due today|with your payment/);
     expect(html).not.toMatch(/ style="|sk_test|whsec/);
   });
 
-  it("says beforehand what will be paid, on the page and in the pop-up", async () => {
-    const { subscription } = await failedMember();
-    const { main, html } = await visit("/account");
+  it.each(["active", "trialing", "past_due", "unpaid"])("says beforehand what will be paid, on the page and by Stripe's button (%s)", async (status) => {
+    const subscription = await member({ status }), bill = openBill(subscription);
+    const { main, html } = await visit("/account"), popup = html.slice(html.indexOf("</footer>"));
     const says = "We'll use your new card to pay the A$59 you owe";
-    for (const part of [main, html.slice(html.indexOf("</footer>"))]) expect(part).toContain(says);
+    for (const part of [main, popup]) expect(part).toContain(says);
+    // Stripe's form says "Total due A$0.00", and that can't be changed.
+    expect(popup).toContain('<div data-pay-form="true"></div><p>When you save, we\'ll charge this card the A$59 you owe.</p>');
+    expect(html).not.toContain(NO_CHARGE);
+    expect(main).toContain(button({ owed: `${bill.id}.5900`, quiet: status !== "past_due" && status !== "unpaid" }));
     openBill(subscription, { amount_due: 1250 });
     expect((await visit("/account")).main).toContain("to pay the A$71.50 you owe");
   });
 
-  it("promises nothing about a payment if it can't tell what is owed", async () => {
-    await failedMember();
-    stripe.fail("/v1/invoices", 500);
-    const { main, html, text } = await visit("/account");
-    expect(main).toContain(BUTTON);
-    expect(html).toContain("If a payment is due, we'll take it from your new card.");
-    expect(text).not.toContain("Approve or pay");
-  });
-
-  it("leads to the bill after a failed payment, to approve or pay it", async () => {
-    const { bill } = await failedMember();
-    const page = await visit("/account");
-    expect(page.text).toContain(FAILED);
-    expect(page.main).toContain(`<a class="button quiet" href="${bill.hosted_invoice_url}">Approve or pay this bill</a>`);
+  it.each(["active", "past_due"])("leads to every bill that is due, to approve or pay it (%s)", async (status) => {
+    const subscription = await member({ status }), bill = openBill(subscription);
+    expect((await visit("/account")).main)
+      .toContain(`<a class="button quiet" href="${bill.hosted_invoice_url}">Approve or pay this bill</a>`);
+    const newer = openBill(subscription, { amount_due: 1250, created: IN_A_WEEK });
+    const { main } = await visit("/account");
+    expect(main).toContain(`href="${newer.hosted_invoice_url}">Approve or pay the A$12.50 bill from 5 January</a>`);
+    expect(main).toContain(`href="${bill.hosted_invoice_url}">Approve or pay the A$59 bill from 29 December</a>`);
     for (const url of [null, "https://evil.test/i/1", "javascript:alert(1)"]) {
-      bill.hosted_invoice_url = url;
-      expect((await visit("/account")).main).not.toContain("Approve or pay");
+      newer.hosted_invoice_url = url;
+      const links = (await visit("/account")).main.match(/href="[^"]*">Approve or pay/g);
+      expect(links).toEqual([`href="${bill.hosted_invoice_url}">Approve or pay`]);
     }
   });
 
   it("has no bill to lead to otherwise", async () => {
     const subscription = await member();
     stripe.addDraft(subscription, 5900);
-    expect((await visit("/account")).main).not.toContain("Approve or pay");
+    expect((await visit("/account")).main).not.toMatch(/Approve or pay|you owe/);
     subscription.status = "past_due";
     openBill({ ...subscription, id: undefined });
-    expect((await visit("/account?updated=1")).main).not.toContain("Approve or pay");
+    expect((await visit("/account?updated=1")).main).not.toMatch(/Approve or pay|you owe/);
   });
 
   it("still offers it if there's no card on file, or it can't be shown", async () => {
     const subscription = await member();
     subscription.default_payment_method = customer().invoice_settings.default_payment_method = null;
-    expect((await visit("/account")).main).toContain(BUTTON);
+    expect((await visit("/account")).main).toContain(button());
     stripe.fail(new RegExp(`^${LIST}/.`), 500);
-    expect((await visit("/account")).main).toContain(BUTTON);
+    expect((await visit("/account")).main).toContain(button({ owed: "unknown" }));
   });
 
   it("doesn't offer it without a live membership, and stays as strict as other pages", async () => {
@@ -616,7 +787,7 @@ describe("the Account page", () => {
     const settings = { STRIPE_PUBLISHABLE_KEY: key };
     await member();
     const { main, html } = await visit("/account", settings);
-    expect(main).toContain(BUTTON_ALONE);
+    expect(main).toContain(button({ popup: false }));
     expect(html).not.toMatch(/data-pay|pay\.js|js\.stripe\.com|data-key/);
     if (key) expect(html + logs.text()).not.toContain(key);
     expect((await policy(settings))[1]).toBe("same-origin");
@@ -624,14 +795,20 @@ describe("the Account page", () => {
     expect((await ask({ env: settings })).headers.get("location")).toBe(stripe.sessions[0].url);
   });
 
-  it("says nothing that is no longer so, such as from an old address", async () => {
+  it("goes by what is owed now, whatever an old address says", async () => {
     const subscription = await member();
-    expect((await visit(CARD_DECLINED)).main).not.toMatch(/role="(status|alert)"/);
-    subscription.status = "past_due";
-    expect((await visit(CARD_PAID)).text).not.toContain("went through");
+    const says = async (back: string) => (await visit(back)).main.match(/role="(?:status|alert)">([^<]*)/)?.[1];
+    for (const back of [CARD_PAID, CARD_PARTLY]) expect(await says(back)).toBe(PAID);
+    expect(await says(CARD_DECLINED)).toBeUndefined();
+    expect(await says(CARD_CHANGED)).toBe(CHANGED);
+    // The state alone doesn't tell: this one is active, and still owes.
+    openBill(subscription);
+    for (const back of [CARD_PAID, CARD_PARTLY]) expect(await says(back)).toBe(PARTLY);
+    expect(await says(CARD_DECLINED)).toContain(DECLINED);
+    expect(await says(CARD_CHANGED)).toBe(OWING);
     Object.assign(subscription, { status: "canceled" });
-    for (const back of [CARD_CHANGED, CARD_PAID, CARD_DECLINED, CARD_UNKNOWN, CARD_NOT_OPENED]) {
-      expect((await visit(back)).main).not.toMatch(/role="(status|alert)"/);
+    for (const how of ["changed", "paid", "partly-paid", "declined", "unknown", "not-opened", "replaced", "amount-changed"]) {
+      expect(await says(`/account?change=card-${how}`)).toBeUndefined();
     }
   });
 

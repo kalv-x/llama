@@ -1,55 +1,91 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
 import { getBilling, idOf, isDue, isLive, syncCustomer } from "./billing";
-import { findSession, isTheirs, SESSION_ID } from "./checkout";
+import { expireAll, findSession, isTheirs, openSessions, SESSION_ID } from "./checkout";
 import type { Env } from "./config";
-import { isStripeLink, logFor, syncAfter, syncBefore } from "./membership";
+import { billsShown, isStripeLink, logFor, syncAfter, syncBefore } from "./membership";
 import { errorForLog, RETRIES, stripeFor } from "./stripe";
 import { refusalOf } from "./switching";
 
 /**
+ * - changed: they owe something else than the page showed, so they must be asked again.
+ * - failed: anything else.
+ */
+type Started = { url: string } | { clientSecret: string } | { problem: "changed" | "failed" };
+
+/**
  * Makes a page that collects a card and charges nothing. Gives its secret, to open it in the pop-up, or its address at
- * Stripe. Nothing changes until they come back from it.
+ * Stripe. Nothing changes until they come back from it. `owed` is what the page said the card would pay, as billsShown
+ * writes it. Those bills are kept with the session, because they're all that may be paid when it's finished.
  */
 export async function startCardChange(
-  env: Env, user: User, o: { origin: string; inPage: boolean },
-): Promise<{ url: string } | { clientSecret: string } | { problem: "failed" }> {
+  env: Env, user: User, o: { origin: string; inPage: boolean; owed: string },
+): Promise<Started> {
   const synced = await syncBefore(env, user);
   // Without a membership, there's nothing for a card to pay for.
   if (typeof synced === "string" || !isLive(synced.billing.status)) return { problem: "failed" };
-  const { stripeCustomerId: customer, currency } = synced.billing;
+  const { stripeCustomerId: customer, stripeSubscriptionId: subscription, currency } = synced.billing;
   // Stripe fills in the braces, so they must stay as they are.
   const done = `${o.origin}/account/card/done?session_id={CHECKOUT_SESSION_ID}`;
   try {
-    const { id, url, client_secret: clientSecret } = await stripeFor(env, RETRIES).checkout.sessions.create({
+    const stripe = stripeFor(env, RETRIES);
+    // A page that couldn't tell what they owe said that nothing would be charged, so then no bill goes with it.
+    const bills = o.owed === billsShown(null) ? [] : (await openBills(stripe, subscription!)).map((b) => ({ id: b.id, amount: b.amount_due }));
+    if (o.owed !== billsShown(null) && o.owed !== billsShown(bills)) return { problem: "changed" };
+
+    const session = await stripe.checkout.sessions.create({
       mode: "setup", customer, client_reference_id: user.id, currency: currency ?? undefined,
+      ...(bills.length > 0 && { metadata: Object.fromEntries(bills.map((b) => [b.id, b.amount])) }),
       // The same choices as when they subscribed.
       billing_address_collection: "auto", customer_update: { address: "auto", name: "auto" },
       allowed_payment_method_types: ["card", "link"],
       ...(o.inPage ? { ui_mode: "form", return_url: done }
         : { ui_mode: "hosted_page", success_url: done, cancel_url: `${o.origin}/account` }),
     });
+    await closeOlder(stripe, customer, session);
+    const { url, client_secret: clientSecret } = session;
     if (o.inPage && clientSecret) return { clientSecret };
     if (!o.inPage && url) return { url };
-    console.error(`Checkout ${id} for customer ${customer} has no page to send them to`);
+    console.error(`Checkout ${session.id} for customer ${customer} has no page to send them to`);
   } catch (error) {
     logFor(customer, "The card form couldn't be opened", error);
   }
   return { problem: "failed" };
 }
 
+/** What can be paid now for a subscription, newest first. */
+async function openBills(stripe: Stripe, subscription: string): Promise<Stripe.Invoice[]> {
+  return (await stripe.invoices.list({ subscription, status: "open", limit: 100 })).data.filter(isDue);
+}
+
 /**
- * - done: the card is in use, and nothing was owed.
- * - paid: the card is in use, and what was owed has been paid with it.
+ * Stops a card from being entered on a page opened earlier, where it would be ignored if this one is finished first.
+ * If that fails, this page still works, so it's only logged.
+ */
+async function closeOlder(stripe: Stripe, customer: string, { id, created }: Stripe.Checkout.Session): Promise<void> {
+  try {
+    // Of two made in the same second, both clicks must agree on which is older.
+    await expireAll(stripe, (await openSessions(stripe, customer)).filter(
+      (s) => s.mode === "setup" && (s.created < created || (s.created === created && s.id < id))));
+  } catch (error) {
+    logFor(customer, "Earlier card forms couldn't be closed", error);
+  }
+}
+
+/**
+ * - done: the card is in use, and nothing was charged. Something may be owed that the page didn't show.
+ * - paid: the card is in use, and all that is owed has been paid with it.
+ * - partly: the card is in use and has paid something, but not all that is owed.
  * - declined: the card is in use, but couldn't be charged for what is owed.
  * - approve: the same, but their bank wants them to approve the payment, at this address at Stripe.
- * - open: there was nothing to do. No card was entered, a newer one has been since, or the membership has ended.
+ * - replaced: they've entered a newer card since, so nothing was done.
+ * - open: there was nothing to do. No card was entered, or the membership has ended.
  * - unknown: it isn't a card page of theirs.
  * - later: something failed, so we can't tell how far it got.
  */
-type CardChanged = "done" | "paid" | "declined" | "open" | "unknown" | "later" | { approve: string };
+type CardChanged = "done" | "paid" | "partly" | "declined" | "replaced" | "open" | "unknown" | "later" | { approve: string };
 
-/** Puts the card that someone has just entered to use, and pays what they owe with it. Safe to run again. */
+/** Puts the card that someone has just entered to use, and pays the bills they were shown with it. Safe to run again. */
 export async function finishCardChange(env: Env, user: User, sessionId: string): Promise<CardChanged> {
   if (!SESSION_ID.test(sessionId)) return "unknown";
   try {
@@ -59,7 +95,7 @@ export async function finishCardChange(env: Env, user: User, sessionId: string):
     if (!session || !stored || !isTheirs(session, user, stored) || session.mode !== "setup") return "unknown";
     if (session.status !== "complete") return "open";
     const customer = stored.stripeCustomerId;
-    if (await hasNewer(stripe, customer, session)) return "open";
+    if (await hasNewer(stripe, customer, session)) return "replaced";
 
     const synced = await syncCustomer(env, customer, RETRIES);
     const subscription = synced?.billing.stripeSubscriptionId;
@@ -68,7 +104,7 @@ export async function finishCardChange(env: Env, user: User, sessionId: string):
     const card = intent && typeof intent !== "string" ? intent.payment_method : null;
     if (!card) throw new Error("it's complete, but has no card");
 
-    const result = await putToUse(stripe, { customer, subscription, card: idOf(card) });
+    const result = await putToUse(stripe, { customer, subscription, card: idOf(card), shown: session.metadata ?? {} });
     await syncAfter(env, customer);
     return result;
   } catch (error) {
@@ -84,7 +120,10 @@ async function hasNewer(stripe: Stripe, customer: string, { created }: Stripe.Ch
 }
 
 async function putToUse(
-  stripe: Stripe, { customer, subscription, card }: { customer: string; subscription: string; card: string },
+  stripe: Stripe,
+  { customer, subscription, card, shown }: {
+    customer: string; subscription: string; card: string; /** The amounts of the bills they were shown, by ID. */ shown: Stripe.Metadata;
+  },
 ): Promise<CardChanged> {
   try {
     await stripe.subscriptions.update(subscription, { default_payment_method: card });
@@ -101,21 +140,27 @@ async function putToUse(
     // The subscription's own card is the one that gets charged, so this doesn't undo the change.
     logFor(customer, "The customer's own card couldn't be changed", error);
   }
+  if (Object.keys(shown).length === 0) return "done";
 
-  const [{ status }, { data: bills }] = await Promise.all([
+  const [{ status }, bills] = await Promise.all([
     // Asked again, because they may have cancelled in another tab, and then nothing may be charged.
-    stripe.subscriptions.retrieve(subscription),
-    stripe.invoices.list({ subscription, status: "open", limit: 100 }),
+    stripe.subscriptions.retrieve(subscription), openBills(stripe, subscription),
   ]);
   if (!isLive(status)) return "open";
-  let paid = false;
+  // Nothing that they weren't shown, and nothing that now costs more. Written so that no amount at all also fails.
+  const agreed = bills.filter((bill) => bill.amount_due <= Number(shown[bill.id] ?? NaN));
+  let paid = false, stopped: CardChanged | null = null;
   // Newest first, because that's the one that puts the subscription right.
-  for (const bill of bills.filter(isDue)) {
+  for (const bill of agreed) {
     const result = await payBill(stripe, customer, bill, card);
-    if (result !== "paid" && result !== "gone") return result;
-    paid ||= result === "paid";
+    if (result === "paid") paid = true;
+    else if (result !== "gone") {
+      stopped = result;
+      break;
+    }
   }
-  return paid ? "paid" : "done";
+  if (paid) return stopped || agreed.length < bills.length ? "partly" : "paid";
+  return stopped ?? "done";
 }
 
 /** Pays a bill. "gone" means that it no longer needs paying. */
