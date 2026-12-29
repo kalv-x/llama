@@ -1,0 +1,229 @@
+import { type Context, Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { secureHeaders } from "hono/secure-headers";
+import { checkCode, cleanEmail, endSession, sendCode, type User, userFromToken } from "./auth";
+import { DAY, type Env, MAX_TRIP_DAYS, SESSION_LIFETIME, showsCodes } from "./config";
+import { eachDay, isoDate, parseDate } from "./dates";
+import { EXAMPLE_PLACE, examplePlan } from "./example";
+import {
+  CodePage, EditDayPage, LandingPage, LoginPage, MessagePage, NewTripPage, PlaceholderPage, PremiumPage, PricingPage,
+  type Site, type TripInput, TripPage, TripsPage,
+} from "./pages";
+import { blankPlan, makePlan } from "./planner";
+import { hasPremium, isFeature, PREMIUM_FEATURES } from "./premium";
+import { addTrip, claimPlan, deleteTrip, getTrip, listTrips, plansLeft, plansReset, refundPlan, saveDay } from "./trips";
+
+type App = { Bindings: Env; Variables: { user: User | null } };
+type Ctx = Context<App>;
+
+const app = new Hono<App>();
+const COOKIE = "llama_session";
+/** Filled in for you when signing in on a test site. */
+const TEST_EMAIL = "mia@example.com";
+
+app.use(secureHeaders({
+  contentSecurityPolicy: {
+    defaultSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'none'"], frameAncestors: ["'none'"], formAction: ["'self'"],
+  },
+  referrerPolicy: "strict-origin-when-cross-origin",
+}));
+
+app.use(async (c, next) => {
+  // Forms may only be sent from this site's own pages.
+  if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("origin") !== new URL(c.req.url).origin) {
+    return c.text("This form was sent from another site.", 403);
+  }
+  c.set("user", await userFromToken(c.env, getCookie(c, COOKIE)));
+  c.header("Cache-Control", "private, no-store");
+  await next();
+});
+
+const site = (c: Ctx): Site => ({ user: c.get("user"), testSite: showsCodes(c.env) });
+// Yesterday in UTC, so that "today" is accepted in every time zone.
+const earliest = () => isoDate(Date.now() - DAY);
+
+/** Only ever send people to a page on this site after they sign in. */
+const safeNext = (value: string | undefined) => (value && /^\/(?![/\\])[^\\\s]*$/.test(value) ? value : "/trips");
+
+async function field(c: Ctx, name: string): Promise<string> {
+  const value = (await c.req.parseBody())[name];
+  return typeof value === "string" ? value : "";
+}
+
+const page = (c: Ctx, content: unknown, status: 200 | 400 | 404 | 422 | 429 | 500 = 200) =>
+  c.html(`<!DOCTYPE html>${content}`, status);
+
+app.get("/", (c) => page(c, <LandingPage site={site(c)} today={earliest()} />));
+app.get("/pricing", (c) => page(c, <PricingPage site={site(c)} />));
+
+app.get("/premium", async (c) => {
+  const user = c.get("user"), id = c.req.query("trip"), feature = c.req.query("feature");
+  const trip = user && id ? await getTrip(c.env, user.id, id) : null;
+  return page(c, <PremiumPage site={site(c)} trip={trip ?? undefined} feature={isFeature(feature) ? feature : undefined} />);
+});
+
+app.get("/login", (c) => {
+  const next = safeNext(c.req.query("next"));
+  return c.get("user") ? c.redirect(next) : page(c, <LoginPage site={site(c)} next={next} email={showsCodes(c.env) ? TEST_EMAIL : ""} />);
+});
+
+app.post("/login", async (c) => {
+  const next = safeNext(await field(c, "next"));
+  const typed = await field(c, "email");
+  const email = cleanEmail(typed);
+  if (!email) {
+    return page(c, <LoginPage site={site(c)} next={next} email={typed} problem="Enter a full email address, like mia@example.com." />, 400);
+  }
+  const result = await sendCode(c.env, email, c.req.header("cf-connecting-ip") ?? "unknown");
+  return result.ok
+    ? page(c, <CodePage site={site(c)} next={next} email={email} code={result.code} />)
+    : page(c, <LoginPage site={site(c)} next={next} email={email} problem={result.message} />, 400);
+});
+
+app.post("/login/code", async (c) => {
+  const next = safeNext(await field(c, "next"));
+  const email = cleanEmail(await field(c, "email"));
+  if (!email) return c.redirect("/login", 303);
+  const token = await checkCode(c.env, email, (await field(c, "code")).replace(/\s/g, ""));
+  if (!token) {
+    return page(c, <CodePage site={site(c)} next={next} email={email} problem="That code is wrong or has expired. Check it, or get a new one." />, 400);
+  }
+  setCookie(c, COOKIE, token, {
+    httpOnly: true, sameSite: "Lax", path: "/", maxAge: SESSION_LIFETIME / 1000,
+    secure: new URL(c.req.url).protocol === "https:",
+  });
+  return c.redirect(next, 303);
+});
+
+app.post("/logout", async (c) => {
+  await endSession(c.env, getCookie(c, COOKIE));
+  deleteCookie(c, COOKIE, { path: "/" });
+  return c.redirect("/", 303);
+});
+
+// Everything below needs an account.
+const signedIn = async (c: Ctx, next: () => Promise<void>) => {
+  if (c.get("user")) return next();
+  const url = new URL(c.req.url);
+  const back = c.req.method === "GET" ? url.pathname + url.search : "/trips";
+  return c.redirect(`/login?next=${encodeURIComponent(back)}`, 303);
+};
+app.use("/new", signedIn);
+app.use("/trips", signedIn);
+app.use("/trips/*", signedIn);
+
+function problemWith({ to, start, end }: TripInput): string | null {
+  if (!to) return "Enter where you're going.";
+  if (to.length > 100) return "That's too long. Enter just the name of the place.";
+  const first = parseDate(start), last = parseDate(end);
+  if (first === null || last === null) return "Pick a first and last day.";
+  if (first < parseDate(earliest())!) return "The first day has already passed. Pick a later one.";
+  if (last < first) return "The last day is before the first day.";
+  if (last - first >= MAX_TRIP_DAYS * DAY) return `Llama can plan up to ${MAX_TRIP_DAYS} days at a time. Pick closer dates.`;
+  return null;
+}
+
+async function newTripPage(c: Ctx, input: TripInput, problem?: string, status: 200 | 400 | 422 | 429 = 200) {
+  const user = c.get("user")!;
+  const left = (await hasPremium(c.env, user)) ? null : await plansLeft(c.env, user.id);
+  return page(c, (
+    <NewTripPage site={site(c)} input={input} problem={problem} today={earliest()} left={left} resets={plansReset()} />
+  ), status);
+}
+
+app.get("/new", (c) =>
+  newTripPage(c, { to: c.req.query("to") ?? "", start: c.req.query("start") ?? "", end: c.req.query("end") ?? "" }));
+
+app.post("/new", async (c) => {
+  const user = c.get("user")!;
+  const input = { to: (await field(c, "to")).trim(), start: await field(c, "start"), end: await field(c, "end") };
+  const problem = problemWith(input);
+  if (problem) return newTripPage(c, input, problem, 400);
+
+  if (await field(c, "blank")) {
+    const plan = blankPlan(eachDay(input.start, input.end).length);
+    return c.redirect(`/trips/${await addTrip(c.env, user.id, input.to, input.start, input.end, plan)}`, 303);
+  }
+
+  const claim = await claimPlan(c.env, user.id, await hasPremium(c.env, user));
+  if (claim === "monthly") return c.redirect("/premium?feature=plans", 303);
+  if (claim === "daily") return newTripPage(c, input, "That's all the AI plans for today. Try again tomorrow, or start with a blank trip.", 429);
+
+  const result = await makePlan(c.env, input.to, input.start, input.end);
+  if (!result.ok) {
+    await refundPlan(c.env, claim);
+    return newTripPage(c, input, result.message, 422);
+  }
+  return c.redirect(`/trips/${await addTrip(c.env, user.id, result.place, input.start, input.end, result.plan)}`, 303);
+});
+
+app.get("/trips", async (c) =>
+  page(c, <TripsPage site={site(c)} all={await listTrips(c.env, c.get("user")!.id)} />));
+
+app.post("/trips/example", async (c) => {
+  const start = Date.now() + 42 * DAY;
+  const last = start + (examplePlan.days.length - 1) * DAY;
+  const id = await addTrip(c.env, c.get("user")!.id, EXAMPLE_PLACE, isoDate(start), isoDate(last), examplePlan);
+  return c.redirect(`/trips/${id}`, 303);
+});
+
+const ownTrip = (c: Ctx) => getTrip(c.env, c.get("user")!.id, c.req.param("id")!);
+
+app.get("/trips/:id", async (c) => {
+  const trip = await ownTrip(c);
+  if (!trip) return c.notFound();
+  return page(c, <TripPage site={site(c)} trip={trip} premium={await hasPremium(c.env, c.get("user")!)} />);
+});
+
+app.on(["GET", "POST"], "/trips/:id/days/:day", async (c) => {
+  const trip = await ownTrip(c);
+  const index = Number(c.req.param("day")) - 1;
+  if (!trip || !Object.hasOwn(trip.plan.days, index)) return c.notFound();
+  if (c.req.method === "GET") return page(c, <EditDayPage site={site(c)} trip={trip} index={index} />);
+
+  const text = async (name: string, max: number) => (await field(c, name)).trim().slice(0, max);
+  const stop = async (part: string) => ({ title: await text(`${part}_title`, 80), detail: await text(`${part}_detail`, 300) });
+  await saveDay(c.env, c.get("user")!.id, trip.id, index, {
+    title: await text("title", 80),
+    morning: await stop("morning"), afternoon: await stop("afternoon"), evening: await stop("evening"),
+  });
+  return c.redirect(`/trips/${trip.id}`, 303);
+});
+
+app.get("/trips/:id/invite", async (c) => {
+  const trip = await ownTrip(c);
+  if (!trip) return c.notFound();
+  return page(c, (
+    <PlaceholderPage site={site(c)} trip={trip} title="Invite friends">
+      Send a link so friends can see and edit your {trip.place} trip with you.
+    </PlaceholderPage>
+  ));
+});
+
+app.get("/trips/:id/:feature{route|offline}", async (c) => {
+  const trip = await ownTrip(c);
+  if (!trip) return c.notFound();
+  const feature = c.req.param("feature") as "route" | "offline";
+  if (!(await hasPremium(c.env, c.get("user")!))) return c.redirect(`/premium?feature=${feature}&trip=${trip.id}`, 303);
+  const { name, pitch } = PREMIUM_FEATURES[feature];
+  return page(c, <PlaceholderPage site={site(c)} trip={trip} title={name}>{pitch}</PlaceholderPage>);
+});
+
+app.post("/trips/:id/delete", async (c) => {
+  await deleteTrip(c.env, c.get("user")!.id, c.req.param("id"));
+  return c.redirect("/trips", 303);
+});
+
+app.notFound((c) => page(c, (
+  <MessagePage site={site(c)} title="Page not found">
+    The link may be wrong, or it was a trip that has been deleted.
+  </MessagePage>
+), 404));
+
+app.onError((error, c) => {
+  console.error(error);
+  const known = { user: c.get("user") ?? null, testSite: showsCodes(c.env) };
+  return page(c, <MessagePage site={known} title="Something went wrong">Go back and try again.</MessagePage>, 500);
+});
+
+export default app;

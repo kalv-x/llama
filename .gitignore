@@ -1,0 +1,10 @@
+node_modules/
+.wrangler/
+.superpowers/
+.claude/settings.local.json
+.DS_Store
+
+# Secrets. Only the example file, which has no values, belongs in git.
+.dev.vars*
+!.dev.vars.example
+.env*

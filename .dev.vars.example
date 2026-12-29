@@ -1,0 +1,4 @@
+# Copy this file to .dev.vars to use real services on your own computer.
+# Without it, `npm run dev` shows sign-in codes on screen and makes sample plans.
+ANTHROPIC_API_KEY=
+RESEND_API_KEY=

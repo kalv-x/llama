@@ -1,0 +1,35 @@
+export type Env = {
+  DB: D1Database;
+  PLAN_MODEL: string;
+  EMAIL_FROM: string;
+  SHOW_CODES?: string;
+  DEV_MODE?: string; // set by `npm run dev`, never on the live site
+  ANTHROPIC_API_KEY?: string;
+  RESEND_API_KEY?: string;
+  ANTHROPIC_BASE_URL?: string; // only for testing against a stand-in
+};
+
+export const MINUTE = 60_000;
+export const HOUR = 60 * MINUTE;
+export const DAY = 24 * HOUR;
+
+/** How many AI plans a free user gets each calendar month. Trips themselves are unlimited. */
+export const FREE_PLANS_PER_MONTH = 5;
+
+/** Longest trip Llama will plan, in days. */
+export const MAX_TRIP_DAYS = 14;
+
+/** Every AI plan costs money, so there are daily caps too. The per-person one is Premium's fair use limit. */
+export const PLANS_PER_USER_PER_DAY = 10;
+export const PLANS_PER_DAY = 200;
+
+export const CODE_LIFETIME = 10 * MINUTE;
+export const CODE_ATTEMPTS = 5;
+export const CODES_PER_EMAIL_PER_HOUR = 5;
+export const CODES_PER_IP_PER_HOUR = 30;
+export const SESSION_LIFETIME = 30 * DAY;
+
+export const PRICE = { monthly: "A$12", yearly: "A$59", yearlyPerMonth: "A$5", trialDays: 7 };
+
+export const isDev = (env: Env) => env.DEV_MODE === "true";
+export const showsCodes = (env: Env) => env.SHOW_CODES === "true" || (isDev(env) && !env.RESEND_API_KEY);

@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "llama",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public" },
+  "observability": { "enabled": true },
+
+  // The database. The first deploy creates it and fills in its ID here.
+  "d1_databases": [{ "binding": "DB", "database_name": "llama-db", "migrations_dir": "migrations" }],
+
+  "vars": {
+    // The Claude model that writes trip plans.
+    "PLAN_MODEL": "claude-sonnet-5-6",
+    // Who sign-in emails come from. Use an address on a domain you have verified in Resend.
+    "EMAIL_FROM": "Llama <onboarding@resend.dev>",
+    // Test sites only. "true" shows sign-in codes on screen instead of emailing them,
+    // which means anyone can sign in as anyone.
+    "SHOW_CODES": "false"
+  }
+}
