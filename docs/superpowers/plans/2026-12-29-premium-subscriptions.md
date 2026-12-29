@@ -304,7 +304,7 @@ CREATE INDEX billing_by_period ON billing (status, current_period_end);
 - Consumes: `syncCustomer`, `salesOn`
 - Produces: `handleWebhook(env: Env, body: string, signature: string | undefined): Promise<Response>`; `WEBHOOK_EVENTS: string[]`
 
-- [ ] **Step 1: Write the failing tests.** Sign bodies with `stripe.webhooks.generateTestHeaderStringAsync`.
+- [x] **Step 1: Write the failing tests.** Sign bodies with `stripe.webhooks.generateTestHeaderStringAsync`.
   - A signed `customer.subscription.updated` with no `Origin` header returns 200 and updates the row.
   - `it.each(WEBHOOK_EVENTS)`: each one triggers a sync.
   - The event says `canceled` but Stripe's API says `active`: the row says `active`.
@@ -314,12 +314,12 @@ CREATE INDEX billing_by_period ON billing (status, current_period_end);
   - `checkout.session.completed` with `customer_details.address.country` of `FR` returns 200, syncs, and logs a line for the owner.
   - `POST /stripe/webhook/extra` and `POST /logout` without an `Origin` still return 403.
 
-- [ ] **Step 2: Run** `npm test -- webhook`. Expected: FAIL.
+- [x] **Step 2: Run** `npm test -- webhook`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.** `WEBHOOK_EVENTS` is `checkout.session.completed`; `customer.subscription.created`, `.updated`, `.deleted`, `.paused`, `.resumed`; `invoice.paid`; `invoice.payment_failed`; and `subscription_schedule.created`, `.updated`, `.released`, `.canceled`, `.completed`, `.aborted`. Use `constructEventAsync` with `Stripe.createSubtleCryptoProvider()` on `await c.req.text()`. Take only the customer ID from the event. Match the exact path and method when skipping the origin check, and skip the session lookup too. The fake client's retries slow down failure tests, so let `stripeFor` accept a retry count.
+- [x] **Step 3: Implement.** `WEBHOOK_EVENTS` is `checkout.session.completed`; `customer.subscription.created`, `.updated`, `.deleted`, `.paused`, `.resumed`; `invoice.paid`; `invoice.payment_failed`; and `subscription_schedule.created`, `.updated`, `.released`, `.canceled`, `.completed`, `.aborted`. Use `constructEventAsync` with `Stripe.createSubtleCryptoProvider()` on `await c.req.text()`. Take only the customer ID from the event. Match the exact path and method when skipping the origin check, and skip the session lookup too. The fake client's retries slow down failure tests, so let `stripeFor` accept a retry count.
 
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Commit** as `feat: update Premium from Stripe webhooks`.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Commit** as `feat: update Premium from Stripe webhooks`.
 
 ---
 
