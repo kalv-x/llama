@@ -30,11 +30,14 @@ const hasSecrets = (env: Env) => Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_WEB
 /** Any key that isn't plainly a sandbox one counts, so that a typo such as a space in front can't get past what is checked for live keys. */
 const isLive = ({ STRIPE_SECRET_KEY: key }: Env) => Boolean(key) && !/^(sk|rk)_test_/.test(key!);
 
+/** For the log, because a sandbox key with a typo is treated as live. */
+const SANDBOX_HINT = "A sandbox key must start with sk_test_ or rk_test_, with nothing before it.";
+
 /** Why the Stripe key mustn't be used here at all, even for members. Null if it may. */
 function unsafeKey(env: Env): string | null {
   if (!isLive(env)) return null;
-  if (env.SHOW_CODES === "true") return "A live Stripe key can't be used while SHOW_CODES is \"true\": anyone can sign in as anyone.";
-  if (isDev(env)) return "A live Stripe key can't be used on your own computer. Use a sandbox key, which starts with sk_test_ or rk_test_.";
+  if (env.SHOW_CODES === "true") return `A live Stripe key can't be used while SHOW_CODES is "true": anyone can sign in as anyone. ${SANDBOX_HINT}`;
+  if (isDev(env)) return `A live Stripe key can't be used on your own computer. ${SANDBOX_HINT}`;
   return null;
 }
 
@@ -58,7 +61,7 @@ export function salesProblem(env: Env): string | null {
   const badKey = badPublishableKey(env);
   if (badKey) return badKey;
   const unfinished = isLive(env) ? legalProblem() : null;
-  if (unfinished) return `A live Stripe key can't be used until the pages in src/legal.ts are final: ${unfinished}.`;
+  if (unfinished) return `A live Stripe key can't be used until the pages in src/legal.ts are final: ${unfinished}. ${SANDBOX_HINT}`;
   if (!env.SITE_URL && !isDev(env)) return "SITE_URL isn't set, so emails couldn't link back to the site.";
   return null;
 }

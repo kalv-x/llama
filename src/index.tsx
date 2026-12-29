@@ -432,7 +432,7 @@ app.post("/new", async (c) => {
 
   const claim = await claimPlan(c.env, user.id, await hasPremium(c.env, user));
   if (claim === "monthly") return c.redirect("/premium?feature=plans", 303);
-  if (claim === "daily") return newTripPage(c, input, "That's all the AI plans for today. Try again tomorrow, or start with a blank trip.", 429);
+  if (claim === "daily") return newTripPage(c, input, "We can't make another AI plan for you right now. Try again in a few hours, or start with a blank trip.", 429);
 
   const result = await makePlan(c.env, input.to, input.start, input.end);
   if (!result.ok) {
