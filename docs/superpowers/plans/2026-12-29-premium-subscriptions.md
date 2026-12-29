@@ -420,7 +420,7 @@ it("asks Stripe for exactly what the page showed", async () => {
 - Consumes: everything above
 - Produces: `premiumState(billing: Billing | null): { kind: "offer"; trial: boolean } | { kind: "trial" | "active" | "ending" | "switching" | "failed" }`; `Site` gains `selling: boolean`
 
-- [ ] **Step 1: Write the failing tests.** One per row of the table in "What people see", checking its quoted text, button and forms with local dates. Fix the date with `vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 29) })`. Then:
+- [x] **Step 1: Write the failing tests.** One per row of the table in "What people see", checking its quoted text, button and forms with local dates. Fix the date with `vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 29) })`. Then:
   - `premiumState` checks `failed` first (`past_due`, `unpaid`, `paused`), then `ending` (any `cancelAt`, including during a trial), `switching`, `trial`, `active`. Anything else is an offer, with the trial only if `trialUsedAt` is null.
   - Only `failed` shows **Cancel Premium**.
   - A subscriber paying an old price (`amount: 4900`) sees A$49, not A$59.
@@ -435,11 +435,11 @@ it("asks Stripe for exactly what the page showed", async () => {
   - Signed-in people see a "Premium" link in the header when sales are on.
   - **Sales off:** `/premium` and `/pricing` still say "coming soon", there's no header link, and the checkout, welcome and manage routes return 404.
 
-- [ ] **Step 2: Run** `npm test -- premium-page`. Expected: FAIL.
-- [ ] **Step 3: Implement.** The country form is `method="get"` with a select and a "Change" button. `/pricing` uses the visitor's country, or Australia where Premium isn't sold. The home page drops "It's coming soon." when sales are on. Keep every feature on the lists, as decided.
-- [ ] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
-- [ ] **Step 5: Look at it.** With `npm run dev`, check `/premium` and `/pricing` at phone and desktop widths, with JavaScript off, and using only the keyboard.
-- [ ] **Step 6: Commit** as `feat: show, sell and manage Premium on the site`.
+- [x] **Step 2: Run** `npm test -- premium-page`. Expected: FAIL.
+- [x] **Step 3: Implement.** The country form is `method="get"` with a select and a "Change" button. `/pricing` uses the visitor's country, or Australia where Premium isn't sold. The home page drops "It's coming soon." when sales are on. Keep every feature on the lists, as decided.
+- [x] **Step 4: Run** `npm test && npm run check`. Expected: PASS.
+- [x] **Step 5: Look at it.** With `npm run dev`, check `/premium` and `/pricing` at phone and desktop widths, with JavaScript off, and using only the keyboard.
+- [x] **Step 6: Commit** as `feat: show, sell and manage Premium on the site`.
 
 ---
 
