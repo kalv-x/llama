@@ -1,5 +1,5 @@
 import { onTestFinished, vi } from "vitest";
-import { COUNTRIES, type Currency, LOOKUP_KEYS, type PlanName } from "../src/config";
+import { COUNTRIES, type Currency, LOOKUP_KEYS, type PlanName, TRIAL_DAYS } from "../src/config";
 
 // A small in-memory Stripe (and Resend), reached the same way the real ones are: through fetch.
 
@@ -91,12 +91,15 @@ export function fakeStripe(): FakeStripe {
       const price = fake.prices.find((p) => p.lookup_key === LOOKUP_KEYS[plan])!;
       const created = rest.created ?? now();
       const id = rest.id ?? newId("sub");
+      const trialEnd = status === "trialing" ? periodEnd ?? created + TRIAL_DAYS * 86_400 : null;
       const subscription: Obj = {
         id, object: "subscription", customer, status, currency, created, metadata: {},
-        cancel_at: null, cancel_at_period_end: false, schedule: null,
+        cancel_at: null, cancel_at_period_end: false, schedule: null, billing_mode: { type: "flexible" },
+        trial_start: trialEnd && created, trial_end: trialEnd,
         items: { object: "list", has_more: false, data: [{
           id: `si_${id}`, object: "subscription_item", quantity: 1,
-          current_period_end: periodEnd ?? created + (plan === "monthly" ? 30 : 365) * 86_400,
+          // During a trial, the period is the trial.
+          current_period_end: trialEnd ?? periodEnd ?? created + (plan === "monthly" ? 30 : 365) * 86_400,
           price: withoutOptions(price),
         }] },
         ...rest,

@@ -1,0 +1,172 @@
+import type Stripe from "stripe";
+import type { User } from "./auth";
+import type { CountryCode, Env, PlanName } from "./config";
+import { stripeFor } from "./stripe";
+
+/** A person's row in the billing table. Times are in milliseconds and amounts in cents. */
+export type Billing = {
+  userId: string;
+  stripeCustomerId: string;
+  stripeSubscriptionId: string | null;
+  status: string | null;
+  plan: PlanName | null;
+  amount: number | null;
+  currency: string | null;
+  currentPeriodEnd: number | null;
+  cancelAt: number | null;
+  /** A plan switch waiting to happen, if any. */
+  nextPlan: PlanName | null;
+  nextAmount: number | null;
+  nextChangeAt: number | null;
+  country: CountryCode;
+  startedEmailFor: string | null;
+  trialEmailFor: string | null;
+  renewalEmailFor: string | null;
+  trialUsedAt: number | null;
+  updatedAt: number;
+};
+
+const COLUMNS = `user_id AS userId, stripe_customer_id AS stripeCustomerId, stripe_subscription_id AS stripeSubscriptionId,
+  status, plan, amount, currency, current_period_end AS currentPeriodEnd, cancel_at AS cancelAt,
+  next_plan AS nextPlan, next_amount AS nextAmount, next_change_at AS nextChangeAt, country,
+  started_email_for AS startedEmailFor, trial_email_for AS trialEmailFor, renewal_email_for AS renewalEmailFor,
+  trial_used_at AS trialUsedAt, updated_at AS updatedAt`;
+
+export const getBilling = (env: Env, userId: string): Promise<Billing | null> =>
+  env.DB.prepare(`SELECT ${COLUMNS} FROM billing WHERE user_id = ?`).bind(userId).first<Billing>();
+
+const byCustomer = (env: Env, customerId: string): Promise<Billing | null> =>
+  env.DB.prepare(`SELECT ${COLUMNS} FROM billing WHERE stripe_customer_id = ?`).bind(customerId).first<Billing>();
+
+/** Whether the subscription still exists, so the person must not be sold another. */
+export const isLive = (status: string | null): boolean =>
+  status !== null && ["trialing", "active", "past_due", "unpaid", "paused"].includes(status);
+
+/** Whether the person has Premium. While a payment is being retried (past_due), they keep it. */
+export const givesPremium = (status: string | null): boolean =>
+  status !== null && ["trialing", "active", "past_due"].includes(status);
+
+/** The person's customer in Stripe, made the first time. Also saves the country they chose. */
+export async function ensureCustomer(env: Env, user: User, country: CountryCode): Promise<string> {
+  const stored = await env.DB.prepare("UPDATE billing SET country = ? WHERE user_id = ? RETURNING stripe_customer_id AS id")
+    .bind(country, user.id).first<{ id: string }>();
+  if (stored) return stored.id;
+
+  // With this key, Stripe gives the same customer to two clicks at once, or if saving it below fails. It refuses
+  // the key if anything else sent has changed, so the country isn't sent.
+  const customer = await stripeFor(env).customers.create(
+    { email: user.email, metadata: { user_id: user.id } },
+    { idempotencyKey: `llama-customer-${user.id}` },
+  );
+  // If another request stored one first, that one is kept and returned.
+  const saved = await env.DB.prepare(
+    `INSERT INTO billing (user_id, stripe_customer_id, country) VALUES (?, ?, ?)
+     ON CONFLICT (user_id) DO UPDATE SET country = excluded.country RETURNING stripe_customer_id AS id`,
+  ).bind(user.id, customer.id, country).first<{ id: string }>();
+  return saved!.id;
+}
+
+/** `startedAt` is when the subscription was created. */
+export type Synced = { billing: Billing; startedAt: number | null };
+
+/**
+ * Saves what Stripe says now about a customer's subscription, and returns what is saved.
+ * Null means the customer isn't in our database. Throws if Stripe can't answer.
+ */
+export async function syncCustomer(env: Env, customerId: string): Promise<Synced | null> {
+  // Noted before asking Stripe, so that of two overlapping syncs, the one that began last is the one kept.
+  const began = Date.now();
+  const stored = await byCustomer(env, customerId);
+  if (!stored) return null;
+
+  const stripe = stripeFor(env);
+  const { data: subscriptions } = await stripe.subscriptions.list({
+    customer: customerId, status: "all", limit: 100, expand: ["data.schedule"],
+  });
+  const chosen = choose(subscriptions, stored);
+  const now = chosen ? await describe(stripe, chosen) : null;
+  const trials = subscriptions.flatMap((s) => s.trial_start ?? []);
+
+  const saved = await env.DB.prepare(
+    `UPDATE billing SET stripe_subscription_id = ?, status = ?, plan = ?, amount = ?, currency = ?,
+       current_period_end = ?, cancel_at = ?, next_plan = ?, next_amount = ?, next_change_at = ?,
+       trial_used_at = COALESCE(trial_used_at, ?), updated_at = ?
+     WHERE stripe_customer_id = ? AND updated_at <= ? RETURNING ${COLUMNS}`,
+  ).bind(
+    chosen?.id ?? null, chosen?.status ?? null, now?.plan ?? null, now?.amount ?? null, chosen?.currency ?? null,
+    now?.currentPeriodEnd ?? null, now?.cancelAt ?? null,
+    now?.next?.plan ?? null, now?.next?.amount ?? null, now?.next?.at ?? null,
+    trials.length ? ms(Math.min(...trials)) : null, began, customerId, began,
+  ).first<Billing>();
+
+  // Nothing is saved if a sync that began later got there first. Its answer is the newer one.
+  const billing = saved ?? await byCustomer(env, customerId);
+  if (!billing) return null;
+  const current = subscriptions.find((s) => s.id === billing.stripeSubscriptionId);
+  return { billing, startedAt: current ? ms(current.created) : null };
+}
+
+/** Stripe's times are in seconds. */
+const ms = (seconds: number) => seconds * 1000;
+
+const idOf = (value: string | { id: string }) => (typeof value === "string" ? value : value.id);
+
+/** The subscription to go by: the stored one while it's live, else the newest live one, else the newest. */
+function choose(subscriptions: Stripe.Subscription[], stored: Billing): Stripe.Subscription | undefined {
+  const newestFirst = subscriptions
+    // Its first payment never went through, so it never began.
+    .filter((s) => s.status !== "incomplete_expired")
+    .sort((a, b) => b.created - a.created || (a.id < b.id ? 1 : -1));
+  const live = newestFirst.filter((s) => isLive(s.status));
+  if (live.length > 1) {
+    console.error(`Customer ${stored.stripeCustomerId} has ${live.length} live subscriptions and may be paying twice:`,
+      live.map((s) => s.id).join(", "));
+  }
+  return live.find((s) => s.id === stored.stripeSubscriptionId) ?? live[0] ?? newestFirst[0];
+}
+
+/** The plan, price and dates of a subscription. */
+async function describe(stripe: Stripe, subscription: Stripe.Subscription) {
+  const item = subscription.items.data[0];
+  const priceId = idOf(item.price);
+  const change = nextChange(subscription, priceId);
+  const [price, nextPrice] = await Promise.all([
+    readPrice(stripe, priceId, subscription),
+    change && readPrice(stripe, change.priceId, subscription),
+  ]);
+  // Stripe has two ways to say that it ends with the period.
+  const cancelAt = subscription.cancel_at ?? (subscription.cancel_at_period_end ? item.current_period_end : null);
+  return {
+    ...price,
+    currentPeriodEnd: ms(item.current_period_end),
+    cancelAt: cancelAt === null ? null : ms(cancelAt),
+    next: change && nextPrice && { ...nextPrice, at: ms(change.start) },
+  };
+}
+
+/** The first later phase of the subscription's schedule that changes its price. */
+function nextChange(subscription: Stripe.Subscription, priceId: string): { priceId: string; start: number } | null {
+  const { schedule } = subscription;
+  // The list was asked to expand schedules, so this is never only an ID. One that isn't running has no current phase.
+  if (!schedule || typeof schedule === "string" || !schedule.current_phase) return null;
+  const { end_date: end } = schedule.current_phase;
+  return schedule.phases
+    .filter((phase) => phase.start_date >= end && phase.items.length > 0)
+    .map((phase) => ({ priceId: idOf(phase.items[0].price), start: phase.start_date }))
+    .sort((a, b) => a.start - b.start)
+    .find((phase) => phase.priceId !== priceId) ?? null;
+}
+
+/** What a price means for this subscription. Its own currency has to be asked for: a price shows only its default one. */
+async function readPrice(
+  stripe: Stripe, id: string, { id: subscriptionId, currency }: Stripe.Subscription,
+): Promise<{ plan: PlanName | null; amount: number | null }> {
+  const price = await stripe.prices.retrieve(id, { expand: ["currency_options"] });
+  // Not from the lookup key, which moves to the new price when a price is replaced.
+  const interval = price.recurring?.interval;
+  const plan = interval === "month" ? "monthly" : interval === "year" ? "yearly" : null;
+  const amount = price.currency_options?.[currency]?.unit_amount ?? null;
+  if (!plan) console.error(`Price ${id} of subscription ${subscriptionId} has an unknown billing interval: ${interval}`);
+  if (amount === null) console.error(`Price ${id} of subscription ${subscriptionId} has no amount in ${currency}`);
+  return { plan, amount };
+}

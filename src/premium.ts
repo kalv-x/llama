@@ -1,9 +1,10 @@
 import type { User } from "./auth";
+import { getBilling, givesPremium } from "./billing";
 import type { Env } from "./config";
 
-/** Whether this person has Premium. Nobody can buy it yet, so the answer is always no. */
-export async function hasPremium(_env: Env, _user: User): Promise<boolean> {
-  return false;
+/** Whether this person has Premium, going by what Stripe last said about their subscription. */
+export async function hasPremium(env: Env, user: User): Promise<boolean> {
+  return givesPremium((await getBilling(env, user.id))?.status ?? null);
 }
 
 /** The Premium features a free user can run into, and what each one does. */
