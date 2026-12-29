@@ -15,7 +15,7 @@ You don't need to do all of this now. Find where you are in the table, and stop 
 
 ## Before you type any command
 
-**Commands go in Terminal.** To open it, press Command and Space, type `Terminal`, then press Return. Each grey box here holds one command. Paste it, press Return, and wait for it to finish before the next one.
+**Commands go in Terminal.** To open it, press Command and Space, type `Terminal`, then press Return. Paste one command at a time, press Return, and wait for it to finish before the next one.
 
 **Terminal has to be in Llama's folder.** Each part starts with this command, which takes you there. Every new Terminal window needs it too:
 
@@ -361,6 +361,13 @@ It updates the database first, then the site. If it asks about `migration(s)`, a
 
 **It publishes everything in the folder,** including changes that aren't finished yet.
 
+**If you've changed a setting in the Cloudflare dashboard,** such as closing sales, the next publish warns that your settings differ from the ones **set via the Cloudflare Dashboard**, and asks `Would you like to continue?` Your files replace what's in the dashboard. Look only at the lines that start with `-`. Those are the dashboard's settings that will be replaced:
+
+- **None, or only ones you mean to replace:** answer `y`.
+- **Anything else:** answer `n`. If it then offers to update your local file, answer `n` again, and get help.
+
+Ignore the lines that start with `+`. A few are always there, such as `assets`, `database_name` and `migrations_dir`.
+
 ### Use your own address (optional)
 
 This changes the address from `workers.dev` to your own. Do it before part 5, because Stripe has to know the address. Your domain has to be on Cloudflare, which means bought there or moved there.
@@ -678,9 +685,7 @@ This stops new people buying. Members keep Premium, and everything on their Acco
 
 1. In `wrangler.jsonc`, change `PREMIUM_SALES` to `"open"` and save.
 2. [Publish it](#publish-a-change).
-3. It may warn that your settings differ from the ones **set via the Cloudflare Dashboard**. That's the change you made there. Check that the only setting it shows is `PREMIUM_SALES`, going from `closed` to `open`, then answer `y` to `Would you like to continue?`
-
-   If it shows anything else, answer `n`. If it then offers to update your local file, answer `n` again, and get help.
+3. It will probably warn that your settings differ from the ones in the dashboard. The only line that starts with `-` should be `PREMIUM_SALES: "closed"`. Answer `y`. [Publish a change](#publish-a-change) says what to do if you see another.
 4. Open your Premium page while signed out, and check that the prices are back.
 
 ### Good to know

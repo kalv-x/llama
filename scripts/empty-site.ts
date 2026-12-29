@@ -41,7 +41,7 @@ export async function emptySite({ query, ask, log }: {
   try {
     before = readCount(await query(COUNT));
   } catch (error) {
-    log(`The live site's database couldn't be read, so it isn't known whether this is safe.\n${reason(error)}\nNothing was deleted.`);
+    log(`The live site's database couldn't be read, so it isn't known whether this is safe.\n${reason(error)}\nNothing was deleted. If you aren't signed in to Cloudflare, run npx wrangler login, then try again.`);
     return false;
   }
   if (before.customers > 0) {
