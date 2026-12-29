@@ -8,7 +8,7 @@ import { askTogether, errorForLog, findPrice, RETRIES, stripeFor } from "./strip
 /**
  * - subscribed: they already have a subscription.
  * - changed: the page they came from showed a price or free trial that no longer applies.
- * - checking: another payment page couldn't be closed, or was just paid but shows no subscription yet.
+ * - checking: another payment page couldn't be closed, or was paid but its subscription hasn't started yet.
  * - failed: anything else.
  */
 type Started = { url: string } | { clientSecret: string } | { problem: "subscribed" | "changed" | "checking" | "failed" };
@@ -122,7 +122,7 @@ export async function startCheckout(
       // If they couldn't be looked up, that has been logged.
       if (after) {
         console.error(`Customer ${id} has completed ${stillUnmatched.map((s) => s.id).join(", ")}, but Stripe shows no subscription `
-          + "that has started from it, so they can't buy until it does");
+          + "that has started from it. They can't buy until it starts, or Stripe gives up on it");
       }
       if (kept) await expireAll(stripe, [kept]);
       return { problem: "checking" };
@@ -149,8 +149,8 @@ export async function startCheckout(
   } catch (error) {
     console.error(`Checkout failed for ${customer ? `customer ${customer}` : "someone with no customer yet"}:`, errorForLog(error));
     // Whether they have paid couldn't be checked, so it mustn't stay open. If another click has given it to them, they have
-    // to open the form again. This can fail too, if Stripe can't be reached. Then only a click that has already found this
-    // page could have given it out, and the next click closes it.
+    // to open the form again. This can fail too, if Stripe can't be reached. Then only another
+    // click still in progress could give it out, after its own checks, and the next click closes it.
     if (made) await expireAll(stripe, [made]);
     return { problem: "failed" };
   }
