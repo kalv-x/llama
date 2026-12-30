@@ -68,7 +68,7 @@ const DemoNotice = ({ site }: { site: Site }) => (
   <p class="test-site">
     <strong>This is a demo.</strong>
     {site.testSite && " Anyone can sign in as anyone here, so use a made-up email and don't save anything private."}
-    {site.members && <> No real money moves. To try paying, use the test card <span class="card-number">{TEST_CARD}</span>, never a real one.</>}
+    {site.members && <> No real money moves. To try paying, use the test card <span class="card-number">{TEST_CARD}</span>.</>}
   </p>
 );
 

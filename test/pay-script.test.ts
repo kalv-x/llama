@@ -533,13 +533,6 @@ describe("Link, Apple Pay and Google Pay", () => {
     expect(stripe.express[0].place).toBe(page.parts.express);
   });
 
-  it("leave out Apple Pay and Google Pay on the demo", async () => {
-    await load();
-    page.popup.dataset.payNoWallets = "";
-    await openForm();
-    expect(stripe.express[0].options.paymentMethods).toMatchObject({ link: "auto", applePay: "never", googlePay: "never" });
-  });
-
   it.each([
     [{ link: true, applePay: false, googlePay: false }, true], [{ link: false, applePay: true }, true],
     [{ link: false, applePay: false, googlePay: false }, false], [undefined, false],

@@ -29,6 +29,8 @@ export type FakeStripe = {
   setupIntents: Obj[];
   testClocks: Obj[];
   webhookEndpoints: Obj[];
+  /** The addresses that may show Apple Pay, Google Pay and Link. */
+  paymentMethodDomains: Obj[];
   /** How many times a test clock says that it's still moving, each time it's moved, before it's ready. */
   clockPolls: number;
   /** Whether a list of sessions includes the secret that opens each one in a page. */
@@ -126,7 +128,7 @@ export function fakeStripe(): FakeStripe {
 
   const fake: FakeStripe = {
     calls: [], emails: [], emailProblem: "validation_error", customers: [], sessions: [], subscriptions: [], schedules: [], invoices: [],
-    paymentMethods: [], setupIntents: [], testClocks: [], webhookEndpoints: [], clockPolls: 0, listsSecrets: true, cardProblem: null, ...catalogue(),
+    paymentMethods: [], setupIntents: [], testClocks: [], webhookEndpoints: [], paymentMethodDomains: [], clockPolls: 0, listsSecrets: true, cardProblem: null, ...catalogue(),
     addSubscription({ customer, plan = "yearly", currency = "aud", status = "active", periodEnd, ...rest }) {
       const price = fake.prices.find((p) => p.lookup_key === LOOKUP_KEYS[plan])!;
       const created = rest.created ?? now();
@@ -483,6 +485,16 @@ export function fakeStripe(): FakeStripe {
       fake.webhookEndpoints = fake.webhookEndpoints.filter((o) => o.id !== id);
       return { id, object: "webhook_endpoint", deleted: true };
     }
+    if (route === "GET payment_method_domains") {
+      return listOf(fake.paymentMethodDomains.filter((o) => !p.domain_name || o.domain_name === p.domain_name), path, p.limit);
+    }
+    if (route === "POST payment_method_domains") {
+      return add(fake.paymentMethodDomains, { id: newId("pmd"), object: "payment_method_domain", domain_name: p.domain_name, enabled: true });
+    }
+    if ((match = route.match(/^POST payment_method_domains\/([^/]+)$/))) {
+      return Object.assign(byId(fake.paymentMethodDomains, match[1], "payment method domain"), { enabled: p.enabled === "true" });
+    }
+
     if (route === "POST checkout/sessions") {
       const id = newId("cs_test"), uiMode = p.ui_mode ?? "hosted_page", hosted = uiMode === "hosted_page";
       if (!["hosted_page", "embedded_page", "form", "elements"].includes(uiMode)) refuse(`Invalid ui_mode: ${uiMode}`);

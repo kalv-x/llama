@@ -191,13 +191,12 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, b
   problem: string; children?: Child;
   /** Whether this is to buy something, which has terms and can be paid with a saved card. If not, it adds a card. */
   buying?: boolean;
-  /** Says which card to use, because this covers the notice at the top of the demo, and leaves out Apple Pay and Google Pay. */
+  /** Whether to say what to pay with, because this covers the notice at the top of the demo. */
   demo: boolean;
 }) => (
   <div
     class="pay" data-pay-popup data-key={stripeKey} hidden
     data-pay-expired="This form has expired. Close it and start again."
-    data-pay-no-wallets={demo ? "" : undefined}
     // Stripe only takes the answer about saving a card itself when someone buys. Otherwise it's sent to Llama first.
     data-pay-agree={buying ? undefined : "/account/card/agree"}
     data-pay-unsure={buying ? undefined : "We couldn't check if your choice about saving this card went through. Try again, or close this and start over."}
@@ -210,7 +209,7 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, b
         <button type="button" class="link" data-pay-close>Close</button>
       </div>
       {children}
-      {demo && <p>This is a demo. Use card <strong class="card-number">{TEST_CARD}</strong> with any future expiry date and any 3-digit code, never a real card.</p>}
+      {demo && <p>This is a demo. Use card <strong class="card-number">{TEST_CARD}</strong> with any future expiry date and any 3-digit code. Apple Pay and Google Pay won't charge you, but may share your real name and address.</p>}
       <p class="unseen" role="status" data-pay-loading>Loading</p>
       <p class="unseen" role="status" data-pay-status></p>
       {buying && <CardChoice />}

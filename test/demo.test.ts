@@ -45,9 +45,6 @@ describe("the demo", () => {
     expect(popupOf(await text("/premium", { ...from, env: DEMO }))).toContain(CARD);
     expect(popupOf(await text("/premium", from))).toContain("data-pay-card");
     expect(await text("/premium", from)).not.toContain(CARD);
-    // Those would use a visitor's real card.
-    expect(await text("/premium", { ...from, env: DEMO })).toContain("data-pay-no-wallets");
-    expect(await text("/premium", from)).not.toContain("data-pay-no-wallets");
   });
 
   it("repeats it where a member adds a card, too", async () => {
@@ -56,7 +53,8 @@ describe("the demo", () => {
     await subscribe(stripe, user);
     const account = await text("/account", { cookie, env: DEMO });
     expect(popupOf(account)).toContain(CARD);
-    expect(account).toContain("data-pay-no-wallets");
+    // They fill in details from the visitor's own phone or browser.
+    expect(popupOf(account)).toContain("may share your real name and address");
     expect(await text("/account", { cookie })).not.toContain(CARD);
   });
 
@@ -157,15 +155,16 @@ describe("connecting the demo to Stripe", () => {
       STRIPE_SECRET_KEY: "sk_test_HUSH", STRIPE_PUBLISHABLE_KEY: "pk_test_x",
       STRIPE_WEBHOOK_SECRET: `whsec_of_${stripe.webhookEndpoints[0].id}`, SITE_URL: ADDRESS,
     }]);
-    // Apple Pay and Google Pay would use a visitor's real card.
-    expect(stripe.calls.filter(({ path }) => path.includes("domains"))).toEqual([]);
+    expect(stripe.paymentMethodDomains).toMatchObject([{ domain_name: "llama-demo.mia.workers.dev", enabled: true }]);
     expect(lines.join()).not.toMatch(/HUSH|whsec/);
   });
 
   it("can be run again, leaving one webhook and nobody else's touched", async () => {
     stripe.webhookEndpoints.push({ id: "we_other", object: "webhook_endpoint", url: "https://other.example.com/stripe/webhook" });
     await connect();
+    stripe.paymentMethodDomains[0].enabled = false;
     await connect();
+    expect(stripe.paymentMethodDomains).toMatchObject([{ enabled: true }]);
     expect(hooks().map(({ url }) => url)).toEqual(["https://other.example.com/stripe/webhook", HOOK]);
     expect(given[1].STRIPE_WEBHOOK_SECRET).toBe(`whsec_of_${hooks()[1].id}`);
   });
@@ -185,12 +184,19 @@ describe("connecting the demo to Stripe", () => {
     expect(hooks()).toEqual(before);
   });
 
+  it("still finishes if Stripe doesn't accept the address for wallets", async () => {
+    stripe.fail("POST /v1/payment_method_domains", 400);
+    await connect();
+    expect(given).toHaveLength(1);
+    expect(lines.at(-1)).toContain("except Apple Pay, Google Pay and Link");
+  });
+
   it("says which webhook to delete by hand if Stripe won't", async () => {
     await connect();
     const [{ id }] = hooks();
     stripe.fail(/^DELETE .*webhook_endpoints/, 400);
     await connect();
-    expect(lines.at(-1)).toContain(id);
+    expect(lines.join()).toContain(id);
     expect(given).toHaveLength(2);
   });
 

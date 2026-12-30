@@ -306,15 +306,15 @@ You need the sandbox's secret and publishable keys from part 2 in `.dev.vars`.
    npm run demo:connect https://llama-demo.yourname.workers.dev
    ```
 
-   It copies your sandbox keys to Cloudflare without showing them, and tells Stripe where to send updates. It should end with `Done`. If it says the demo isn't there, wait a few minutes and run it again. Running it twice does no harm.
+   It copies your sandbox keys to Cloudflare without showing them, and tells Stripe where to send updates and which address may show Apple Pay and Google Pay. It should end with `Done`. If it says the demo isn't there, wait a few minutes and run it again. Running it twice does no harm.
 
 5. **Try it before you share it.** Open the address, sign in with the email it suggests, and start a trial with the card `4242 4242 4242 4242`. Then open Stripe's [Webhooks page](https://dashboard.stripe.com/webhooks), make sure you're in your sandbox, choose **Llama demo**, and check that its deliveries say **Delivered**.
 
-**What to tell people:** use a made-up email, and only the test card. Every page of the demo says so. If the Premium page asks where they live, they should choose Australia, New Zealand or Singapore, because it isn't sold elsewhere.
+**What to tell people:** use a made-up email, and the test card. Every page of the demo says so. If the Premium page asks where they live, they should choose Australia, New Zealand or Singapore, because it isn't sold elsewhere.
 
 - **Anyone can sign in as anyone,** because codes are shown on screen. No emails are sent.
 - **Trip plans are samples.** Real ones need an Anthropic key, and on an open demo strangers would be spending your money.
-- **Apple Pay and Google Pay aren't in the payment pop-up.** Even in a sandbox they use a visitor's real card. It isn't charged, but their real name and address could end up in Stripe. Stripe's own payment page might still offer them. People only see that page if the pop-up can't open, or to sort out a payment that failed. To be certain, turn both off on your sandbox's [Payment methods page](https://dashboard.stripe.com/settings/payment_methods) while the demo is up. Link still shows, and people shouldn't give it their real details either.
+- **Apple Pay and Google Pay are on.** They won't charge anyone here, but they fill in details from the visitor's own phone or browser, so a real name and address could be saved in your sandbox. The payment pop-up says so. If you ever share the demo widely, turn both off on your sandbox's [Payment methods page](https://dashboard.stripe.com/settings/payment_methods).
 - **Take it down before you open the real site,** or move to Cloudflare's paid plan. Both sites would share the free plan's daily limits, so a busy demo could stop the real one.
 - **It shares your sandbox,** so its pretend customers appear beside your own. Each copy of Llama ignores the other's, and mentions them in its log.
 
@@ -334,7 +334,7 @@ npx wrangler delete --config wrangler.demo.jsonc
 npx wrangler d1 delete llama-demo-db --config wrangler.demo.jsonc
 ```
 
-Then delete **Llama demo** on Stripe's [Webhooks page](https://dashboard.stripe.com/webhooks), in your sandbox, and the `database_id` line in `wrangler.demo.jsonc`. To put it up again, start from step 3.
+Then, in your sandbox, delete **Llama demo** on Stripe's [Webhooks page](https://dashboard.stripe.com/webhooks) and turn off its address on the [Payment method domains page](https://dashboard.stripe.com/settings/payment_method_domains). Last, delete the `database_id` line in `wrangler.demo.jsonc`. To put it up again, start from step 3.
 
 ### Put up the site itself
 

@@ -87,6 +87,6 @@ Choices the plan didn't settle, in the order they were made. Each says what it c
 | Decision | If it's wrong |
 |---|---|
 | The demo has its own settings file, address and database. A private rehearsal would be another copy, because people who signed in to the demo stay signed in | One more file to keep the same, which a test checks |
-| The demo's pop-up leaves out Apple Pay and Google Pay, because they'd use a visitor's real card and could pass on their name and address. Stripe's own page, which few people reach, may still offer them | They still need trying somewhere private before launch. To be certain, turn both off in the sandbox while the demo is up |
+| Apple Pay and Google Pay are on in the demo, because only one or two people will see it. You chose this | A visitor's real name and address could be saved in the sandbox. The pop-up warns them |
 | Trip plans on the demo are samples, so strangers can't spend your Anthropic money | The demo shows less of what Llama can do |
 | The demo uses the same sandbox and the same secret key as your computer, because a second set is more for you to set up | Replacing that key means running `npm run demo:connect` again |

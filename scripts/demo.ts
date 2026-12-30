@@ -23,10 +23,20 @@ export function demoKeyProblem({ secret, publishable }: Keys): string | null {
     : "STRIPE_PUBLISHABLE_KEY in .dev.vars is missing or isn't a sandbox key (pk_test_), so nothing was done.";
 }
 
-/**
- * Connects the demo to the Stripe sandbox. Safe to run again. The address isn't registered for Apple Pay and Google Pay,
- * and the pop-up leaves them out, because they'd use a visitor's real card and could give Stripe their real name and address.
- */
+/** Lets Apple Pay, Google Pay and Link show at the demo's address. Safe to run again. */
+export async function registerAddress(stripe: Stripe, address: string, log: (line: string) => void): Promise<void> {
+  try {
+    const domain_name = new URL(address).hostname;
+    const { data: [known] } = await stripe.paymentMethodDomains.list({ domain_name });
+    if (!known) await stripe.paymentMethodDomains.create({ domain_name });
+    else if (!known.enabled) await stripe.paymentMethodDomains.update(known.id, { enabled: true });
+    log("Stripe knows the address, which Apple Pay, Google Pay and Link need.");
+  } catch (error) {
+    log(`Everything works except Apple Pay, Google Pay and Link, because Stripe didn't accept the address: ${safeMessage(error)}`);
+  }
+}
+
+/** Connects the demo to the Stripe sandbox. Safe to run again. */
 export async function connectDemo({ stripe, address, keys, page, upload, log }: {
   stripe: Stripe; address: string; keys: { secret: string; publishable: string };
   /** Gives the demo's front page. */
@@ -65,4 +75,5 @@ export async function connectDemo({ stripe, address, keys, page, upload, log }: 
   }
   log("The demo has its Stripe keys, and Stripe sends it updates.");
   for (const id of earlier) await remove(id);
+  await registerAddress(stripe, address, log);
 }
