@@ -314,7 +314,7 @@ You need the sandbox's secret and publishable keys from part 2 in `.dev.vars`.
 
 - **Anyone can sign in as anyone,** because codes are shown on screen. No emails are sent.
 - **Trip plans are samples.** Real ones need an Anthropic key, and on an open demo strangers would be spending your money.
-- **Apple Pay and Google Pay are on.** They won't charge anyone here, but they fill in details from the visitor's own phone or browser, so a real name and address could be saved in your sandbox. The payment pop-up says so. If you ever share the demo widely, turn both off on your sandbox's [Payment methods page](https://dashboard.stripe.com/settings/payment_methods).
+- **Apple Pay and Google Pay are on.** They won't charge anyone here, but they fill in details from the visitor's own phone or browser, so a real name and address could be saved in your sandbox. The payment pop-up says so. In a browser that isn't Safari, Apple Pay shows a code to scan with an iPhone. If you ever share the demo widely, turn both off on your sandbox's [Payment methods page](https://dashboard.stripe.com/settings/payment_methods).
 - **Take it down before you open the real site,** or move to Cloudflare's paid plan. Both sites would share the free plan's daily limits, so a busy demo could stop the real one.
 - **It shares your sandbox,** so its pretend customers appear beside your own. Each copy of Llama ignores the other's, and mentions them in its log.
 

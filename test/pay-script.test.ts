@@ -528,7 +528,9 @@ describe("Link, Apple Pay and Google Pay", () => {
     await load();
     await openForm();
     expect(stripe.express[0].options).toEqual({
-      paymentMethods: { link: "auto", applePay: "auto", googlePay: "auto", amazonPay: "never", klarna: "never", paypal: "never" },
+      // "always" is what shows them in browsers such as Firefox, and Apple Pay in Chrome.
+      paymentMethods: { link: "auto", applePay: "always", googlePay: "always", amazonPay: "never", klarna: "never", paypal: "never" },
+      layout: { maxColumns: 1, overflow: "never" },
     });
     expect(stripe.express[0].place).toBe(page.parts.express);
   });

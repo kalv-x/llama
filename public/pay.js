@@ -303,7 +303,10 @@
     };
     try {
       const express = addPiece(attempt, checkout.createExpressCheckoutElement({
-        paymentMethods: { link: "auto", applePay: "auto", googlePay: "auto", amazonPay: "never", klarna: "never", paypal: "never" },
+        // With "auto", Stripe leaves out Google Pay in Safari and Firefox, and Apple Pay everywhere on a computer but in Safari.
+        paymentMethods: { link: "auto", applePay: "always", googlePay: "always", amazonPay: "never", klarna: "never", paypal: "never" },
+        // One below another. Otherwise all but the first row would be hidden behind "Show more".
+        layout: { maxColumns: 1, overflow: "never" },
       }));
       express.on("ready", ({ availablePaymentMethods: works }) => {
         if (!attempt.over) others.classList.toggle(WAITING, !Object.values(works ?? {}).some(Boolean));

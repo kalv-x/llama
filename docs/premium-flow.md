@@ -68,7 +68,7 @@ flowchart TD
 
 In code: `public/pay.js`. Stripe provides the card fields, and Llama provides the button and all the wording.
 
-- **Card comes first.** Link, Apple Pay and Google Pay are separate buttons below it, shown only where they work. Nobody's card is saved to Link unless they choose Link.
+- **Card comes first.** Link, Apple Pay and Google Pay are separate buttons below it, shown wherever they work, even for someone who hasn't set them up. Nobody's card is saved to Link unless they choose Link.
 - **Saved cards are listed first,** with the newest chosen, then "Use a new card". A saved card can be used before the card fields have loaded, or if they never do. Only choosing "Use a new card" then leads to Stripe's own page.
 - **A new card is only saved if they tick the box.** It's never ticked for them, and says nothing about Link, Apple Pay or Google Pay.
 - **It opens in about 2 seconds** when buying and 1.3 when adding a card (it was nearly 3, and 2.3). Llama starts as soon as someone reaches the button.
