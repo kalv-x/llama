@@ -45,6 +45,9 @@ describe("the demo", () => {
     expect(popupOf(await text("/premium", { ...from, env: DEMO }))).toContain(CARD);
     expect(popupOf(await text("/premium", from))).toContain("data-pay-card");
     expect(await text("/premium", from)).not.toContain(CARD);
+    // Those would use a visitor's real card.
+    expect(await text("/premium", { ...from, env: DEMO })).toContain("data-pay-no-wallets");
+    expect(await text("/premium", from)).not.toContain("data-pay-no-wallets");
   });
 
   it("suggests a different made-up email to each visitor", async () => {

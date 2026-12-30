@@ -312,7 +312,7 @@ You need the sandbox keys from part 2 in `.dev.vars`, all three of them.
 
 - **Anyone can sign in as anyone,** because codes are shown on screen. No emails are sent.
 - **Trip plans are samples.** Real ones need an Anthropic key, and on an open demo strangers would be spending your money.
-- **Apple Pay and Google Pay are off.** Even in a sandbox they use a visitor's real card. It isn't charged, but their real name and address could end up in Stripe.
+- **Apple Pay and Google Pay are off.** Even in a sandbox they use a visitor's real card. It isn't charged, but their real name and address could end up in Stripe. Link still shows, and people shouldn't give it their real details either.
 - **It shares your sandbox,** so its pretend customers appear beside your own. Each copy of Llama ignores the other's, and mentions them in its log.
 
 **To publish a change to the demo,** run this. The real site stays as it is.

@@ -68,7 +68,7 @@ const DemoNotice = ({ site }: { site: Site }) => (
   <p class="test-site">
     <strong>This is a demo.</strong>
     {site.testSite && " Anyone can sign in as anyone here, so use a made-up email and don't save anything private."}
-    {site.members && ` No real money moves. To try paying, use the test card ${TEST_CARD}, never a real one.`}
+    {site.members && <> No real money moves. To try paying, use the test card <span class="card-number">{TEST_CARD}</span>, never a real one.</>}
   </p>
 );
 
@@ -292,8 +292,8 @@ export const LoginPage = ({ site, next, email = "", problem }: {
   <Layout site={site} title="Sign in | Llama">
     <div class="narrow">
       <h1>Sign in with your email</h1>
-      <p>{site.testSite
-        ? "Any email works on this test site. Change it to sign in as someone else."
+      <p>{site.demo && site.testSite ? "Keep this made-up email or invent another. To come back to your account later, sign in with the same one."
+        : site.testSite ? "Any email works on this test site. Change it to sign in as someone else."
         : "We'll send you a 6-digit code. If you're new, this creates your account."}</p>
       {problem && <Problem>{problem}</Problem>}
       <form class="stack" method="post" action="/login">

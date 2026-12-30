@@ -301,9 +301,11 @@
       others.classList.add(WAITING);
       console.error("Link and wallets can't be offered:", error);
     };
+    // The demo has none, because even with pretend money they use someone's real card and can give their name and address.
+    const wallet = popup.dataset.payNoWallets === undefined ? "auto" : "never";
     try {
       const express = addPiece(attempt, checkout.createExpressCheckoutElement({
-        paymentMethods: { link: "auto", applePay: "auto", googlePay: "auto", amazonPay: "never", klarna: "never", paypal: "never" },
+        paymentMethods: { link: "auto", applePay: wallet, googlePay: wallet, amazonPay: "never", klarna: "never", paypal: "never" },
       }));
       express.on("ready", ({ availablePaymentMethods: works }) => {
         if (!attempt.over) others.classList.toggle(WAITING, !Object.values(works ?? {}).some(Boolean));
