@@ -213,7 +213,7 @@ export const AccountPage = ({ site, user, billing, details, change, removed, sho
         // The total of the bills that the form sends, because those are all that may be charged.
         button={owed ? `Add this card and pay ${money(owed.amount, owed.currency)}` : "Add and use this card"}
         busy={owed ? "Paying…" : "Saving…"} or={owed ? `or pay ${money(owed.amount, owed.currency)} another way` : undefined}
-        problem="Something went wrong while saving your card, so try again, or close this and start over."
+        problem="Something went wrong while saving your card, so try again, or close this and start over." demo={site.demo}
       >
         {!details && <p>This only changes your card. It doesn't take a payment.</p>}
       </PayPopup>

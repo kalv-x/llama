@@ -1,5 +1,5 @@
 import Stripe from "stripe";
-import { type Currency, type Env, isDev, LOOKUP_KEYS, type PlanName, STRIPE_API_VERSION } from "./config";
+import { type Currency, type Env, isDemo, isDev, LOOKUP_KEYS, type PlanName, STRIPE_API_VERSION } from "./config";
 import { legalProblem } from "./legal";
 
 /** For when someone is waiting for the page, so Stripe gets one quick retry. */
@@ -54,6 +54,7 @@ function unsafeKey(env: Env): string | null {
   if (!isLive(env)) return null;
   if (env.SHOW_CODES === "true") return `A live Stripe key can't be used while SHOW_CODES is "true": anyone can sign in as anyone. ${SANDBOX_HINT}`;
   if (isDev(env)) return `A live Stripe key can't be used on your own computer. ${SANDBOX_HINT}`;
+  if (isDemo(env)) return `A live Stripe key can't be used on the demo, which tells people that no money is real. ${SANDBOX_HINT}`;
   return null;
 }
 
@@ -94,8 +95,8 @@ function salesClosed(env: Env): boolean {
 
 export const SANDBOX_ONLINE = "This site uses Stripe's sandbox keys, so a test card gives anyone's account Premium. Only use them on your own computer.";
 
-/** Whether to warn of that. An online site can work with sandbox keys, but nobody pays. */
-export const sandboxOnline = (env: Env): boolean => membersOn(env) && !isLive(env) && !isDev(env);
+/** Whether to warn of that. An online site can work with sandbox keys, but nobody pays. The demo is meant to be like that. */
+export const sandboxOnline = (env: Env): boolean => membersOn(env) && !isLive(env) && !isDev(env) && !isDemo(env);
 
 /** Whether memberships work: looking after them, and hearing from Stripe about them. */
 export const membersOn = (env: Env): boolean => hasSecrets(env) && unsafeKey(env) === null;

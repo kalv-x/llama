@@ -28,6 +28,7 @@ export type FakeStripe = {
   paymentMethods: Obj[];
   setupIntents: Obj[];
   testClocks: Obj[];
+  webhookEndpoints: Obj[];
   /** How many times a test clock says that it's still moving, each time it's moved, before it's ready. */
   clockPolls: number;
   /** Whether a list of sessions includes the secret that opens each one in a page. */
@@ -125,7 +126,7 @@ export function fakeStripe(): FakeStripe {
 
   const fake: FakeStripe = {
     calls: [], emails: [], emailProblem: "validation_error", customers: [], sessions: [], subscriptions: [], schedules: [], invoices: [],
-    paymentMethods: [], setupIntents: [], testClocks: [], clockPolls: 0, listsSecrets: true, cardProblem: null, ...catalogue(),
+    paymentMethods: [], setupIntents: [], testClocks: [], webhookEndpoints: [], clockPolls: 0, listsSecrets: true, cardProblem: null, ...catalogue(),
     addSubscription({ customer, plan = "yearly", currency = "aud", status = "active", periodEnd, ...rest }) {
       const price = fake.prices.find((p) => p.lookup_key === LOOKUP_KEYS[plan])!;
       const created = rest.created ?? now();
@@ -470,6 +471,18 @@ export function fakeStripe(): FakeStripe {
       });
     }
 
+    if (route === "GET webhook_endpoints") return listOf(fake.webhookEndpoints, path, p.limit);
+    if (route === "POST webhook_endpoints") {
+      const id = newId("we"), made = { id, object: "webhook_endpoint", url: p.url, api_version: p.api_version, enabled_events: Object.values(p.enabled_events) };
+      fake.webhookEndpoints.push(made);
+      // The only time Stripe shows it.
+      return { ...made, secret: `whsec_of_${id}` };
+    }
+    if ((match = route.match(/^DELETE webhook_endpoints\/([^/]+)$/))) {
+      const { id } = byId(fake.webhookEndpoints, match[1], "webhook endpoint");
+      fake.webhookEndpoints = fake.webhookEndpoints.filter((o) => o.id !== id);
+      return { id, object: "webhook_endpoint", deleted: true };
+    }
     if (route === "POST checkout/sessions") {
       const id = newId("cs_test"), uiMode = p.ui_mode ?? "hosted_page", hosted = uiMode === "hosted_page";
       if (!["hosted_page", "embedded_page", "form", "elements"].includes(uiMode)) refuse(`Invalid ui_mode: ${uiMode}`);

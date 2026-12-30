@@ -4,6 +4,7 @@ export type Env = {
   EMAIL_FROM: string;
   SHOW_CODES?: string;
   DEV_MODE?: string; // set by `npm run dev`, never on the live site
+  DEMO?: string; // "true" only in wrangler.demo.jsonc: a site online where all the money is pretend
   ANTHROPIC_API_KEY?: string;
   RESEND_API_KEY?: string;
   ANTHROPIC_BASE_URL?: string; // only for testing against a stand-in
@@ -43,6 +44,24 @@ export const TRIAL_DAYS = 7;
 /** The version the stripe package is built for. The webhook must use the same one. */
 export const STRIPE_API_VERSION = "2026-12-16.endive";
 
+/** What the webhook in Stripe must send. */
+export const WEBHOOK_EVENTS: string[] = [
+  "checkout.session.completed",
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+  "customer.subscription.paused",
+  "customer.subscription.resumed",
+  "invoice.paid",
+  "invoice.payment_failed",
+  "subscription_schedule.created",
+  "subscription_schedule.updated",
+  "subscription_schedule.released",
+  "subscription_schedule.canceled",
+  "subscription_schedule.completed",
+  "subscription_schedule.aborted",
+];
+
 /** How the site finds each price in Stripe, so no price IDs are written down here. */
 export const LOOKUP_KEYS: Record<PlanName, string> = { monthly: "premium_monthly", yearly: "premium_yearly" };
 
@@ -63,4 +82,6 @@ export const COUNTRIES: Record<CountryCode, {
 };
 
 export const isDev = (env: Env) => env.DEV_MODE === "true";
+/** An online copy for showing people around, with Stripe's sandbox and a database of its own. */
+export const isDemo = (env: Env) => env.DEMO === "true";
 export const showsCodes = (env: Env) => env.SHOW_CODES === "true" || (isDev(env) && !env.RESEND_API_KEY);

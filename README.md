@@ -39,6 +39,7 @@ Answer yes if it asks to update the local database, then open http://localhost:8
 | `npm test` and `npm run check` | Run the tests, and check the types |
 | `npm run deploy:first` | Puts Llama online for the very first time |
 | `npm run deploy` | Publishes changes after that |
+| `npm run demo:first`, `demo:connect` and `demo:deploy` | Put up a separate demo with pretend payments: see the [setup guide](docs/setup-guide.md#show-someone-a-demo) |
 
 ## How it's organised
 
@@ -55,7 +56,7 @@ Answer yes if it asks to update the local database, then open http://localhost:8
 - `src/emails.ts`: the emails, and the job that sends them. `src/dev-emails.tsx` shows them all on your own computer
 - `src/legal.ts`: the terms, privacy policy and refund policy
 - `migrations/`: the database tables
-- `scripts/`: set up Stripe's product and prices, or empty a test site
-- `wrangler.jsonc`: settings for the live site
+- `scripts/`: set up Stripe's product and prices, connect the demo, or empty a test site
+- `wrangler.jsonc`: settings for the live site. `wrangler.demo.jsonc` has the demo's
 
 [How Premium works](docs/premium-flow.md) has diagrams of the whole journey.

@@ -416,7 +416,7 @@ Sandbox customers don't exist in live mode, so test records must never reach the
 - **Moving time forward:** Stripe's test clocks don't move Llama's own clock. Local development needs a way to put a test customer on a test clock, and to run the email job as if it were a chosen time. Neither may exist on the live site.
 - **Test clocks and Checkout:** a customer can only be put on a test clock when they are created, and Stripe's guide says test clocks don't run the Checkout page. **Check early** whether a test-clock customer can pay through Checkout. If not, create their subscription directly in Stripe for the tests that move time forward.
 - **The live site** only ever gets live keys and starts with an empty `billing` table.
-- **An online test site,** if wanted, needs its own Cloudflare environment, database and secrets. It isn't part of this work.
+- **The online demo** (`wrangler.demo.jsonc`, 30 December 2026) is a Worker of its own with its own database, connected to the sandbox. Codes are shown on screen, live keys are refused, and its address isn't registered for Apple Pay or Google Pay. A private rehearsal with real sign-in emails would be another copy, not this one with a setting changed: people who signed in while codes were on screen stay signed in. It isn't built.
 
 ## Releasing
 

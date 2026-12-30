@@ -1,28 +1,10 @@
 import Stripe from "stripe";
 import { type Billing, idOf, isLive, sayPaidTooLate } from "./billing";
 import { findSession } from "./checkout";
-import { COUNTRIES, type Env } from "./config";
+import { COUNTRIES, type Env, WEBHOOK_EVENTS } from "./config";
 import { syncAndWelcome } from "./emails";
 import { keepToTheirChoice, WITH_CARD } from "./saved-cards";
 import { errorForLog, membersOn, RETRIES, salesProblem, stripeFor } from "./stripe";
-
-/** What the webhook in Stripe must send. */
-export const WEBHOOK_EVENTS: string[] = [
-  "checkout.session.completed",
-  "customer.subscription.created",
-  "customer.subscription.updated",
-  "customer.subscription.deleted",
-  "customer.subscription.paused",
-  "customer.subscription.resumed",
-  "invoice.paid",
-  "invoice.payment_failed",
-  "subscription_schedule.created",
-  "subscription_schedule.updated",
-  "subscription_schedule.released",
-  "subscription_schedule.canceled",
-  "subscription_schedule.completed",
-  "subscription_schedule.aborted",
-];
 
 const reply = (status: 200 | 400 | 500 | 503, text: string) => new Response(text, { status });
 

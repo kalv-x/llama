@@ -11,7 +11,9 @@ import { type Feature, PREMIUM_FEATURES } from "./premium";
 import type { Trip } from "./trips";
 
 export type Site = {
-  user: User | null; testSite: boolean;
+  user: User | null; /** Whether sign-in codes are shown on screen. */ testSite: boolean;
+  /** Whether this is the online demo, where all the money is pretend. */
+  demo: boolean;
   /** Whether memberships work, so the site shows Premium and accounts. New sales may still be closed. */
   members: boolean;
   /** What the dark bar for testing offers. Null everywhere but on your own computer. */
@@ -59,6 +61,17 @@ const TestingBar = ({ signedIn, skipTime }: { signedIn: boolean; skipTime: numbe
   </form>
 );
 
+/** The card for pretend payments, from https://docs.stripe.com/testing */
+export const TEST_CARD = "4242 4242 4242 4242";
+
+const DemoNotice = ({ site }: { site: Site }) => (
+  <p class="test-site">
+    <strong>This is a demo.</strong>
+    {site.testSite && " Anyone can sign in as anyone here, so use a made-up email and don't save anything private."}
+    {site.members && ` No real money moves. To try paying, use the test card ${TEST_CARD}, never a real one.`}
+  </p>
+);
+
 export function Layout({ site, title, children, wide, popup }: {
   site: Site; title: string; children?: Child; wide?: boolean;
   /** Something to pay with, which public/pay.js opens over the page. */
@@ -80,7 +93,7 @@ export function Layout({ site, title, children, wide, popup }: {
       </head>
       <body>
         <a class="skip" href="#main">Skip to content</a>
-        {site.testSite && (
+        {site.demo ? <DemoNotice site={site} /> : site.testSite && (
           <p class="test-site">This is a test site. Anyone can sign in as anyone, so don't save anything private.</p>
         )}
         {site.testing && <TestingBar signedIn={site.user !== null} {...site.testing} />}

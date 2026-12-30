@@ -1,0 +1,27 @@
+{
+  // The demo: a separate copy of Llama online, to show people around. All the money is pretend. docs/setup-guide.md says
+  // how to use it. The real site's settings are in wrangler.jsonc, and nothing here changes that site.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "llama-demo",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public" },
+  "observability": { "enabled": true },
+
+  // The demo's own database, so that pretend customers never mix with real ones. The first publish creates it and fills in
+  // its ID here.
+  "d1_databases": [{ "binding": "DB", "database_name": "llama-demo-db", "migrations_dir": "migrations" }],
+
+  "triggers": { "crons": ["*/10 * * * *"] },
+
+  "vars": {
+    // Tells people it's a demo, refuses real Stripe keys, and gives sample trip plans when there's no Anthropic key.
+    "DEMO": "true",
+    // Shows sign-in codes on screen, so that visitors don't need email. Anyone can sign in as anyone.
+    "SHOW_CODES": "true",
+    "PLAN_MODEL": "claude-sonnet-5-6",
+    "EMAIL_FROM": "Llama <onboarding@resend.dev>",
+    "PREMIUM_SALES": "open"
+    // The address and the Stripe keys aren't here. `npm run demo:connect` gives them to Cloudflare.
+  }
+}

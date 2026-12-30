@@ -81,3 +81,12 @@ Choices the plan didn't settle, in the order they were made. Each says what it c
 | After a skip, repeating a declined switch in the same period needs another skip first. The guide says so | Confusing while testing |
 | The last four small fixes from the final review were made together with saved cards | None left |
 | A card that wasn't saved stays at Stripe after it's replaced, and the privacy page says so | They'd have to ask for it to be removed |
+
+## The online demo
+
+| Decision | If it's wrong |
+|---|---|
+| The demo has its own settings file, address and database. A private rehearsal would be another copy, because people who signed in to the demo stay signed in | One more file to keep the same, which a test checks |
+| Apple Pay and Google Pay are off on the demo, because they'd use a visitor's real card and could pass on their name and address | They still need trying somewhere private before launch |
+| Trip plans on the demo are samples, so strangers can't spend your Anthropic money | The demo shows less of what Llama can do |
+| The demo uses the same sandbox and the same secret key as your computer, because a second set is more for you to set up | Replacing that key means running `npm run demo:connect` again |

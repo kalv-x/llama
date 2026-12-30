@@ -4,11 +4,10 @@ import guide from "../docs/setup-guide.md?raw";
 import packageJson from "../package.json";
 import type { User } from "../src/auth";
 import { getBilling, syncCustomer } from "../src/billing";
-import { DAY, STRIPE_API_VERSION } from "../src/config";
+import { DAY, STRIPE_API_VERSION, WEBHOOK_EVENTS } from "../src/config";
 import * as shortcuts from "../src/dev";
 import { syncAndWelcome } from "../src/emails";
 import { stripeFor } from "../src/stripe";
-import { WEBHOOK_EVENTS } from "../src/webhook";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
 import {
   catchLogs, editBilling, ensureCustomer, from, get, IN_A_WEEK, NOW, post, readPage, resetDb, signIn, stopClock, subscribe, switching,

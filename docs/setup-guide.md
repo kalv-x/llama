@@ -266,6 +266,77 @@ This starts to count when you next publish, in part 4.
 
 ## 4. Put Llama online
 
+Llama runs on Cloudflare, which hosts the site and its database. The free plan is enough to start.
+
+### Show someone a demo
+
+This is a separate copy of Llama, at its own address and with its own database. It's connected to your Stripe sandbox, so people can try buying Premium with pretend money. Nothing here touches the real site.
+
+You need the sandbox keys from part 2 in `.dev.vars`, all three of them.
+
+1. Go to Llama's folder:
+
+   ```
+   cd ~/Career/*/llama
+   ```
+
+2. Connect Cloudflare:
+
+   ```
+   npx wrangler login
+   ```
+
+   Your browser opens. Sign in or create an account, then allow access. Terminal should say `Successfully logged in`.
+
+3. Publish the demo. **From here on, anyone with the address can open it.**
+
+   ```
+   npm run demo:first
+   ```
+
+   A new Cloudflare account is asked for a `workers.dev` subdomain, which becomes part of your address. Answer `y`, then type a short name in small letters. When it says `About to apply … migration(s)`, answer `y` too.
+
+   It prints the demo's address, such as `https://llama-demo.yourname.workers.dev`. It also adds a `database_id` line to `wrangler.demo.jsonc`, which has to stay. **Use this command once only.**
+
+4. Connect it to your sandbox. Type this with your own address at the end:
+
+   ```
+   npm run demo:connect https://llama-demo.yourname.workers.dev
+   ```
+
+   It copies your sandbox keys to Cloudflare without showing them, and tells Stripe where to send updates. It should end with `Done`. If it says the demo isn't there, wait a few minutes and run it again. Running it twice does no harm.
+
+5. **Try it before you share it.** Open the address, sign in with the email it suggests, and start a trial with the card `4242 4242 4242 4242`. Then open Stripe's [Webhooks page](https://dashboard.stripe.com/webhooks), make sure you're in your sandbox, choose **Llama demo**, and check that its deliveries say **Delivered**.
+
+**What to tell people:** use a made-up email, and only the test card. The demo says so on every page.
+
+- **Anyone can sign in as anyone,** because codes are shown on screen. No emails are sent.
+- **Trip plans are samples.** Real ones need an Anthropic key, and on an open demo strangers would be spending your money.
+- **Apple Pay and Google Pay are off.** Even in a sandbox they use a visitor's real card. It isn't charged, but their real name and address could end up in Stripe.
+- **It shares your sandbox,** so its pretend customers appear beside your own. Each copy of Llama ignores the other's, and mentions them in its log.
+
+**To publish a change to the demo,** run this. The real site stays as it is.
+
+```
+npm run demo:deploy
+```
+
+**To take the demo down,** run these two, and answer `y` to each. They delete the demo and everything people saved on it.
+
+```
+npx wrangler delete --config wrangler.demo.jsonc
+```
+
+```
+npx wrangler d1 delete llama-demo-db --config wrangler.demo.jsonc
+```
+
+Then delete **Llama demo** on Stripe's [Webhooks page](https://dashboard.stripe.com/webhooks), in your sandbox, and the `database_id` line in `wrangler.demo.jsonc`. To put it up again, start from step 3.
+
+### Put up the site itself
+
+The rest of this part is for Llama's own site, not the demo.
+
 **Probably not done.** To check, go to Llama's folder:
 
 ```
@@ -280,8 +351,6 @@ grep database_id wrangler.jsonc
 
 If that prints a line, Llama has been online before, and you only need [Publish a change](#publish-a-change). If it prints nothing, start here.
 
-Llama runs on Cloudflare, which hosts the site and its database. The free plan is enough to start.
-
 ### Choose which kind
 
 | | Test site | Real site |
@@ -291,7 +360,7 @@ Llama runs on Cloudflare, which hosts the site and its database. The free plan i
 | You need | Nothing else | Your own domain in Resend (part 3) |
 | Premium | Says it's coming soon | On sale after part 5 |
 
-**Never put Stripe keys on a test site,** not even sandbox ones. Pretend customers would end up in the same database as real ones. Test payments on your computer.
+**Never put Stripe keys on a test site,** not even sandbox ones. Pretend customers would end up in the same database as real ones. Test payments on your computer, or on the [demo](#show-someone-a-demo), which has its own database.
 
 ### Publish it for the first time
 

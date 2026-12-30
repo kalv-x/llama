@@ -9,7 +9,7 @@ import {
 import { money, PLAN_NAMES, priceOf, saving } from "./countries";
 import { localDate } from "./dates";
 import { CardLogos, MapPin, NewPlan, Phone, Route } from "./icons";
-import { FeaturePitch, FreePlan, Layout, PremiumList, Problem, SignOut, type Site } from "./pages";
+import { FeaturePitch, FreePlan, Layout, PremiumList, Problem, SignOut, type Site, TEST_CARD } from "./pages";
 import { type Feature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
 import type { Trip } from "./trips";
 
@@ -39,7 +39,7 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
       <PayPopup
         stripeKey={popupKey} title={state.trial ? "Start your free trial" : "Subscribe"}
         button={state.trial ? "Start free trial" : payNow(choices.plan ?? "yearly", country)} busy={state.trial ? "Saving…" : "Paying…"}
-        problem="Something went wrong with your payment, so try again, or close this and start over." buying
+        problem="Something went wrong with your payment, so try again, or close this and start over." buying demo={site.demo}
       >
         {PLANS.map((plan) => <PaySummary plan={plan} country={country} trial={state.trial} />)}
       </PayPopup>
@@ -179,7 +179,7 @@ const CardChoice = () => (
  * Llama's payment form, around the card fields and other buttons that Stripe puts in it. It stays hidden without
  * public/pay.js, which opens it for any form that has data-pay.
  */
-export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, buying, children }: {
+export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, buying, demo, children }: {
   stripeKey: string; title: string;
   /** The words on Llama's button. What is said about a plan can have its own, in data-pay-button. */
   button: string;
@@ -191,6 +191,8 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, b
   problem: string; children?: Child;
   /** Whether this is to buy something, which has terms and can be paid with a saved card. If not, it adds a card. */
   buying?: boolean;
+  /** Whether to say which card to use, because this covers the notice at the top of the demo. */
+  demo?: boolean;
 }) => (
   <div
     class="pay" data-pay-popup data-key={stripeKey} hidden
@@ -207,6 +209,7 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, b
         <button type="button" class="link" data-pay-close>Close</button>
       </div>
       {children}
+      {demo && <p>This is a demo. Use card <strong>{TEST_CARD}</strong> with any future expiry date and any 3-digit code, never a real card.</p>}
       <p class="unseen" role="status" data-pay-loading>Loading</p>
       <p class="unseen" role="status" data-pay-status></p>
       {buying && <CardChoice />}

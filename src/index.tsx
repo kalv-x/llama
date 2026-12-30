@@ -6,7 +6,7 @@ import { checkCode, cleanEmail, endSession, sendCode, startSession, type User, u
 import { getBilling, givesPremium } from "./billing";
 import { agreeToSave, finishCardChange, removeCard, startCardChange, useCard } from "./card";
 import { finishCheckout, startCheckout } from "./checkout";
-import { DAY, type Env, isDev, MAX_TRIP_DAYS, MINUTE, SESSION_LIFETIME, showsCodes } from "./config";
+import { DAY, type Env, isDemo, isDev, MAX_TRIP_DAYS, MINUTE, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
 import { endForTesting, isProblem, type Made, makePastMember, makePayingMember, type Problem, PROBLEMS, skipTime, skipToNextPayment } from "./dev";
@@ -84,6 +84,8 @@ const headersForEmail = secureHeaders({
 app.use(async (c, next) => {
   if (sandboxOnline(c.env)) console.warn(SANDBOX_ONLINE);
   await next();
+  // A search result would lead strangers to it, without whoever is showing it.
+  if (isDemo(c.env)) c.header("X-Robots-Tag", "noindex");
   // Chosen now, because only the page itself knows what it shows.
   const shows = c.get("shows");
   await (shows === "stripe-form" ? headersWithStripe : shows === "email" ? headersForEmail : usualHeaders)(c, async () => {});
@@ -104,11 +106,20 @@ app.use(async (c, next) => {
 });
 
 const site = (c: Ctx): Site => ({
-  user: c.get("user") ?? null, testSite: showsCodes(c.env), members: membersOn(c.env),
+  user: c.get("user") ?? null, testSite: showsCodes(c.env), demo: isDemo(c.env), members: membersOn(c.env),
   testing: isDev(c.env) && membersOn(c.env) ? { skipTime: c.get("skipTime") ?? null } : null,
 });
 // Yesterday in UTC, so that "today" is accepted in every time zone.
 const earliest = () => isoDate(Date.now() - DAY);
+
+/** An address nobody else has, and that no email can reach. */
+const madeUpEmail = (name: string) => `${name}-${crypto.randomUUID().slice(0, 8)}@example.com`;
+
+/**
+ * What to suggest where any address works. Visitors to the demo each get their own, because with the same one they'd all
+ * share an account.
+ */
+const suggestedEmail = (env: Env) => (!showsCodes(env) ? "" : isDemo(env) ? madeUpEmail("visitor") : TEST_EMAIL);
 
 /** Only ever send people to a page on this site after they sign in. */
 const safeNext = (value: string | undefined) => (value && /^\/(?![/\\])[^\\\s]*$/.test(value) ? value : "/trips");
@@ -196,7 +207,7 @@ app.post("/stripe/webhook", async (c) => handleWebhook(c.env, await c.req.text()
 
 app.get("/login", (c) => {
   const next = safeNext(c.req.query("next"));
-  return c.get("user") ? c.redirect(next) : page(c, <LoginPage site={site(c)} next={next} email={showsCodes(c.env) ? TEST_EMAIL : ""} />);
+  return c.get("user") ? c.redirect(next) : page(c, <LoginPage site={site(c)} next={next} email={suggestedEmail(c.env)} />);
 });
 
 app.post("/login", async (c) => {
@@ -233,7 +244,7 @@ app.post("/login/code", async (c) => {
 app.post("/dev/new-customer", async (c) => {
   if (!isDev(c.env)) return c.notFound();
   await endSession(c.env, getCookie(c, COOKIE));
-  keepSession(c, await startSession(c.env, `test-${crypto.randomUUID().slice(0, 8)}@example.com`));
+  keepSession(c, await startSession(c.env, madeUpEmail("test")));
   return c.redirect("/premium", 303);
 });
 

@@ -1,4 +1,4 @@
-import { type Env, isDev } from "./config";
+import { type Env, isDemo, isDev } from "./config";
 import { eachDay, fullDate, weekday } from "./dates";
 
 export type Stop = { title: string; detail: string };
@@ -48,7 +48,7 @@ export async function makePlan(env: Env, destination: string, start: string, end
   const dates = eachDay(start, end);
 
   if (!env.ANTHROPIC_API_KEY) {
-    if (isDev(env)) return { ok: true, place: destination, plan: samplePlan(destination, dates.length) };
+    if (isDev(env) || isDemo(env)) return { ok: true, place: destination, plan: samplePlan(destination, dates.length, isDemo(env)) };
     console.error("Trip planning needs ANTHROPIC_API_KEY. See docs/setup-guide.md.");
     return { ok: false, message: "Trip planning isn't set up on this site yet." };
   }
@@ -103,17 +103,18 @@ export async function makePlan(env: Env, destination: string, start: string, end
   }
 }
 
-/** Stand-in used on your own computer when there is no API key. */
-function samplePlan(place: string, count: number): Plan {
+/** Stand-in used on your own computer, and on the demo, when there is no API key. */
+function samplePlan(place: string, count: number, demo: boolean): Plan {
   return {
     sample: true,
-    overview: `This is filler text, so you can try the app without an API key. It isn't advice about ${place}.`,
+    overview: demo ? `This is a sample plan. The demo doesn't write real ones, so it isn't advice about ${place}.`
+      : `This is filler text, so you can try the app without an API key. It isn't advice about ${place}.`,
     days: Array.from({ length: count }, (_, i) => ({
       title: `Sample day ${i + 1}`,
       morning: { title: "A sample morning", detail: "A real plan names a place here and says why it's worth the trip." },
       afternoon: { title: "A sample afternoon", detail: "Somewhere close to the morning stop, so there's less travelling." },
       evening: { title: "A sample evening", detail: "Dinner, a walk or a show nearby." },
     })),
-    tips: ["Add ANTHROPIC_API_KEY to .dev.vars to get real plans."],
+    tips: [demo ? "Edit any day to see how changing a plan works." : "Add ANTHROPIC_API_KEY to .dev.vars to get real plans."],
   };
 }
