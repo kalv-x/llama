@@ -197,7 +197,7 @@ export const LandingPage = ({ site, today, selling }: {
       <Band id="hero-band" />
     </section>
     <section class="wrap example">
-      <h2>Three days in Kyoto, as an example</h2>
+      <h2>Sample itinerary: three days in Kyoto</h2>
       <Days dates={["2027-04-02", "2027-04-03", "2027-04-04"]} plan={examplePlan} place={EXAMPLE_PLACE} />
     </section>
     <section class="closing">
