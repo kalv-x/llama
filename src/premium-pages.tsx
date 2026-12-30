@@ -192,7 +192,7 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, b
   /** Whether this is to buy something, which has terms and can be paid with a saved card. If not, it adds a card. */
   buying?: boolean;
   /** Says which card to use, because this covers the notice at the top of the demo, and leaves out Apple Pay and Google Pay. */
-  demo?: boolean;
+  demo: boolean;
 }) => (
   <div
     class="pay" data-pay-popup data-key={stripeKey} hidden

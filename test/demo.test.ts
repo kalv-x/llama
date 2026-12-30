@@ -1,14 +1,14 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import packageJson from "../package.json";
-import { connectDemo, demoAddress, demoKeyProblem } from "../scripts/demo";
+import { connectDemo, demoAddress, demoKeyProblem, uploadArgs } from "../scripts/demo";
 import { type Env, STRIPE_API_VERSION, WEBHOOK_EVENTS } from "../src/config";
 import { makePlan } from "../src/planner";
 import { membersOn, SANDBOX_ONLINE, salesOn, salesProblem, stripeFor } from "../src/stripe";
 import demoSettings from "../wrangler.demo.jsonc?raw";
 import realSettings from "../wrangler.jsonc?raw";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { catchLogs, get, resetDb, signIn } from "./helpers";
+import { catchLogs, get, resetDb, signIn, subscribe } from "./helpers";
 
 const DEMO = { DEMO: "true", SHOW_CODES: "true" } satisfies Partial<Env>;
 const CARD = "4242 4242 4242 4242";
@@ -48,6 +48,16 @@ describe("the demo", () => {
     // Those would use a visitor's real card.
     expect(await text("/premium", { ...from, env: DEMO })).toContain("data-pay-no-wallets");
     expect(await text("/premium", from)).not.toContain("data-pay-no-wallets");
+  });
+
+  it("repeats it where a member adds a card, too", async () => {
+    const stripe = fakeStripe();
+    const { user, cookie } = await signIn();
+    await subscribe(stripe, user);
+    const account = await text("/account", { cookie, env: DEMO });
+    expect(popupOf(account)).toContain(CARD);
+    expect(account).toContain("data-pay-no-wallets");
+    expect(await text("/account", { cookie })).not.toContain(CARD);
   });
 
   it("suggests a different made-up email to each visitor", async () => {
@@ -98,7 +108,8 @@ describe("the demo", () => {
 });
 
 describe("the demo's settings", () => {
-  const read = (file: string) => JSON.parse(file.replace(/^\s*\/\/.*$/gm, ""));
+  // Taking the demo down leaves a comma after the last line, which Wrangler allows.
+  const read = (file: string) => JSON.parse(file.replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1"));
   const demo = read(demoSettings), real = read(realSettings);
 
   it("make a separate site with its own database", () => {
@@ -172,6 +183,25 @@ describe("connecting the demo to Stripe", () => {
     const before = hooks();
     await expect(connect({ upload: () => { throw new Error("Cloudflare said no"); } })).rejects.toThrow("Cloudflare said no");
     expect(hooks()).toEqual(before);
+  });
+
+  it("says which webhook to delete by hand if Stripe won't", async () => {
+    await connect();
+    const [{ id }] = hooks();
+    stripe.fail(/^DELETE .*webhook_endpoints/, 400);
+    await connect();
+    expect(lines.at(-1)).toContain(id);
+    expect(given).toHaveLength(2);
+  });
+
+  it("gives nothing to Cloudflare if Stripe refuses the webhook", async () => {
+    stripe.fail("POST /v1/webhook_endpoints", 400);
+    await expect(connect()).rejects.toThrow();
+    expect(given).toEqual([]);
+  });
+
+  it("gives the secrets to the demo, never to the real site", () => {
+    expect(uploadArgs("/llama")).toEqual(["secret", "bulk", "--config", "/llama/wrangler.demo.jsonc"]);
   });
 
   it("only takes a web address that Stripe can reach", () => {

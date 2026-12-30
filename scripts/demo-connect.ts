@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import Stripe from "stripe";
 import { STRIPE_API_VERSION } from "../src/config.ts";
-import { connectDemo, demoAddress, demoKeyProblem } from "./demo.ts";
+import { connectDemo, demoAddress, demoKeyProblem, uploadArgs } from "./demo.ts";
 import { safeMessage } from "./stripe-catalog.ts";
 
 const folder = path.dirname(import.meta.dirname);
@@ -28,11 +28,11 @@ async function page(from: string): Promise<string> {
 /** Hands them to Cloudflare without putting them on screen, in a file, or in the list of running programs. */
 function upload(secrets: Record<string, string>): void {
   const { status, error } = spawnSync(
-    path.join(folder, "node_modules/.bin/wrangler"), ["secret", "bulk", "--config", path.join(folder, "wrangler.demo.jsonc")],
+    path.join(folder, "node_modules/.bin/wrangler"), uploadArgs(folder),
     { cwd: folder, input: JSON.stringify(secrets), stdio: ["pipe", "inherit", "inherit"] },
   );
   if (error) throw error;
-  if (status !== 0) throw new Error("Cloudflare didn't take the keys. If you aren't signed in, run npx wrangler login, then try again.");
+  if (status !== 0) throw new Error("Cloudflare may not have taken the keys. If you aren't signed in, run npx wrangler login. Then run this again until it says Done.");
 }
 
 try {

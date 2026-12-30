@@ -270,9 +270,9 @@ Llama runs on Cloudflare, which hosts the site and its database. The free plan i
 
 ### Show someone a demo
 
-This is a separate copy of Llama, at its own address and with its own database. It's connected to your Stripe sandbox, so people can try buying Premium with pretend money. Nothing here touches the real site.
+This is a separate copy of Llama, at its own address and with its own database. It's connected to your Stripe sandbox, so people can try buying Premium with pretend money. The real site has its own address, database and keys, and nothing here changes them.
 
-You need the sandbox keys from part 2 in `.dev.vars`, all three of them.
+You need the sandbox's secret and publishable keys from part 2 in `.dev.vars`.
 
 1. Go to Llama's folder:
 
@@ -294,9 +294,11 @@ You need the sandbox keys from part 2 in `.dev.vars`, all three of them.
    npm run demo:first
    ```
 
-   A new Cloudflare account is asked for a `workers.dev` subdomain, which becomes part of your address. Answer `y`, then type a short name in small letters. When it says `About to apply … migration(s)`, answer `y` too.
+   A new Cloudflare account is asked for a `workers.dev` subdomain, which becomes part of your address. Answer `y`, type a short name in small letters, then `y` again if the address looks right. When it says `About to apply … migration(s)`, answer `y` too, because that sets up the database.
 
-   It prints the demo's address, such as `https://llama-demo.yourname.workers.dev`. It also adds a `database_id` line to `wrangler.demo.jsonc`, which has to stay. **Use this command once only.**
+   It prints the demo's address, such as `https://llama-demo.yourname.workers.dev`. It also adds a `database_id` line to `wrangler.demo.jsonc`, which has to stay, and may change that file's spacing.
+
+   **Use this command once only.** If you answered `n` to the database question, run `npm run demo:deploy` and answer `y`. If it stopped with an error, copy the last few lines and get help.
 
 4. Connect it to your sandbox. Type this with your own address at the end:
 
@@ -308,11 +310,12 @@ You need the sandbox keys from part 2 in `.dev.vars`, all three of them.
 
 5. **Try it before you share it.** Open the address, sign in with the email it suggests, and start a trial with the card `4242 4242 4242 4242`. Then open Stripe's [Webhooks page](https://dashboard.stripe.com/webhooks), make sure you're in your sandbox, choose **Llama demo**, and check that its deliveries say **Delivered**.
 
-**What to tell people:** use a made-up email, and only the test card. The demo says so on every page.
+**What to tell people:** use a made-up email, and only the test card. Every page of the demo says so. If the Premium page asks where they live, they should choose Australia, New Zealand or Singapore, because it isn't sold elsewhere.
 
 - **Anyone can sign in as anyone,** because codes are shown on screen. No emails are sent.
 - **Trip plans are samples.** Real ones need an Anthropic key, and on an open demo strangers would be spending your money.
-- **Apple Pay and Google Pay are off.** Even in a sandbox they use a visitor's real card. It isn't charged, but their real name and address could end up in Stripe. Link still shows, and people shouldn't give it their real details either.
+- **Apple Pay and Google Pay aren't in the payment pop-up.** Even in a sandbox they use a visitor's real card. It isn't charged, but their real name and address could end up in Stripe. Stripe's own payment page might still offer them. People only see that page if the pop-up can't open, or to sort out a payment that failed. To be certain, turn both off on your sandbox's [Payment methods page](https://dashboard.stripe.com/settings/payment_methods) while the demo is up. Link still shows, and people shouldn't give it their real details either.
+- **Take it down before you open the real site,** or move to Cloudflare's paid plan. Both sites would share the free plan's daily limits, so a busy demo could stop the real one.
 - **It shares your sandbox,** so its pretend customers appear beside your own. Each copy of Llama ignores the other's, and mentions them in its log.
 
 **To publish a change to the demo,** run this. The real site stays as it is.
@@ -355,7 +358,7 @@ If that prints a line, Llama has been online before, and you only need [Publish 
 
 | | Test site | Real site |
 |---|---|---|
-| For | Showing people around | Real customers |
+| For | Trying Llama online without payments | Real customers |
 | Signing in | The code is shown on screen, so **anyone can sign in as anyone** | The code is sent by email |
 | You need | Nothing else | Your own domain in Resend (part 3) |
 | Premium | Says it's coming soon | On sale after part 5 |

@@ -3,6 +3,9 @@ import type Stripe from "stripe";
 import { STRIPE_API_VERSION, WEBHOOK_EVENTS } from "../src/config.ts";
 import { keyProblem, safeMessage, setUpStripe } from "./stripe-catalog.ts";
 
+/** What Wrangler is told, to give the demo its secrets. Without its own settings file, they'd go to the real site. */
+export const uploadArgs = (folder: string): string[] => ["secret", "bulk", "--config", `${folder}/wrangler.demo.jsonc`];
+
 type Keys = { secret: string | undefined; publishable: string | undefined };
 
 /** The demo's address without anything after it, or null if it isn't one that Stripe could reach. */
@@ -22,7 +25,7 @@ export function demoKeyProblem({ secret, publishable }: Keys): string | null {
 
 /**
  * Connects the demo to the Stripe sandbox. Safe to run again. The address isn't registered for Apple Pay and Google Pay,
- * because those would use a visitor's real card, and could give Stripe their real name and address.
+ * and the pop-up leaves them out, because they'd use a visitor's real card and could give Stripe their real name and address.
  */
 export async function connectDemo({ stripe, address, keys, page, upload, log }: {
   stripe: Stripe; address: string; keys: { secret: string; publishable: string };
@@ -41,6 +44,8 @@ export async function connectDemo({ stripe, address, keys, page, upload, log }: 
   log("The sandbox has Premium and its prices.");
 
   const url = `${address}/stripe/webhook`;
+  const remove = (id: string) => stripe.webhookEndpoints.del(id)
+    .catch(() => log(`A webhook that the demo doesn't use couldn't be removed. Delete ${id} on Stripe's Webhooks page.`));
   const earlier: string[] = [];
   for await (const endpoint of stripe.webhookEndpoints.list({ limit: 100 })) if (endpoint.url === url) earlier.push(endpoint.id);
   // Stripe only shows an endpoint's secret when it's made, so each run needs a new one.
@@ -53,12 +58,11 @@ export async function connectDemo({ stripe, address, keys, page, upload, log }: 
       STRIPE_SECRET_KEY: keys.secret, STRIPE_PUBLISHABLE_KEY: keys.publishable, STRIPE_WEBHOOK_SECRET: endpoint.secret!, SITE_URL: address,
     });
   } catch (error) {
-    // The demo still has the secret of an earlier one, if any, so that one stays.
-    await stripe.webhookEndpoints.del(endpoint.id).catch(() => {});
+    // The demo most likely still has the secret of an earlier one, if any, so that one stays. If Cloudflare took the new
+    // secret but its answer got lost, Stripe's updates are refused until this is run again.
+    await remove(endpoint.id);
     throw error;
   }
   log("The demo has its Stripe keys, and Stripe sends it updates.");
-  for (const id of earlier) {
-    await stripe.webhookEndpoints.del(id).catch(() => log(`An older webhook for the demo couldn't be removed. Delete ${id} on Stripe's Webhooks page.`));
-  }
+  for (const id of earlier) await remove(id);
 }
