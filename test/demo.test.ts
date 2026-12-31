@@ -2,13 +2,15 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import packageJson from "../package.json";
 import { connectDemo, demoAddress, demoKeyProblem, uploadArgs } from "../scripts/demo";
+import { syncCustomer } from "../src/billing";
 import { type Env, STRIPE_API_VERSION, WEBHOOK_EVENTS } from "../src/config";
+import { makeDemoMember } from "../src/dev";
 import { makePlan } from "../src/planner";
 import { membersOn, SANDBOX_ONLINE, salesOn, salesProblem, stripeFor } from "../src/stripe";
 import demoSettings from "../wrangler.demo.jsonc?raw";
 import realSettings from "../wrangler.jsonc?raw";
 import { type FakeStripe, fakeStripe } from "./fake-stripe";
-import { catchLogs, get, resetDb, signIn, subscribe } from "./helpers";
+import { catchLogs, from, get, post, readPage, resetDb, signIn, subscribe } from "./helpers";
 
 const DEMO = { DEMO: "true", SHOW_CODES: "true" } satisfies Partial<Env>;
 const CARD = "4242 4242 4242 4242";
@@ -98,10 +100,103 @@ describe("the demo", () => {
     expect([membersOn(real), salesOn(real)]).toEqual([false, false]);
   });
 
-  it("has none of the shortcuts for testing", async () => {
-    const { cookie } = await signIn();
-    expect(await text("/", { cookie, env: DEMO })).not.toContain("data-testing");
+  it("has none of the shortcuts for testing on your own computer", async () => {
+    const stripe = fakeStripe(), { cookie } = await signIn();
+    expect(await text("/", { cookie, env: DEMO })).not.toContain("/dev/");
     expect((await get("/dev/emails", { cookie, env: DEMO })).status).toBe(404);
+    for (const path of ["new-customer", "past-member", "paying-member", "next-payment", "end-subscription"]) {
+      expect((await post(`/dev/${path}`, {}, { cookie, env: DEMO })).status).toBe(404);
+    }
+    expect(stripe.calls).toEqual([]);
+  });
+});
+
+describe("becoming a paying member on the demo", () => {
+  const PATH = "/demo/paying-member", BUTTON = `action="${PATH}"`;
+  let stripe: FakeStripe, cookie: string;
+  beforeEach(async () => {
+    stripe = fakeStripe();
+    ({ cookie } = await signIn());
+  });
+
+  const people = async () => (await env.DB.prepare("SELECT email FROM users").all<{ email: string }>()).results.map((u) => u.email);
+  const press = (settings: Partial<Env> = {}, who: string | undefined = cookie) => post(PATH, {}, { cookie: who, env: { ...DEMO, ...settings } });
+  const cookieFrom = (response: Response) => response.headers.get("set-cookie")!.split(";")[0];
+
+  it("is offered on every page, once the demo is connected to Stripe", async () => {
+    for (const path of ["/", "/premium", "/login", "/nowhere"]) expect(await text(path, { env: DEMO })).toContain(BUTTON);
+    expect(await text("/", { env: { ...DEMO, STRIPE_SECRET_KEY: "" } })).not.toContain(BUTTON);
+  });
+
+  it("signs in as someone new who has paid once, whether or not they were signed in", async () => {
+    for (const who of [undefined, cookie]) {
+      const response = await press({}, who);
+      expect([response.status, response.headers.get("location")]).toEqual([303, "/account"]);
+      const account = await readPage("/account", { cookie: cookieFrom(response), env: DEMO });
+      expect(account.text).toContain("Monthly plan");
+      expect(account.text).toContain("Your next payment is A$12 on");
+      expect(account.text).toContain("Visa ending in 4242");
+      expect(account.text).not.toContain("free trial");
+      expect([...account.main.matchAll(/>Download </g)]).toHaveLength(1);
+    }
+    expect((await people()).filter((email) => /^member-[0-9a-f]{8}@example\.com$/.test(email))).toHaveLength(2);
+    // Whoever was signed in here before isn't any more.
+    expect((await get("/account", { cookie, env: DEMO })).headers.get("location")).toContain("/login");
+  });
+
+  it("makes a member who lasts, and who can't have a free trial later", async () => {
+    const member = cookieFrom(await press());
+    // Stripe deletes everyone on a test clock after 30 days.
+    expect(stripe.testClocks).toEqual([]);
+    stripe.subscriptions[0].status = "canceled";
+    await syncCustomer(env, stripe.customers[0].id);
+    const { text: words } = await readPage("/premium", { cookie: member, env: DEMO, ...from("AU") });
+    expect(words).toContain("Subscribe");
+    expect(words).not.toContain("free trial");
+  });
+
+  it("opens an account that asks Stripe again, if Stripe couldn't say how it went", async () => {
+    const logs = catchLogs();
+    stripe.fail("GET /v1/subscriptions", 500);
+    const response = await press();
+    expect(response.headers.get("location")).toBe("/account?updated=1");
+    expect(logs.text()).toContain("The sync after a change failed");
+  });
+
+  it.each([["a card that can't be charged", "POST /v1/subscriptions"], ["Stripe being down", /^/]])("changes nothing after %s", async (_, call) => {
+    const logs = catchLogs();
+    stripe.fail(call, 500);
+    const response = await press();
+    expect(response.status).toBe(503);
+    expect(response.headers.get("set-cookie")).toBeNull();
+    const words = await response.text();
+    expect(words).toContain("nothing has changed");
+    // That's for whoever runs it.
+    expect(words).not.toContain("Terminal");
+    expect(logs.text()).toContain("StripeAPIError 500");
+    expect((await get("/account", { cookie, env: DEMO })).status).toBe(200);
+  });
+
+  it.each([
+    ["the real site", { DEMO: "" }], ["a test site online", { DEMO: "", SHOW_CODES: "true" }], ["your own computer", { DEMO: "", DEV_MODE: "true" }],
+  ])("doesn't exist on %s", async (_, settings) => {
+    expect((await press(settings)).status).toBe(404);
+    expect(await text("/", { env: { ...DEMO, ...settings } })).not.toContain(BUTTON);
+    expect(await makeDemoMember({ ...env, ...DEMO, ...settings })).toEqual({ token: null, problem: null });
+    expect(stripe.calls).toEqual([]);
+    expect(await people()).toEqual(["mia@example.com"]);
+  });
+
+  it.each([["no key", ""], ["a live key", "sk_live_x"], ["a live restricted key", "rk_live_x"]])("makes nobody with %s", async (_, STRIPE_SECRET_KEY) => {
+    const response = await press({ STRIPE_SECRET_KEY });
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(stripe.calls).toEqual([]);
+    expect(await people()).toEqual(["mia@example.com"]);
+  });
+
+  it("can't be set off by another site", async () => {
+    expect((await post(PATH, {}, { cookie, env: DEMO, headers: { origin: "https://evil.test" } })).status).toBe(403);
+    expect(stripe.calls).toEqual([]);
   });
 });
 

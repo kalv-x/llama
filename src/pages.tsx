@@ -65,11 +65,18 @@ const TestingBar = ({ signedIn, skipTime }: { signedIn: boolean; skipTime: numbe
 export const TEST_CARD = "4242 4242 4242 4242";
 
 const DemoNotice = ({ site }: { site: Site }) => (
-  <p class="test-site">
-    <strong>This is a demo.</strong>
-    {site.testSite && " Anyone can sign in as anyone here, so use a made-up email and don't save anything private."}
-    {site.members && <> No real money moves. To try paying, use the test card <span class="card-number">{TEST_CARD}</span>.</>}
-  </p>
+  <div class="test-site testing">
+    <p>
+      <strong>This is a demo.</strong>
+      {site.testSite && " Anyone can sign in as anyone here, so use a made-up email and don't save anything private."}
+      {site.members && <> No real money moves. To try paying, use the test card <span class="card-number">{TEST_CARD}</span>.</>}
+    </p>
+    {site.members && (
+      <form method="post" action="/demo/paying-member" data-testing>
+        <button class="link" data-busy="One moment…">Become a paying member</button>
+      </form>
+    )}
+  </div>
 );
 
 export function Layout({ site, title, children, wide, popup }: {

@@ -585,18 +585,20 @@ export function fakeStripe(): FakeStripe {
     }
 
     if (route === "POST subscriptions") {
-      const { customer, currency, items, trial_period_days: days, billing_mode: mode, metadata, default_payment_method: card, ...others } = p;
-      if (Object.keys(others).length || items?.length !== 1 || Object.keys(items[0]).join() !== "price" || !days || mode?.type !== "flexible") {
-        throw new Error("The fake Stripe only makes a subscription with one price, a trial and flexible billing");
+      const { customer, currency, items, trial_period_days: days, billing_mode: mode, metadata, default_payment_method: card, payment_behavior: behaviour, ...others } = p;
+      // Without a trial it's paid for at once, so it needs a card, and an order to fail if that can't be charged.
+      const startsWell = days ? !behaviour : card && behaviour === "error_if_incomplete";
+      if (Object.keys(others).length || items?.length !== 1 || Object.keys(items[0]).join() !== "price" || !startsWell || mode?.type !== "flexible") {
+        throw new Error("The fake Stripe only makes a subscription with one price, flexible billing, and a trial or a card to charge");
       }
       const price = byId(fake.prices, items[0].price, "price"), created = timeFor(customer);
-      amountOf(price.id, currency);
+      const amount = amountOf(price.id, currency);
       const subscription = fake.addSubscription({
-        customer, currency, plan: price.recurring.interval === "month" ? "monthly" : "yearly", status: "trialing", created,
-        periodEnd: created + Number(days) * 86_400, metadata: metadata ?? {}, default_payment_method: card ? cardFor(customer, card) : null,
+        customer, currency, plan: price.recurring.interval === "month" ? "monthly" : "yearly", status: days ? "trialing" : "active", created,
+        periodEnd: days && created + Number(days) * 86_400, metadata: metadata ?? {}, default_payment_method: card ? cardFor(customer, card) : null,
       });
       // A trial has a bill too, for nothing.
-      fake.addInvoice({ customer, subscription: subscription.id, currency, paid_at: created });
+      fake.addInvoice({ customer, subscription: subscription.id, currency, paid_at: created, ...(!days && { amount_paid: amount }) });
       return subscription;
     }
     if (route === "GET subscriptions") {

@@ -1,17 +1,18 @@
-// ONLY FOR TESTING, ON YOUR OWN COMPUTER. The shortcuts in the dark bar, which make up people and move Stripe's time.
+// ONLY FOR TESTING. The shortcuts in the dark bar on your own computer, which make up people and move Stripe's time, and
+// the one that the demo has.
 //
-// Nothing here can run anywhere else, or with a live key: everything that is exported asks `sandbox` first, whatever the
+// Nothing here can run on the real site, or with a live key: everything that is exported asks `sandbox` first, whatever the
 // route that called it has checked. The site itself must never use anything in this file.
 import type Stripe from "stripe";
 import { endSession, startSession, type User, userFromToken } from "./auth";
 import { findCustomer, getBilling, isLive as isRunning, syncCustomer } from "./billing";
-import { COUNTRIES, DAY, type Env, isDev, TRIAL_DAYS } from "./config";
+import { COUNTRIES, DAY, type Env, isDemo, isDev, TRIAL_DAYS } from "./config";
 import { logFor, release, syncAfter } from "./membership";
 import { findPrice, isLive as isLiveKey, membersOn, RETRIES, stripeFor } from "./stripe";
 
-/** A way to ask Stripe that can only ever reach a sandbox, from your own computer. Null anywhere else. */
-const sandbox = (env: Env): Stripe | null =>
-  (isDev(env) && membersOn(env) && !isLiveKey(env) ? stripeFor(env, RETRIES) : null);
+/** A way to ask Stripe that can only ever reach a sandbox, from your own computer or `where` it says. Null anywhere else. */
+const sandbox = (env: Env, where = isDev): Stripe | null =>
+  (where(env) && membersOn(env) && !isLiveKey(env) ? stripeFor(env, RETRIES) : null);
 
 /** What to say when a shortcut didn't work. */
 export const PROBLEMS = {
@@ -56,9 +57,9 @@ export type Made = { token: string | null; problem: Problem | null };
 
 /** Makes someone new. If anything fails on the way, nobody is signed in as them. */
 async function makePerson(
-  env: Env, name: string, setUp: (stripe: Stripe, user: User, price: string) => Promise<Problem | null>,
+  env: Env, name: string, setUp: (stripe: Stripe, user: User, price: string) => Promise<Problem | null>, where = isDev,
 ): Promise<Made> {
-  const stripe = sandbox(env);
+  const stripe = sandbox(env, where);
   if (!stripe) return { token: null, problem: null };
   let token: string | null = null;
   try {
@@ -90,6 +91,21 @@ export const makePastMember = (env: Env): Promise<Made> => makePerson(env, "test
   await syncCustomer(env, customer, RETRIES);
   return null;
 });
+
+/**
+ * For visitors to the demo: someone on the monthly plan who has just paid for it, with their free trial already used. They
+ * aren't on a test clock, so it takes a few seconds, and Stripe doesn't delete them after 30 days.
+ */
+export const makeDemoMember = (env: Env): Promise<Made> => makePerson(env, "member", async (stripe, user, price) => {
+  const { id: customer } = await findCustomer(env, user, COUNTRY, RETRIES);
+  await env.DB.prepare("UPDATE billing SET trial_used_at = ? WHERE user_id = ?").bind(Date.now() - TRIAL_DAYS * DAY, user.id).run();
+  const card = await stripe.paymentMethods.attach("pm_card_visa", { customer });
+  await stripe.subscriptions.create({
+    customer, currency: CURRENCY, items: [{ price }], default_payment_method: card.id, payment_behavior: "error_if_incomplete",
+    billing_mode: { type: "flexible" }, metadata: { user_id: user.id },
+  });
+  return (await syncAfter(env, customer)) ? null : "slow";
+}, isDemo);
 
 /** Stripe charges a new bill about an hour after it's made. In seconds, like all of Stripe's times. */
 const CHARGED_AFTER = 3700;

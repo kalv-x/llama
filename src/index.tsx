@@ -9,7 +9,7 @@ import { finishCheckout, startCheckout } from "./checkout";
 import { DAY, type Env, isDemo, isDev, MAX_TRIP_DAYS, MINUTE, SESSION_LIFETIME, showsCodes } from "./config";
 import { isCountry, isPlan, visitorCountry } from "./countries";
 import { eachDay, isoDate, parseDate } from "./dates";
-import { endForTesting, isProblem, type Made, makePastMember, makePayingMember, type Problem, PROBLEMS, skipTime, skipToNextPayment } from "./dev";
+import { endForTesting, isProblem, type Made, makeDemoMember, makePastMember, makePayingMember, type Problem, PROBLEMS, skipTime, skipToNextPayment } from "./dev";
 import { EmailsPage, forFrame, previewEmails } from "./dev-emails";
 import { runEmailJob } from "./emails";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
@@ -141,7 +141,7 @@ async function field(c: Ctx, name: string): Promise<string> {
   return typeof value === "string" ? value : "";
 }
 
-const page = (c: Ctx, content: unknown, status: 200 | 400 | 403 | 404 | 422 | 429 | 500 = 200) =>
+const page = (c: Ctx, content: unknown, status: 200 | 400 | 403 | 404 | 422 | 429 | 500 | 503 = 200) =>
   c.html(`<!DOCTYPE html>${content}`, status);
 
 app.get("/", (c) => page(c, <LandingPage site={site(c)} today={earliest()} selling={salesOn(c.env)} />));
@@ -278,6 +278,17 @@ app.post("/dev/end-subscription", async (c) => {
   if (!isDev(c.env)) return c.notFound();
   const user = c.get("user");
   return afterShortcut(c, user && await endForTesting(c.env, user), "/premium");
+});
+
+// Only on the demo: becomes someone who has already paid, to look around Premium without buying it.
+app.post("/demo/paying-member", async (c) => {
+  if (!isDemo(c.env)) return c.notFound();
+  const { token, problem } = await makeDemoMember(c.env);
+  // The Account page asks Stripe again, in case it couldn't say just now.
+  if (token) return becomeThem(c, { token, problem: null }, problem ? "/account?updated=1" : "/account");
+  return page(c, (
+    <MessagePage site={site(c)} title="That didn't work">Stripe couldn't be reached, so nothing has changed. Try again in a minute.</MessagePage>
+  ), 503);
 });
 
 app.get("/dev/problem", (c) => {

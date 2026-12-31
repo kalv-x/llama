@@ -312,6 +312,7 @@ You need the sandbox's secret and publishable keys from part 2 in `.dev.vars`.
 
 **What to tell people:** use a made-up email, and the test card. Every page of the demo says so. If the Premium page asks where they live, they should choose Australia, New Zealand or Singapore, because it isn't sold elsewhere.
 
+- **Become a paying member** at the top of every page signs them in as someone new who has already paid for the monthly plan. It takes a few seconds. Everything else about buying Premium still works the usual way, with the test card.
 - **Anyone can sign in as anyone,** because codes are shown on screen. No emails are sent.
 - **Trip plans are samples.** Real ones need an Anthropic key, and on an open demo strangers would be spending your money.
 - **Apple Pay and Google Pay are on.** They won't charge anyone here, but they fill in details from the visitor's own phone or browser, so a real name and address could be saved in your sandbox. The payment pop-up says so. In a browser that isn't Safari, Apple Pay shows a code to scan with an iPhone. If you ever share the demo widely, turn both off on your sandbox's [Payment methods page](https://dashboard.stripe.com/settings/payment_methods).
