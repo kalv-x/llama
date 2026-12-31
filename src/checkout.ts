@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import type { User } from "./auth";
-import { type Billing, byCustomer, findCustomer, getBilling, idOf, isLive, type Synced, syncCustomer } from "./billing";
+import { type Billing, byCustomer, findCustomer, getBilling, idOf, isLive, replaceDeleted, type Synced, syncCustomer } from "./billing";
 import { COUNTRIES, type CountryCode, type Env, LOOKUP_KEYS, type PlanName, TRIAL_DAYS } from "./config";
 import { syncAndWelcome } from "./emails";
 import { startLimit } from "./membership";
@@ -51,10 +51,24 @@ export const offerTerms = (country: CountryCode, trial: boolean): string =>
  * subscription that is over. A page made after that list was read is found by the click that made it, which lists them
  * after making its own.
  */
-export async function startCheckout(
-  env: Env, user: User,
-  o: { plan: PlanName; country: CountryCode; terms: string; origin: string; tripId?: string; inPage: boolean },
-): Promise<Started> {
+export async function startCheckout(env: Env, user: User, o: Wanted): Promise<Started> {
+  const started = await tryCheckout(env, user, o);
+  if (!("missing" in started)) return started;
+  // Everything is checked again with the new customer. If that one is missing too, something else is wrong.
+  const replaced = await replaceDeleted(env, user, started.missing, RETRIES).catch((error) => {
+    console.error(`Customer ${started.missing} couldn't be replaced:`, errorForLog(error));
+    return false;
+  });
+  const again = replaced ? await tryCheckout(env, user, o) : started;
+  if (!("missing" in again)) return again;
+  console.error(`Checkout failed for customer ${again.missing}: Stripe has no such customer`);
+  return { problem: "failed" };
+}
+
+type Wanted = { plan: PlanName; country: CountryCode; terms: string; origin: string; tripId?: string; inPage: boolean };
+
+/** `missing` is the ID of their customer, if Stripe says it has no such customer. Then nothing has been made for it. */
+async function tryCheckout(env: Env, user: User, o: Wanted): Promise<Started | { missing: string }> {
   const { currency, [o.plan]: shown } = COUNTRIES[o.country];
   let customer: string | undefined, made: Stripe.Checkout.Session | undefined;
   const stripe = stripeFor(env, RETRIES);
@@ -177,6 +191,7 @@ export async function startCheckout(
     console.error(`Checkout ${session.id} for customer ${id} has no page to send them to`);
     return { problem: "failed" };
   } catch (error) {
+    if (customer && !made && isMissing(error)) return { missing: customer };
     console.error(`Checkout failed for ${customer ? `customer ${customer}` : "someone with no customer yet"}:`, errorForLog(error));
     // Whether they have paid couldn't be checked, so it mustn't stay open. If another click has given it to them, they have
     // to open the form again. This can fail too, if Stripe can't be reached. Then only another
@@ -185,6 +200,12 @@ export async function startCheckout(
     return { problem: "failed" };
   }
 }
+
+/** Whether Stripe said that it has no such customer. */
+const isMissing = (error: unknown): boolean => {
+  const { code, param } = error as Partial<Stripe.errors.StripeError>;
+  return code === "resource_missing" && param === "customer";
+};
 
 /** Whether Stripe has just listed a live subscription, or another sync has saved one since. Either could be the newer. */
 const subscribed = (synced: Synced | null): boolean =>

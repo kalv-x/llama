@@ -66,20 +66,47 @@ export async function findCustomer(
   const stored = await findStored();
   if (stored) return { id: stored.id, isNew: false };
 
-  // With this key, Stripe gives the same customer to two clicks at once, or if saving it below fails. It repeats its
-  // own errors for a key too, so the key changes each hour. At worst that leaves an unused customer in Stripe.
-  // It refuses a key if anything else sent has changed, so the country isn't sent.
-  const hour = new Date().toISOString().slice(0, "YYYY-MM-DDTHH".length);
-  const customer = await stripeFor(env, maxRetries).customers.create(
-    { email: user.email, metadata: { user_id: user.id } },
-    { idempotencyKey: `llama-customer-${user.id}-${hour}` },
-  );
+  const customer = await makeCustomer(stripeFor(env, maxRetries), user);
   // If another request stored one first, that one is kept and returned.
   const saved = await env.DB.prepare(
     `INSERT INTO billing (user_id, stripe_customer_id, country) VALUES (?, ?, ?)
      ON CONFLICT (user_id) DO NOTHING RETURNING stripe_customer_id AS id`,
   ).bind(user.id, customer.id, country).first<{ id: string }>();
   return saved ? { id: saved.id, isNew: true } : { id: (await findStored())!.id, isNew: false };
+}
+
+/**
+ * Makes a customer in Stripe. `after` is the deleted one that it takes over from, if any.
+ *
+ * With this key, Stripe gives the same customer to two clicks at once, or if saving it fails. It repeats its own errors for
+ * a key too, so the key changes each hour. At worst that leaves an unused customer in Stripe. It also repeats a customer
+ * that has been deleted since, so the key names that one. It refuses a key if anything else sent has changed, so the
+ * country isn't sent.
+ */
+function makeCustomer(stripe: Stripe, user: User, after?: string): Promise<Stripe.Customer> {
+  const hour = new Date().toISOString().slice(0, "YYYY-MM-DDTHH".length);
+  return stripe.customers.create(
+    { email: user.email, metadata: { user_id: user.id } },
+    { idempotencyKey: ["llama-customer", user.id, ...(after ? [after] : []), hour].join("-") },
+  );
+}
+
+/**
+ * Gives someone a new customer if the owner has deleted theirs in Stripe, because nothing can be sold to that one. Says
+ * whether they have another now. Stripe must say itself that it was deleted: one it only can't find could belong to another
+ * Stripe account, where they may still be paying. The row is kept, so that they don't get a second free trial.
+ */
+export async function replaceDeleted(env: Env, user: User, old: string, maxRetries?: number): Promise<boolean> {
+  const stripe = stripeFor(env, maxRetries);
+  if (!(await stripe.customers.retrieve(old)).deleted) return false;
+  // Deleting it ended its subscriptions. This saves that, and any trial they had, while Stripe can still be asked by its ID.
+  const last = await syncCustomer(env, old, maxRetries);
+  if (last?.live) return false;
+  const { id } = await makeCustomer(stripe, user, old);
+  // If another click got there first, theirs is kept.
+  await env.DB.prepare("UPDATE billing SET stripe_customer_id = ? WHERE user_id = ? AND stripe_customer_id = ?").bind(id, user.id, old).run();
+  console.warn(`Customer ${old} was deleted in Stripe, so ${id} has taken its place`);
+  return true;
 }
 
 /** An invoice, and what was to be paid for it. */

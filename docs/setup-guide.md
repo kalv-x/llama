@@ -700,7 +700,7 @@ Members can switch plan, cancel, change or remove cards and see receipts by them
 
 On the [Customers page](https://dashboard.stripe.com/customers), look for their email address and open their name. You'll see their subscription, payments and card.
 
-**Don't delete a customer in Stripe.** That person could never buy Premium again with the same Llama account.
+**Don't delete a customer in Stripe.** It ends their Premium straight away, without a refund, and they lose their saved cards. They can buy again, but Llama can't show their earlier receipts.
 
 ### Give a refund
 

@@ -337,7 +337,7 @@ The amount is Stripe's own figure for the next charge, so credit and a waiting s
 | Cancelling just after a trial ends | Ends straight away, no charge | Built |
 | Cancelling while a switch is waiting | Removes the switch first | Built |
 | Two subscriptions by accident | One cancel ends both, owner is alerted | Built |
-| Customer deleted in Stripe | Loses Premium correctly, but can't buy again on the same account. The setup guide says not to delete one | Known limit |
+| Customer deleted in Stripe | Loses Premium correctly. If they buy again, they get a new customer, without a second free trial | Built |
 | Switch costs a cent more than shown | Asks again before charging | Built |
 | Cancel and a switch to monthly pressed together | The cancel wins | Built |
 | Cancel and a switch to yearly at the same instant | They could pay for a year that's also set to end | Known limit |

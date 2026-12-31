@@ -247,6 +247,70 @@ bothWays("someone who already has a subscription", () => {
   });
 });
 
+bothWays("when their customer was deleted in Stripe", () => {
+  const TRIAL = 1_790_000_000;
+  const SUBSCRIBE = { terms: offerTerms("AU", false) };
+  /** Someone who had Premium until the owner deleted their customer, which ended it. */
+  async function deleted() {
+    const customer = await ensureCustomer(env, user, "AU");
+    stripe.addSubscription({ customer, status: "canceled", trial_start: TRIAL });
+    stripe.customers[0].deleted = true;
+    return customer;
+  }
+
+  it("makes them another and carries on, without a second free trial", async () => {
+    const old = await deleted();
+    // Their trial is only known from the customer that was deleted.
+    expect(await choose()).toBe(back("changed"));
+    expect(await choose(SUBSCRIBE)).toEqual(opened());
+    const [, fresh] = stripe.customers;
+    expect(stripe.customers).toHaveLength(2);
+    expect(fresh).toMatchObject({ email: user.email, metadata: { user_id: user.id } });
+    expect(stripe.sessions).toHaveLength(1);
+    expect(stripe.sessions[0].customer).toBe(fresh.id);
+    expect(created().at(-1)!.params.get("subscription_data[trial_period_days]")).toBeNull();
+    expect(await row()).toMatchObject({ stripeCustomerId: fresh.id, trialUsedAt: TRIAL * 1000, status: null });
+    expect(logs.error).not.toHaveBeenCalled();
+    expect(logs.text()).toContain(`Customer ${old} was deleted in Stripe, so ${fresh.id} has taken its place`);
+    // Then it's like any other customer.
+    pay(stripe.sessions[0]);
+    expect(await choose(SUBSCRIBE)).toBe("/account");
+  });
+
+  it("works within the hour that the first one was made in, when Stripe would repeat it", async () => {
+    await choose();
+    stripe.customers[0].deleted = true;
+    expect(await choose()).toEqual(opened());
+    expect((await row()).stripeCustomerId).toBe(stripe.customers[1].id);
+  });
+
+  it("gives two clicks at once the same one", async () => {
+    await deleted();
+    await choose();
+    await Promise.all([choose(SUBSCRIBE), choose(SUBSCRIBE)]);
+    expect(stripe.customers).toHaveLength(2);
+    expect(open()).toHaveLength(1);
+  });
+
+  it("doesn't replace one that Stripe only can't find, because it could be in another account", async () => {
+    const old = await ensureCustomer(env, user, "AU");
+    stripe.customers.length = 0;
+    expect(await choose()).toBe(PROBLEM);
+    expect(stripe.customers).toEqual([]);
+    expect((await row()).stripeCustomerId).toBe(old);
+    expectLogged(old, "resource_missing");
+  });
+
+  it("says so if another can't be made", async () => {
+    const old = await deleted();
+    await syncCustomer(env, old);
+    stripe.fail("POST /v1/customers", 400);
+    expect(await choose(SUBSCRIBE)).toBe(PROBLEM);
+    expect((await row()).stripeCustomerId).toBe(old);
+    expectLogged(old, "couldn't be replaced");
+  });
+});
+
 bothWays("when the page showed something that no longer applies", () => {
   const CHANGED = back("changed");
   /** Sent back to look again, and no page was made or closed. */

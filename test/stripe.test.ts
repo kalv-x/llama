@@ -325,7 +325,8 @@ describe("the fake", () => {
   it("won't expire a session that isn't open", async () => {
     fakeStripe();
     const stripe = stripeFor(env, 0);
-    const session = await stripe.checkout.sessions.create({ mode: "subscription", customer: "cus_x" });
+    const { id: customer } = await stripe.customers.create({});
+    const session = await stripe.checkout.sessions.create({ mode: "subscription", customer });
     expect((await stripe.checkout.sessions.expire(session.id)).status).toBe("expired");
     await expect(stripe.checkout.sessions.expire(session.id)).rejects.toMatchObject({ statusCode: 400 });
   });

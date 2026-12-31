@@ -225,6 +225,13 @@ export function fakeStripe(): FakeStripe {
     return found;
   };
 
+  /** What Stripe says about the sessions of a customer that it doesn't have, or that has been deleted. It still lists their subscriptions. */
+  const checkBuyer = (id?: string) => {
+    if (id && !fake.customers.some((c) => c.id === id && !c.deleted)) {
+      throw new StripeFailure(400, `No such customer: '${id}'`, "resource_missing", undefined, "customer");
+    }
+  };
+
   /** Newest first, as Stripe lists things. */
   const listOf = (items: Obj[], path: string, limit = "10") => ({
     object: "list", url: path, has_more: items.length > Number(limit), data: [...items].reverse().slice(0, Number(limit)),
@@ -496,6 +503,7 @@ export function fakeStripe(): FakeStripe {
     }
 
     if (route === "POST checkout/sessions") {
+      checkBuyer(p.customer);
       const id = newId("cs_test"), uiMode = p.ui_mode ?? "hosted_page", hosted = uiMode === "hosted_page";
       if (!["hosted_page", "embedded_page", "form", "elements"].includes(uiMode)) refuse(`Invalid ui_mode: ${uiMode}`);
       for (const name of hosted ? ["return_url"] : ["success_url", "cancel_url"]) {
@@ -523,6 +531,7 @@ export function fakeStripe(): FakeStripe {
       });
     }
     if (route === "GET checkout/sessions") {
+      checkBuyer(p.customer);
       return listOf(fake.sessions.filter((s) => (!p.customer || s.customer === p.customer)
         && (!p.status || s.status === p.status))
         .map((s) => (fake.listsSecrets ? s : { ...s, client_secret: null })), path, p.limit);
