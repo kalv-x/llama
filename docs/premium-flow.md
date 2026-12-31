@@ -326,7 +326,8 @@ The amount is Stripe's own figure for the next charge, so credit and a waiting s
 | A form is closed while the bank is approving it | Stripe cancels that payment, so nothing is charged | Built |
 | A payment is about to be taken after a trial or renewal | Account says "Next payment: Due now" with the amount | Built |
 | Two different plans clicked at once | Nobody lands on a plan they didn't choose | Built |
-| Travelling, so location and country differ | The chosen country sets the currency, not the location | Built |
+| Travelling, so location and country differ | The country chosen on the page sets the currency, and is the one Stripe records. The payment form doesn't ask again | Built |
+| Comes back from another country with a card saved earlier | Charged in the new country's currency, but Stripe keeps the country saved with that card, and refuses a different one | Known limit |
 | Price changes while the page is open | Shows the new terms before any payment | Built |
 | Price differs between the site and Stripe | Refuses to sell, logs it | Built |
 | Trying for a second free trial | Once per account, even after cancelling | Built |

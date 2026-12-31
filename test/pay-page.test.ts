@@ -122,6 +122,13 @@ describe("the pop-up", () => {
     await subscribe(stripe, user, { status: "canceled", trial_start: 1_790_000_000 });
     expect((await readPopup("/premium?country=NZ")).says("monthly")).toEqual(["Monthly plan, NZ$15 a month.", "Pay NZ$15"]);
   });
+
+  it.each([["AU", "Australia"], ["NZ", "New Zealand"], ["SG", "Singapore"]])("says which country the price is for, and gives it to Stripe (%s)", async (code, name) => {
+    // Wherever they are now.
+    const { popup } = await readPopup(`/premium?country=${code}`);
+    expect(popup).toContain(`<p>You're paying from ${name}. To change country, close this and choose another on the page.</p>`);
+    expect(popup).toContain(`data-pay-country="${code}"`);
+  });
 });
 
 describe("where there's nothing to pay here", () => {

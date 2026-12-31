@@ -72,7 +72,7 @@ function makePage(address: string) {
   Object.assign(parts.last, { before: (row: Row) => void rows.push(row) });
   Object.assign(parts.pick, { hidden: true, querySelectorAll: (selector: string) => (selector === "[data-pay-row]" ? [...rows] : logos) });
   popup.hidden = true;
-  popup.dataset = { key: "pk_test_fake", payExpired: EXPIRED_WORDS };
+  popup.dataset = { key: "pk_test_fake", payExpired: EXPIRED_WORDS, payCountry: "NZ" };
   const form = Object.assign(new El(), {
     action: "https://llama.test/premium/checkout", elements: { plan: { value: "yearly" } },
     querySelector: () => button,
@@ -175,8 +175,9 @@ let errors: ReturnType<typeof vi.spyOn>;
 let listeners: Record<string, (event: any) => void>;
 
 /** Loads the page and its script. Stripe's script arrives too, unless told otherwise. */
-async function load({ address = "https://llama.test/premium", script = "loads", box = true, adding = false } = {}) {
+async function load({ address = "https://llama.test/premium", script = "loads", box = true, adding = false, country = true } = {}) {
   page = makePage(address);
+  if (!country) delete page.popup.dataset.payCountry;
   if (!box) delete page.parts.save;
   if (adding) {
     // That form has only its button. Its pop-up has no plans, and no saved cards to choose from.
@@ -239,6 +240,9 @@ async function expectStripesPage() {
   expect(page.canPay()).toBe(false);
 }
 
+/** What Stripe is told of someone who pays from there. */
+const FROM_NZ = { billingAddress: { address: { country: "NZ" } } };
+
 describe("opening", () => {
   it("shows the pop-up at once, then the form for the session it was given", async () => {
     await load();
@@ -272,7 +276,7 @@ describe("opening", () => {
     page.press();
     await settle();
     expect(stripe.options).toHaveLength(1);
-    expect(Object.keys(stripe.options[0])).toEqual(["clientSecret", "elementsOptions"]);
+    expect(Object.keys(stripe.options[0])).toEqual(["clientSecret", "defaultValues", "elementsOptions"]);
     expect(stripe.options[0].clientSecret).toBeInstanceOf(Promise);
     expect([stripe.secrets, stripe.live()]).toEqual([[], []]);
     arrive(Response.json({ clientSecret: "cs_slow_secret" }));
@@ -284,8 +288,22 @@ describe("opening", () => {
   it("has only a card in the main form", async () => {
     await load();
     await openForm();
-    expect(stripe.cards[0].options).toEqual({ layout: "tabs", wallets: { link: "never", applePay: "never", googlePay: "never" } });
+    expect(stripe.cards[0].options).toMatchObject({ layout: "tabs", wallets: { link: "never", applePay: "never", googlePay: "never" } });
     expect(stripe.cards[0].place).toBe(page.parts.card);
+  });
+
+  it("tells Stripe the country they chose, and doesn't ask for it again, because the price wouldn't follow", async () => {
+    await load();
+    await openForm();
+    expect(stripe.options[0].defaultValues).toEqual(FROM_NZ);
+    expect(stripe.cards[0].options.fields).toEqual({ billingDetails: { address: { country: "never" } } });
+  });
+
+  it("asks for the country on a page from before Llama gave it", async () => {
+    await load({ country: false });
+    await openForm();
+    expect(stripe.options[0]).not.toHaveProperty("defaultValues");
+    expect(stripe.cards[0].options).not.toHaveProperty("fields");
   });
 
   it("shows the outline again each time", async () => {
@@ -1365,6 +1383,12 @@ describe("adding a card", () => {
     });
     vi.stubGlobal("FormData", class { *[Symbol.iterator]() {} });
     await load({ address: "https://llama.test/account", adding: true });
+  });
+
+  it("starts on the country they pay from, but lets them change it", async () => {
+    await openForm();
+    expect(stripe.options[0].defaultValues).toEqual(FROM_NZ);
+    expect(stripe.cards[0].options).not.toHaveProperty("fields");
   });
 
   it("opens the same way, and confirms with Stripe", async () => {

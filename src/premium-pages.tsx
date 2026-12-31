@@ -40,8 +40,10 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
         stripeKey={popupKey} title={state.trial ? "Start your free trial" : "Subscribe"}
         button={state.trial ? "Start free trial" : payNow(choices.plan ?? "yearly", country)} busy={state.trial ? "Saving…" : "Paying…"}
         problem="Something went wrong with your payment, so try again, or close this and start over." buying demo={site.demo}
+        country={country}
       >
         {PLANS.map((plan) => <PaySummary plan={plan} country={country} trial={state.trial} />)}
+        <p>You're paying from {COUNTRIES[country].name}. To change country, close this and choose another on the page.</p>
       </PayPopup>
     )}>
       <div class="heading-row">
@@ -148,10 +150,10 @@ const TermsLinks = ({ newTab }: { newTab?: boolean }) => {
   return <p>Read our {link("/terms", "terms")} and {link("/refunds", "refund policy")}.</p>;
 };
 
-/** The shape of the card fields and the button, while they load. */
-const PayOutline = () => (
+/** The shape of the card fields and the button, while they load. Only the form for adding a card asks for a country. */
+const PayOutline = ({ country }: { country: boolean }) => (
   <div class="pay-outline" data-pay-outline aria-hidden="true">
-    {["wide", "", "", "wide"].map((width) => <div class={width || undefined}><i></i><b></b></div>)}
+    {["wide", "", "", ...(country ? ["wide"] : [])].map((width) => <div class={width || undefined}><i></i><b></b></div>)}
     <div class="wide"><b></b></div>
   </div>
 );
@@ -179,7 +181,7 @@ const CardChoice = () => (
  * Llama's payment form, around the card fields and other buttons that Stripe puts in it. It stays hidden without
  * public/pay.js, which opens it for any form that has data-pay.
  */
-export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, buying, demo, children }: {
+export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, buying, country, demo, children }: {
   stripeKey: string; title: string;
   /** The words on Llama's button. What is said about a plan can have its own, in data-pay-button. */
   button: string;
@@ -191,11 +193,13 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, b
   problem: string; children?: Child;
   /** Whether this is to buy something, which has terms and can be paid with a saved card. If not, it adds a card. */
   buying?: boolean;
+  /** Where they pay from. Stripe's form only asks for it when adding a card, and then starts on this. */
+  country: CountryCode;
   /** Whether to say what to pay with, because this covers the notice at the top of the demo. */
   demo: boolean;
 }) => (
   <div
-    class="pay" data-pay-popup data-key={stripeKey} hidden
+    class="pay" data-pay-popup data-key={stripeKey} data-pay-country={country} hidden
     data-pay-expired="This form has expired. Close it and start again."
     // Stripe only takes the answer about saving a card itself when someone buys. Otherwise it's sent to Llama first.
     data-pay-agree={buying ? undefined : "/account/card/agree"}
@@ -214,7 +218,7 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, b
       <p class="unseen" role="status" data-pay-status></p>
       {buying && <CardChoice />}
       <div class="pay-body">
-        <PayOutline />
+        <PayOutline country={!buying} />
         <div class="pay-form pay-waiting" data-pay-form>
           <div class="pay-fields" data-pay-fields>
             <div data-pay-card></div>

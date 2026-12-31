@@ -29,6 +29,11 @@
   const cardPlace = part("card"), expressPlace = part("express");
   /** Where Llama is told whether to save the card. Undefined when buying, because then Stripe is told with the payment. */
   const agreeAt = popup.dataset.payAgree;
+  /**
+   * Where they pay from. When buying, they chose it on the page and it set the price, so Stripe's form doesn't ask again:
+   * another answer there couldn't change the price. When adding a card, it's only what that form starts on.
+   */
+  const country = popup.dataset.payCountry, from = country && { address: { country } };
   const usualProblem = problem.textContent, usualButton = payButton.textContent;
   /** Hides something that Stripe is still working on. It must keep its width, so it can't be `hidden`. */
   const WAITING = "pay-waiting";
@@ -245,11 +250,16 @@
 
   async function showForm(attempt, stripe, secret) {
     if (attempt.over) return;
-    const checkout = stripe.initCheckoutElementsSdk({ clientSecret: secret, elementsOptions: {
-      appearance: appearance(),
-      // Llama has its own list and box. When adding a card, Stripe has neither.
-      ...(pick && { savedPaymentMethod: { enableSave: "never", enableRedisplay: "never" } }),
-    } });
+    const checkout = stripe.initCheckoutElementsSdk({
+      clientSecret: secret,
+      // Otherwise Stripe goes by where they are now, and keeps that as their country.
+      ...(from && { defaultValues: { billingAddress: from } }),
+      elementsOptions: {
+        appearance: appearance(),
+        // Llama has its own list and box. When adding a card, Stripe has neither.
+        ...(pick && { savedPaymentMethod: { enableSave: "never", enableRedisplay: "never" } }),
+      },
+    });
     const loaded = await checkout.loadActions();
     if (attempt.over) return;
     if (loaded.type !== "success") throw new Error(loaded.error.message);
@@ -265,6 +275,7 @@
     // Llama's button is for the card alone, so nothing here offers to save it to Link.
     const card = addPiece(attempt, checkout.createPaymentElement({
       layout: "tabs", wallets: { link: "never", applePay: "never", googlePay: "never" },
+      ...(pick && from && { fields: { billingDetails: { address: { country: "never" } } } }),
     }));
     const ready = new Promise((resolve, reject) => {
       card.on("ready", resolve);

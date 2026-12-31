@@ -817,7 +817,7 @@ describe("the Account page", () => {
     await member();
     const { html } = await visit("/account");
     const popup = popupOf(html);
-    expect(popup).toMatch(/^<\/footer><div class="pay" data-pay-popup="true" data-key="pk_test_fake" hidden=""/);
+    expect(popup).toMatch(/^<\/footer><div class="pay" data-pay-popup="true" data-key="pk_test_fake" data-pay-country="AU" hidden=""/);
     expect(popup).toContain('<h2 id="pay-title">Add a new card</h2>');
     expect(payButton(html)).toBe("Add and use this card");
     expect([orLine(html), busy(html)]).toEqual(["or", "Saving…"]);
