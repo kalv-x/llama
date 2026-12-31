@@ -20,10 +20,10 @@ You don't need to do all of this now. Find where you are in the table, and stop 
 **Terminal has to be in Llama's folder.** Each part starts with this command, which takes you there. Every new Terminal window needs it too:
 
 ```
-cd ~/Career/*/llama
+cd path/to/llama
 ```
 
-The `*` stands for whichever folder inside `Career` holds `llama`. If it worked, nothing is printed and the line you type on now says `llama`. If you see `no matches found` or `no such file or directory`, copy the whole line again. If that doesn't help, type `cd` and a space, drag the `llama` folder from Finder into Terminal, and press Return.
+Replace `path/to/llama` with where your copy is. The easiest way is to type `cd` and a space, drag the `llama` folder from Finder into Terminal, and press Return. If it worked, nothing is printed and the line you type on now says `llama`.
 
 **A key is a long password that lets Llama use another service.** Only ever paste one in two places: the file `.dev.vars`, or Terminal when `npx wrangler secret put` asks for it. Never put one in a chat, an email or any other file.
 
@@ -38,7 +38,7 @@ The `*` stands for whichever folder inside `Career` holds `llama`. If it worked,
 1. Go to Llama's folder:
 
    ```
-   cd ~/Career/*/llama
+   cd path/to/llama
    ```
 
 2. Check that Node.js is installed. It's the program that runs Llama.
@@ -92,7 +92,7 @@ A **sandbox** is a practice copy of Stripe. Cards are pretend and no money moves
 2. **Go to Llama's folder,** in a new Terminal window:
 
    ```
-   cd ~/Career/*/llama
+   cd path/to/llama
    ```
 
 3. **Open the file that holds your keys:**
@@ -215,7 +215,7 @@ Resend is the service that sends Llama's emails. Until you add a web address you
 3. Go to Llama's folder:
 
    ```
-   cd ~/Career/*/llama
+   cd path/to/llama
    ```
 
    Then open your keys:
@@ -249,7 +249,7 @@ You only need this for a real site. You need a **domain**, which is a web addres
 5. Go to Llama's folder:
 
    ```
-   cd ~/Career/*/llama
+   cd path/to/llama
    ```
 
    Then open Llama's settings:
@@ -277,7 +277,7 @@ You need the sandbox's secret and publishable keys from part 2 in `.dev.vars`.
 1. Go to Llama's folder:
 
    ```
-   cd ~/Career/*/llama
+   cd path/to/llama
    ```
 
 2. Connect Cloudflare:
@@ -343,7 +343,7 @@ The rest of this part is for Llama's own site, not the demo.
 **Probably not done.** To check, go to Llama's folder:
 
 ```
-cd ~/Career/*/llama
+cd path/to/llama
 ```
 
 Then look for the live database:
@@ -434,7 +434,7 @@ If that prints a line, Llama has been online before, and you only need [Publish 
 Go to Llama's folder:
 
 ```
-cd ~/Career/*/llama
+cd path/to/llama
 ```
 
 Then publish:
@@ -607,7 +607,7 @@ Your real account has its own keys, settings and prices. Nothing carries over fr
 7. **Give the live site two of its three Stripe keys.** Go to Llama's folder:
 
    ```
-   cd ~/Career/*/llama
+   cd path/to/llama
    ```
 
    Then run this, and paste the signing secret you just revealed. It starts with `whsec_`.
@@ -729,7 +729,7 @@ A **log** is the site's diary of what it did and what failed.
 - **Right now:** go to Llama's folder:
 
   ```
-  cd ~/Career/*/llama
+  cd path/to/llama
   ```
 
   Run this, then do the thing that fails. Press Control and C to stop.
@@ -771,7 +771,7 @@ This stops new people buying. Members keep Premium, and everything on their Acco
 1. Go to Llama's folder:
 
    ```
-   cd ~/Career/*/llama
+   cd path/to/llama
    ```
 
 2. Open the file:

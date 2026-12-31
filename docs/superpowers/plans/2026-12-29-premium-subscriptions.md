@@ -802,7 +802,7 @@ From the owner's notes at the second Stop 3, and drawn in `docs/design/account-w
 
 ### Task 17: The setup guide
 
-For the owner, who isn't a developer and has said they get lost in long processes. Rewritten on 29 December 2026: the test clock page in the first version is dropped, because the sandbox scripts already cover it.
+Written for someone who isn't a developer. Rewritten on 29 December 2026: the test clock page in the first version is dropped, because the sandbox scripts already cover it.
 
 **Files:**
 - Create: `docs/setup-guide.md`
