@@ -95,7 +95,7 @@ describe("the offer", () => {
       expect(page.main).toContain("<h1>Get Llama Premium</h1>");
       expect(page.text).toContain(`Free A$0 ${FREE}`);
       expect(page.text).toContain(PREMIUM);
-      expect(page.main).toMatch(/<label>Paying from <select name="country">/);
+      expect(page.main).toMatch(/<label>Paying from <select name="country" autocomplete="off">/);
       expect(page.main.match(/Start 7-day free trial<\/button>/g)).toHaveLength(1);
       expect(page.text).not.toMatch(/fair use|unlimited AI/i);
     }
@@ -228,13 +228,14 @@ describe("countries", () => {
   it("can be changed without losing anything", async () => {
     const trip = await newTrip();
     const page = await visit(`/premium?feature=route&trip=${trip}&plan=monthly`, from("NZ"));
-    const form = '<form class="actions" method="get" action="/premium">';
+    const form = '<form class="country" method="get" action="/premium" data-country-form="true">';
     expect(page.main).toContain(form);
     expect(page.hidden(form)).toEqual({ feature: "route", trip, plan: "monthly" });
-    expect(page.main).toMatch(/<label>Paying from <select name="country">/);
+    expect(page.main).toMatch(/<label>Paying from <select name="country" autocomplete="off">/);
     expect(page.main).toContain('<option value="NZ" selected="">New Zealand</option>');
     expect(page.main.match(/selected=""/g)).toHaveLength(1);
-    expect(page.main).toContain("Change</button>");
+    // It applies by itself, so the button is only there without JavaScript.
+    expect(page.main).toMatch(/<\/label><noscript><button class="button quiet">Change<\/button><\/noscript><\/form>/);
     expect((await visit("/premium")).hidden(form)).toEqual({});
   });
 

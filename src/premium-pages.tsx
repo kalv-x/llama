@@ -80,13 +80,15 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
   );
 };
 
+/** Applies as soon as a country is chosen, by public/app.js. The button is only for when JavaScript is off. */
 const ChangeCountry = ({ country, choices }: { country: CountryCode; choices: Choices }) => (
-  <form class="actions" method="get" action="/premium">
+  <form class="country" method="get" action="/premium" data-country-form>
     <Hidden fields={choices} />
-    <label>Paying from <select name="country">
+    {/* Otherwise some browsers bring back an earlier choice, beside the prices of another country. */}
+    <label>Paying from <select name="country" autocomplete="off">
       {Object.entries(COUNTRIES).map(([code, { name }]) => <option value={code} selected={code === country}>{name}</option>)}
     </select></label>
-    <button class="button quiet">Change</button>
+    <noscript><button class="button quiet">Change</button></noscript>
   </form>
 );
 

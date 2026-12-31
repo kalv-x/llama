@@ -33,6 +33,27 @@ for (const form of document.querySelectorAll("[data-confirm]")) {
   });
 }
 
+// Choosing a country shows its prices straight away, and keeps the plan that's chosen by then.
+const countryForm = document.querySelector("[data-country-form]");
+if (countryForm) {
+  const { country } = countryForm.elements, CHOSEN = "country-chosen";
+  country.addEventListener("change", () => {
+    const choices = new URLSearchParams(new FormData(countryForm));
+    const plan = document.querySelector("input[name=plan]:checked")?.value;
+    if (plan) choices.set("plan", plan);
+    try {
+      sessionStorage.setItem(CHOSEN, "1");
+    } catch {} // Some privacy settings block it, and it's only for the focus below.
+    // The Back button then leads to where they came from, not through each country they tried.
+    location.replace(`${countryForm.action}?${choices}`);
+  });
+  // With a keyboard, some browsers choose each country on the way to the one that's wanted, so they carry on from here.
+  try {
+    if (sessionStorage.getItem(CHOSEN)) country.focus();
+    sessionStorage.removeItem(CHOSEN);
+  } catch {}
+}
+
 // The dark bar for testing. Some of its shortcuts take a while, so none can be pressed twice.
 const testing = document.querySelector("[data-testing]");
 testing?.addEventListener("submit", (event) => {

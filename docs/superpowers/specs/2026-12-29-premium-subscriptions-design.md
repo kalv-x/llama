@@ -342,7 +342,7 @@ Llama sends these through Resend, which it already uses for sign-in codes:
 
 Decided by the owner. `src/config.ts` holds the list of countries, so adding one later is a small change once its tax and prices are settled.
 
-- Set the country from Cloudflare's visitor country, and let people change it. Llama's customers travel, so location alone would get it wrong. If it is unknown, use Australia.
+- Set the country from Cloudflare's visitor country, and let people change it. Choosing another applies straight away and keeps the chosen plan (a button is there only without JavaScript). Llama's customers travel, so location alone would get it wrong. If it is unknown, use Australia.
 - For a visitor anywhere else, say "Premium is available in Australia, New Zealand and Singapore for now", with a way to choose one of them if they live there.
 - Checkout asks only for a card. The country is asked once, as "Paying from" on the Premium page: it sets the price, and Llama gives it to Stripe. Stripe's form used to ask again, starting from where the person was, and a different answer there couldn't change the price. Adding a card on the Account page still asks for a country, starting from theirs, and so does Stripe's own page. A name and street address aren't needed in these countries, and leaving them out makes a small purchase quicker. If a wallet, Link or Stripe's own page gives a country outside the three, honour the sale and log it for the owner. Selling somewhere that taxes by address, such as the US, would need more.
 

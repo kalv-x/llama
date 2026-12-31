@@ -74,7 +74,9 @@ label { display: block; font-weight: 650; }
 input { display: block; width: 100%; min-width: 0; height: 3.1rem; margin-top: 0.35rem; padding: 0 0.8rem; border: 2px solid var(--ink); border-radius: 3px; background: #fff; color: var(--ink); font: 400 1.0625rem Atkinson, system-ui, sans-serif; appearance: none; }
 input::placeholder { color: #6a7296; }
 input:is([type="radio"], [type="checkbox"]) { flex: none; width: 1.25rem; height: 1.25rem; margin: 0.15rem 0 0; accent-color: var(--ink); appearance: auto; }
-select { height: 3.1rem; max-width: 100%; padding: 0 0.8rem; border: 2px solid var(--ink); border-radius: 3px; background: #fff; color: var(--ink); font: 400 1.0625rem Atkinson, system-ui, sans-serif; }
+/* Browsers each draw their own arrow, some of them right against the edge, so this has Llama's. */
+select { height: 2.75rem; max-width: 100%; padding: 0 2.5rem 0 0.9rem; border: 1px solid #6a7296; border-radius: 3px; background: #fff url(/chevron.svg) right 0.85rem center / 1rem no-repeat; color: var(--ink); font: 600 1.0625rem Atkinson, system-ui, sans-serif; appearance: none; cursor: pointer; }
+select:hover { border-color: var(--ink); background-color: var(--sky); }
 .stack { display: grid; gap: 1rem; justify-items: start; }
 .stack label { width: 100%; }
 .code { font-size: 1.5rem; letter-spacing: 0.2em; font-variant-numeric: tabular-nums; }
@@ -269,6 +271,9 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 
 .heading-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 1rem 2rem; }
 .heading-row > div:first-child { min-width: 0; }
+.country, .country label { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.country { align-self: center; }
+.country label { color: #4d5785; font-weight: 400; }
 .dates { margin-top: 0.4rem; font-size: 1.15rem; }
 .trip-list li { display: grid; grid-template-columns: 1fr auto auto; gap: 0.25rem 2rem; align-items: center; padding: 0.9rem 0; border-top: 1px solid var(--line); }
 .trip-list li:last-child { border-bottom: 1px solid var(--line); }
