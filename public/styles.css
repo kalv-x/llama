@@ -113,6 +113,12 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 .account-top p { color: #4d5785; overflow-wrap: anywhere; }
 .account > :is(.notice, .problem) { max-width: none; margin-bottom: 1rem; padding: 0.9rem 1.75rem; border: 0; border-radius: 8px; }
 .account > .notice { background: #eef3fa; }
+/* A payment that has just gone through. */
+.account > .done { display: flex; align-items: flex-start; gap: 0.9rem; padding-block: 1.25rem; background: #e4f1ea; }
+.done-title { font: 750 1.35rem/1.25 var(--display); }
+.done-title + p { margin-top: 0.25rem; }
+.tick { flex: none; width: 1.7rem; height: 1.7rem; fill: var(--green); }
+.tick path { fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .account > .problem { background: #fdeef1; }
 .membership { padding: 1.75rem; border-radius: 8px; background: #fff6da; }
 .membership.owing { background: #fdeef1; }

@@ -224,8 +224,8 @@ flowchart TD
     Q1 -- No --> N["Show the new amount,<br/>charge nothing"] --> A
     Q1 -- Yes --> GO["Ask Stripe to switch"]
     GO --> R{"Result"}
-    R -- Worked --> OK["New plan shown on /account"]
-    R -- "Card declined" --> D["Nothing charged,<br/>plan unchanged"]
+    R -- Worked --> OK["New plan shown on /account,<br/>with what was paid, the card and a receipt"]
+    R -- "Card declined, or no card" --> D["Nothing charged,<br/>plan unchanged"]
     R -- "Bank must approve" --> B["Can't be done here yet,<br/>nothing changed"]
     R -- "No clear answer" --> U["We couldn't check whether<br/>that went through"]
     OK --> KY["Keep yearly: undoes a<br/>switch that's waiting"]
@@ -339,6 +339,7 @@ The amount is Stripe's own figure for the next charge, so credit and a waiting s
 | Two subscriptions by accident | One cancel ends both, owner is alerted | Built |
 | Customer deleted in Stripe | Loses Premium correctly. If they buy again, they get a new customer, without a second free trial | Built |
 | Switch costs a cent more than shown | Asks again before charging | Built |
+| Switching to yearly with no card | Asks for a card instead of offering to pay | Built |
 | Cancel and a switch to monthly pressed together | The cancel wins | Built |
 | Cancel and a switch to yearly at the same instant | They could pay for a year that's also set to end | Known limit |
 | A new bill appears while adding a card | Isn't charged, and the new amount is shown | Built |

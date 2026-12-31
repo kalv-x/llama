@@ -16,6 +16,7 @@ const DUE = "You can switch plan once your latest payment goes through.";
 const OWING = "You can switch plan once you've paid what you owe.";
 const SEVERAL = "You have more than one subscription, so you can't switch plan. Cancel Premium first, then choose a plan.";
 const DECLINED = "Your card was declined, so nothing has changed. Use another card, then switch again.";
+const NO_CARD = "There's no card on your account, so nothing has changed. Add a card, then switch again.";
 const APPROVE = "Nothing has changed. Your bank needs to approve this payment, which you can't do here yet.";
 const FAILED = "That didn't work. Nothing has changed.";
 const UNKNOWN = "We couldn't check if that went through. Check again in a minute.";
@@ -45,7 +46,12 @@ beforeEach(async () => {
   logs = catchLogs();
 });
 
-const subscriber = (o?: Record<string, unknown>, country?: CountryCode) => subscribe(stripe, user, o, country);
+/** They pay with a Visa ending in 4242, unless told otherwise. */
+const subscriber = async (o?: Record<string, unknown>, country?: CountryCode) => {
+  const customer = await ensureCustomer(env, user, country ?? "AU");
+  const card = stripe.addCard({ customer, last4: "4242", card: { brand: "visa" } });
+  return subscribe(stripe, user, { default_payment_method: card.id, ...o }, country);
+};
 /** Someone in New Zealand who has just paid NZ$15 for a month. */
 const monthly = (o?: Record<string, unknown>) => subscriber({ plan: "monthly", currency: "nzd", periodEnd: IN_A_MONTH, ...o }, "NZ");
 const yearly = (o?: Record<string, unknown>) => subscriber({ currency: "nzd", ...o }, "NZ");
@@ -99,7 +105,7 @@ describe("monthly to yearly", () => {
     const page = await visit("/account/switch?to=yearly");
     expect(page.html).toContain("<title>Switch to yearly | Llama</title>");
     expect(page.main).toContain("<h1>Switch to yearly</h1>");
-    expect(page.text).toContain("Yearly plan NZ$75 Unused days on your monthly plan −NZ$15 Pay today NZ$60 Your next payment is NZ$75 on 29 December 2027. Pay NZ$60 Keep monthly");
+    expect(page.text).toContain("Yearly plan NZ$75 Unused days on your monthly plan −NZ$15 Pay today NZ$60 Your next payment is NZ$75 on 29 December 2027. We'll charge your Visa ending in 4242. Use another card Pay NZ$60 Keep monthly");
     expect(page.main).toContain('<button class="button">Pay NZ$60</button>');
     expect(page.hidden("<form")).toEqual({ to: "yearly", at: String(NOW), dueNow: "6000", amount: "7500" });
     expect(sent()).toEqual([]);
@@ -110,7 +116,8 @@ describe("monthly to yearly", () => {
     expect(sent()[0].idempotencyKey).toBe(`llama-switch-${id}-yearly-${NOW}`);
     expect(charges()).toEqual([6000]);
     const after = await visit(back);
-    expect(after.main).toContain(`<p class="notice" role="status">${now("yearly")}</p>`);
+    expect(after.text).toContain(`${now("yearly")} You paid NZ$60 with your Visa ending in 4242. Download receipt`);
+    expect(after.main).toContain(`<a href="${stripe.invoices[0].invoice_pdf}">Download receipt</a>`);
     expect(after.text).toContain("Yearly plan Your next payment is NZ$75 on 29 December 2027. Switch to monthly");
     expect(after.text).toContain("29 December 2026 Yearly plan NZ$60 Download");
     expect(logs.text()).toBe("");
@@ -573,7 +580,6 @@ describe("when the payment doesn't work", () => {
   it.each<[string, NonNullable<FakeStripe["cardProblem"]>, string, string]>([
     ["declined", { code: "card_declined", decline_code: "generic_decline" }, "declined", DECLINED],
     ["expired", { code: "expired_card" }, "declined", DECLINED],
-    ["missing", { code: "resource_missing", status: 400 }, "declined", DECLINED],
     ["the bank must approve", { code: "subscription_payment_intent_requires_action" }, "approve", APPROVE],
     ["the bank must approve (invoice)", { code: "invoice_payment_intent_requires_action" }, "approve", APPROVE],
     ["the bank must approve (card)", { code: "card_declined", decline_code: "authentication_required" }, "approve", APPROVE],
@@ -895,6 +901,89 @@ describe("the bill that Stripe made", () => {
     await chargedAfter(() => void (stripe.customers.at(-1)!.balance = -1000), false);
     expect(charges()).toEqual([5000]);
     expect(logs.text()).toBe("");
+  });
+});
+
+describe("someone with no card", () => {
+  const cardless = () => monthly({ default_payment_method: null });
+
+  it("is asked to add one instead of to pay", async () => {
+    await cardless();
+    const page = await visit("/account/switch?to=yearly");
+    expect(page.text).toContain("Pay today NZ$60 Your next payment is NZ$75 on 29 December 2027."
+      + " There's no card on your account to pay with. Add one first, then come back to switch. Add a card Keep monthly");
+    expect(page.main).not.toContain("<form");
+    // Where that leads.
+    expect(page.main).toContain('<a class="button" href="/account#cards">Add a card</a>');
+    expect((await visit("/account")).main).toContain('id="cards"');
+  });
+
+  it("can switch if there's nothing to pay", async () => {
+    await cardless();
+    stripe.customers.at(-1)!.balance = -9000;
+    expect(await confirm("yearly")).toBe("/account?change=switched-yearly");
+  });
+
+  it("is told so if it was removed after they opened the page", async () => {
+    const subscription = await monthly(), before = await row(), form = await formFor("yearly");
+    subscription.default_payment_method = null;
+    stripe.cardProblem = { code: "resource_missing", status: 400 };
+    const back = await press("/account/switch", form);
+    expect(back).toBe("/account?change=no-card");
+    const page = await visit(back);
+    expect(page.main).toContain('<p class="problem" role="alert">');
+    expect(page.text).toContain(NO_CARD);
+    expect(planOf(subscription)).toBe("price_monthly");
+    expect(await row()).toMatchObject({ plan: "monthly", currentPeriodEnd: before.currentPeriodEnd });
+    expect(stripe.invoices).toEqual([]);
+  });
+
+  it("isn't told that they have none if they've added one since, or if that can't be told", async () => {
+    const { id } = await monthly();
+    expect((await visit("/account?change=no-card")).main).not.toMatch(/role="(status|alert)"/);
+    stripe.fail(`${LIST}/${id}`, 500);
+    const page = await visit("/account/switch?to=yearly");
+    expect(page.text).toContain("29 December 2027. Pay NZ$60 Keep monthly");
+    expectLogged("is paid with couldn't be read");
+  });
+});
+
+describe("what the page says was paid", () => {
+  it("is the card that was charged, even if another is in use by now", async () => {
+    const subscription = await monthly();
+    await confirm("yearly");
+    subscription.default_payment_method = stripe.addCard({ customer: subscription.customer }).id;
+    const { text } = await visit("/account?change=switched-yearly");
+    expect(text).toContain("You paid NZ$60 with your Visa ending in 4242.");
+    expect(text).toContain("Mastercard ending in 4444 Expires 12/30 In use");
+  });
+
+  it("is nothing if credit covered it", async () => {
+    await monthly();
+    stripe.customers.at(-1)!.balance = -9000;
+    expect((await visit(await confirm("yearly"))).text).toContain(`${now("yearly")} Your credit covered it, so you weren't charged.`);
+  });
+
+  it("is nothing during a trial", async () => {
+    await monthly({ status: "trialing", trial_start: NOW / 1000, periodEnd: IN_A_WEEK });
+    expect((await visit(await confirm("yearly"))).text).toContain(`${now("yearly")} You haven't been charged. You'll pay when your trial ends.`);
+  });
+
+  it("leaves out the card if that can't be read", async () => {
+    await monthly();
+    const back = await confirm("yearly");
+    stripe.fail("/v1/invoice_payments", 500);
+    expect((await visit(back)).text).toContain(`${now("yearly")} You paid NZ$60. Download receipt`);
+    expectLogged("The card that paid invoice");
+  });
+
+  it("isn't said if the payment can't be read", async () => {
+    await monthly();
+    const back = await confirm("yearly");
+    stripe.fail("/v1/invoices", 500);
+    const page = await visit(back);
+    expect(page.main).toContain(`<p class="notice" role="status">${now("yearly")}</p>`);
+    expect(page.text).not.toContain("You paid");
   });
 });
 

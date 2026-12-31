@@ -401,6 +401,7 @@ export function fakeStripe(): FakeStripe {
       const amount_due = owed < MINIMUM ? 0 : owed;
       fake.addInvoice({
         customer: customer.id, subscription: subscription.id, currency: subscription.currency, total, amount_due, amount_paid: amount_due, paid_at: today,
+        paid_with: subscription.default_payment_method ?? customer.invoice_settings.default_payment_method,
         lines: { object: "list", has_more: false, data: [
           // The credit for the rest of the old period, then the new one.
           ...(prorated ? [{ ...lineOf(subscription, used - paid), period: { start: today, end } }] : []), lineOf(subscription, amount),
@@ -737,6 +738,14 @@ export function fakeStripe(): FakeStripe {
         if (s.latest_invoice === invoice.id && ["past_due", "unpaid"].includes(s.status)) s.status = "active";
       }
       return invoice;
+    }
+    if (route === "GET invoice_payments") {
+      const { id, amount_paid, paid_with: card } = byId(fake.invoices, p.invoice, "invoice");
+      const payment_method = expand.includes("data.payment.payment_intent.payment_method") && card ? byId(fake.paymentMethods, card, "payment_method") : card ?? null;
+      return listOf(amount_paid > 0 ? [{
+        id: `inpay_${id}`, object: "invoice_payment", invoice: id, status: "paid", amount_paid,
+        payment: { type: "payment_intent", payment_intent: { id: `pi_${id}`, object: "payment_intent", payment_method } },
+      }] : [], path, p.limit);
     }
     if (route === "POST invoices/create_preview") {
       const { subscription: id, subscription_details: details, ...others } = p;

@@ -5,8 +5,8 @@ import { type Billing, givesPremium, isLive } from "./billing";
 import { COUNTRIES, DAY, type PlanName } from "./config";
 import { money, PLAN_NAMES, priceOf, yearlySaving } from "./countries";
 import { localDate, localFullDate, yearAfter } from "./dates";
-import { CardLogo } from "./icons";
-import { billsShown, type Cancelling, cancellingShown, type Ending, type MembershipDetails, type Said } from "./membership";
+import { CardLogo, Tick } from "./icons";
+import { billsShown, type Cancelling, cancellingShown, type Ending, type MembershipDetails, type Said, type SwitchPayment } from "./membership";
 import { Layout, Problem, SignOut, type Site } from "./pages";
 import { type PremiumState, premiumState } from "./premium";
 import { PayPopup } from "./premium-pages";
@@ -24,6 +24,23 @@ const switched = (to: PlanName, billing: Billing | null): string =>
   // An ended subscription can keep its plan.
   (billing && isLive(billing.status) && billing.plan === to && billing.nextPlan === null
     ? `You're on the ${to} plan.` : `Your switch to the ${to} plan is saved.`);
+
+/** Whether a switch to yearly took any money, and what from. Null if there's nothing certain to say. */
+const whatWasPaid = (payment: SwitchPayment | null | undefined, billing: Billing | null): Child => {
+  if (billing?.status === "trialing") return "You haven't been charged. You'll pay when your trial ends.";
+  if (!payment) return null;
+  if (!payment.receipt) return "Your credit covered it, so you weren't charged.";
+  return (
+    <>
+      You paid {money(payment.amount, payment.currency)}{payment.card && ` with ${yours(payment.card)}`}.{" "}
+      <a href={payment.receipt}>Download receipt</a>
+    </>
+  );
+};
+
+/** What a card is called in a sentence. Link isn't a card, so it isn't "your Link". */
+const yours = (card: SavedCard): string =>
+  (card.last4 === null ? card.name : `your ${titleOf({ ...card, name: card.name === "Card" ? "card" : card.name })}`);
 
 /** Nobody on a trial has been charged before. */
 const notCharged = (billing: Billing | null) => `You won't be charged${billing?.status === "trialing" ? "" : " again"}.`;
@@ -55,6 +72,7 @@ const CHANGES: Record<Said, { worked: boolean; text: Child | ((billing: Billing 
   "not-switched-yearly": { worked: false, text: FAILED },
   "set-to-end": { worked: false, text: "You've cancelled Premium, so you can't switch plan. Choose Keep Premium first." },
   declined: { worked: false, text: "Your card was declined, so nothing has changed. Use another card, then switch again." },
+  "no-card": { worked: false, text: "There's no card on your account, so nothing has changed. Add a card, then switch again." },
   approve: { worked: false, text: "Nothing has changed. Your bank needs to approve this payment, which you can't do here yet." },
   "kept-plan": { worked: true, text: (billing) => `You're staying on ${billing?.plan ? `the ${billing.plan}` : "your"} plan.` },
   "not-kept-plan": { worked: false, text: FAILED },
@@ -83,8 +101,12 @@ const CHANGES: Record<Said, { worked: boolean; text: Child | ((billing: Billing 
   "still-on": { worked: false, text: "We couldn't cancel Premium. Try again in a minute." },
 };
 
-const Changed = ({ result, billing, chargesOver, removed }: { result: Said; billing: Billing | null; chargesOver: boolean; removed?: string | null }) => {
+const Changed = ({ result, billing, chargesOver, removed, payment }: {
+  result: Said; billing: Billing | null; chargesOver: boolean; removed?: string | null; payment?: SwitchPayment | null;
+}) => {
   const { worked, text } = CHANGES[result], said = typeof text === "function" ? text(billing, chargesOver, removed) : text;
+  const paid = result === "switched-yearly" && whatWasPaid(payment, billing);
+  if (paid) return <div class="notice done" role="status"><Tick /><div><p class="done-title">{said}</p><p>{paid}</p></div></div>;
   return worked ? <p class="notice" role="status">{said}</p> : <Problem>{said}</Problem>;
 };
 
@@ -184,7 +206,7 @@ const BillLinks = ({ billing, details }: { billing: Billing; details: Membership
 /** Whether a payment has failed. One that is paused isn't waiting for a payment, so nothing blames one. */
 const hasFailed = (billing: Billing): boolean => premiumState(billing).kind === "failed" && billing.status !== "paused";
 
-export const AccountPage = ({ site, user, billing, details, change, removed, showRow = true, chargesOver = false, selling, popupKey }: {
+export const AccountPage = ({ site, user, billing, details, change, removed, payment, showRow = true, chargesOver = false, selling, popupKey }: {
   site: Site; user: User; billing: Billing | null;
   /** Null if they can't be shown, and undefined if there are none to ask for. */
   details?: MembershipDetails | null;
@@ -192,6 +214,8 @@ export const AccountPage = ({ site, user, billing, details, change, removed, sho
   change?: Said | null;
   /** What a card that has just been removed was called. */
   removed?: string | null;
+  /** What they paid if they have just switched to yearly. Null if that isn't known. */
+  payment?: SwitchPayment | null;
   /** False if the row may be from before that change. */
   showRow?: boolean;
   /** Whether it's known that nothing can charge them any more. */
@@ -221,7 +245,7 @@ export const AccountPage = ({ site, user, billing, details, change, removed, sho
     )}>
       <div class="account">
         <div class="account-top"><div><h1>Account</h1><p>{user.email}</p></div><SignOut user={user} /></div>
-        {change && <Changed result={change} billing={billing} chargesOver={chargesOver} removed={removed} />}
+        {change && <Changed result={change} billing={billing} chargesOver={chargesOver} removed={removed} payment={payment} />}
         {!showRow ? (
             // If they've just been told that a change can't be checked, that says when to look again.
             <Highlight title="We can't show your membership right now">{!change?.includes("unknown") && <p>Check again in a minute.</p>}</Highlight>
@@ -231,7 +255,7 @@ export const AccountPage = ({ site, user, billing, details, change, removed, sho
           : <Subscription billing={billing!} kind={kind} details={details} chargesOver={chargesOver} />}
         {/* Someone who has left can still remove the cards they saved. */}
         {(member || details === null || cards) && (
-          <section class="account-card">
+          <section class="account-card" id="cards">
             <h2>Payment cards</h2>
             {cards ? <Cards details={details} canUse={current} canRemove={showRow} />
               : <p>{details ? "There's no card on your account." : "We can't show your cards right now."}</p>}
@@ -385,8 +409,10 @@ function howToKeep({ bills, main, ending, until }: Ending, what: string, day: Da
 }
 
 /** Says what switching will do and what it costs. Nothing changes until they press the button. */
-export const SwitchPage = ({ site, billing, quote, changed }: {
+export const SwitchPage = ({ site, billing, quote, card, changed }: {
   site: Site; billing: Billing; quote: SwitchQuote;
+  /** What will be charged today. Null if they have no card, and undefined if there's nothing to pay or it can't be told. */
+  card?: SavedCard | null;
   /** Whether they pressed the button on a page that was out of date. */
   changed: boolean;
 }) => {
@@ -401,11 +427,22 @@ export const SwitchPage = ({ site, billing, quote, changed }: {
             : `Your yearly plan runs until ${day(startsAt)}. After that, you'll pay ${priceOf(to, amount, currency)}.`}
         </p>
       )}
-      <form class="actions" method="post" action="/account/switch">
-        {Object.entries({ to, at, dueNow, amount }).map(([name, value]) => <input type="hidden" name={name} value={String(value)} />)}
-        <button class="button">{dueNow > 0 ? `Pay ${money(dueNow, currency)}` : `Switch to ${to}`}</button>
-        <a class="button quiet" href="/account">Keep {billing.plan}</a>
-      </form>
+      {card && <p>We'll charge {yours(card)}. <a href="/account#cards">Use another card</a></p>}
+      {card === null ? (
+        <>
+          <p>There's no card on your account to pay with. Add one first, then come back to switch.</p>
+          <div class="actions">
+            <a class="button" href="/account#cards">Add a card</a>
+            <a class="button quiet" href="/account">Keep {billing.plan}</a>
+          </div>
+        </>
+      ) : (
+        <form class="actions" method="post" action="/account/switch">
+          {Object.entries({ to, at, dueNow, amount }).map(([name, value]) => <input type="hidden" name={name} value={String(value)} />)}
+          <button class="button">{dueNow > 0 ? `Pay ${money(dueNow, currency)}` : `Switch to ${to}`}</button>
+          <a class="button quiet" href="/account">Keep {billing.plan}</a>
+        </form>
+      )}
     </Layout>
   );
 };

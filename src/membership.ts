@@ -279,7 +279,7 @@ const hasChosen = ({ status, plan, nextPlan }: Billing, to: PlanName): boolean =
 const CHANGE_RESULTS = [
   "cancelled", "kept", "unchanged", "not-cancelled", "not-kept", "switch-removed", "partly-cancelled", "cancel-unknown", "keep-unknown",
   "switched-monthly", "switched-yearly", "switch-unknown-monthly", "switch-unknown-yearly", "not-switched-monthly", "not-switched-yearly",
-  "declined", "approve", "set-to-end",
+  "declined", "no-card", "approve", "set-to-end",
   "kept-plan", "not-kept-plan", "keep-plan-unknown",
   "card-changed", "card-paid", "card-partly-paid", "card-declined", "card-unknown", "card-not-opened", "card-replaced", "card-amount-changed",
   "card-not-changed", "card-unusable", "card-removed", "card-in-use", "card-not-removed", "card-removal-unknown",
@@ -310,10 +310,12 @@ export function sayChange(
   const rowKept = kind !== "offer" && !isEnding(billing!);
 
   // The plan that a switch was to. Only a switch to yearly is paid for.
-  const refused = result === "declined" || result === "approve";
+  const refused = result === "declined" || result === "no-card" || result === "approve";
   const to = refused ? "yearly" : (["monthly", "yearly"] as const).find((plan) => result.endsWith(`-${plan}`));
   // If the row shows the change, it was made after all, and nothing here may say otherwise.
   if (to && rowKept && hasChosen(billing!, to)) return { say: refused ? null : `switched-${to}`, showRow: true };
+  // They've added one since.
+  if (result === "no-card" && details?.card) return { say: null, showRow: true };
   const aboutKeepingPlan = result === "kept-plan" || result === "not-kept-plan" || result === "keep-plan-unknown";
   if (aboutKeepingPlan && kind !== "switching") return { say: rowKept ? "kept-plan" : null, showRow: true };
 
@@ -397,7 +399,7 @@ export type MembershipDetails = {
   card: SavedCard | null;
   /** The others that they've saved, newest first. */
   saved: SavedCard[];
-  receipts: { date: number; /** Such as "Yearly plan". */ what: string; amount: number; currency: string; url: string }[];
+  receipts: { /** The invoice. */ id: string; date: number; /** Such as "Yearly plan". */ what: string; amount: number; currency: string; url: string }[];
   /** What Stripe will add to the next bill it makes. Below zero, it's credit that comes off it. Null if that isn't known. */
   balance: number | null;
   /** A bill for their subscription that Stripe has made and will charge within the hour. Null if there is none. */
@@ -459,7 +461,7 @@ async function readDetails(
       return [];
     }
     return {
-      date: ms(invoice.status_transitions.paid_at ?? invoice.created), what: paidFor(invoice),
+      id: invoice.id, date: ms(invoice.status_transitions.paid_at ?? invoice.created), what: paidFor(invoice),
       amount: invoice.amount_paid, currency: invoice.currency, url: invoice.invoice_pdf,
     };
   });
@@ -470,6 +472,48 @@ async function readDetails(
     // Stripe only takes it off a draft once that is finished, so what will be left for the next bill isn't known yet.
     balance: drafts.some((invoice) => invoice.total > 0) ? null : balance,
   };
+}
+
+/** What someone paid for the plan they've just switched to. */
+export type SwitchPayment = {
+  /** In cents. 0 if their credit covered it. */
+  amount: number; currency: string;
+  /** What it was charged to. Null if Stripe didn't say. */
+  card: SavedCard | null;
+  /** Null when there was nothing to pay. */
+  receipt: string | null;
+};
+
+/**
+ * The payment that began the year they're in, as Stripe has it now. Null if they haven't paid for one, or if that can't be
+ * read, so the page never says that someone was charged without knowing it.
+ */
+export async function switchPayment(
+  env: Env, { billing, live }: Latest, details: Promise<MembershipDetails | null>, limit: Limit = startLimit(),
+): Promise<SwitchPayment | null> {
+  const bill = live?.find((s) => s.id === billing?.stripeSubscriptionId)?.latestBill;
+  // The bill of someone on a trial is for the trial.
+  if (!billing?.currency || billing.status !== "active" || billing.plan !== "yearly" || bill?.status !== "paid") return null;
+  if (bill.amountDue === 0) return { amount: 0, currency: billing.currency, card: null, receipt: null };
+  const [card, read] = await Promise.all([
+    limit(() => cardThatPaid(stripeFor(env, RETRIES), bill.id)).catch((error) => {
+      logFor(billing.stripeCustomerId, `The card that paid invoice ${bill.id} couldn't be read`, error);
+      return null;
+    }),
+    details,
+  ]);
+  const receipt = read?.receipts.find(({ id }) => id === bill.id);
+  return receipt ? { amount: receipt.amount, currency: receipt.currency, card, receipt: receipt.url } : null;
+}
+
+/** Asked of the payment itself, because the card in use may have changed since. Null if it wasn't one card. */
+async function cardThatPaid(stripe: Stripe, invoice: string): Promise<SavedCard | null> {
+  const { data } = await stripe.invoicePayments.list({
+    invoice, status: "paid", expand: ["data.payment.payment_intent.payment_method"],
+  });
+  const intent = data.length === 1 ? data[0].payment.payment_intent : null;
+  const method = intent && typeof intent !== "string" ? intent.payment_method : null;
+  return method && typeof method !== "string" ? describeCard(method) : null;
 }
 
 /** Which plan a payment was for, going by how long the time it paid for lasts. Only "Premium" if that doesn't tell. */
@@ -487,6 +531,20 @@ export function isStripeLink(link: string | null | undefined): link is string {
   if (!link || !URL.canParse(link)) return false;
   const { protocol, hostname } = new URL(link);
   return protocol === "https:" && (hostname === "stripe.com" || hostname.endsWith(".stripe.com"));
+}
+
+/**
+ * What a subscription would be charged to. Null if there's nothing, and undefined if that can't be told, such as when it's
+ * paid in a way that Llama has no words for.
+ */
+export async function cardInUse(stripe: Stripe, { stripeCustomerId: customer, currency }: Billing, id: string): Promise<SavedCard | null | undefined> {
+  try {
+    const { method } = await readPayment(stripe, id, currency);
+    return method ? describeCard(method) ?? undefined : null;
+  } catch (error) {
+    logFor(customer, `What subscription ${id} is paid with couldn't be read`, error);
+    return undefined;
+  }
 }
 
 /** What a subscription is paid with, which is its own card or else the customer's, the customer's balance in its currency, and whether it's paused. */

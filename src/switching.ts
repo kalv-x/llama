@@ -3,8 +3,9 @@ import type { User } from "./auth";
 import { type Bill, billOf, type Billing, idOf, isEnding, laterChange, type LiveSubscription, ms, type Synced } from "./billing";
 import { type Currency, type Env, HOUR, LOOKUP_KEYS, MINUTE, type PlanName } from "./config";
 import { countryOf } from "./countries";
-import { type Changed, logFor, readOwing, release, syncAfter, syncBefore } from "./membership";
+import { cardInUse, type Changed, logFor, readOwing, release, syncAfter, syncBefore } from "./membership";
 import { premiumState } from "./premium";
+import type { SavedCard } from "./saved-cards";
 import { findPrice, isUnclear, RETRIES, stripeFor } from "./stripe";
 
 /**
@@ -37,14 +38,18 @@ export type SwitchQuote = {
  */
 export type NoSwitch = "nothing" | "due" | "several" | "failed";
 
-type Ready = { quote: SwitchQuote; priceId: string; main: LiveSubscription };
+type Ready = {
+  quote: SwitchQuote; priceId: string; main: LiveSubscription;
+  /** What would be charged today. Null if there's no card, and undefined if there's nothing to pay or it can't be told. */
+  card?: SavedCard | null;
+};
 
 /** What the confirmation page needs, or why there is no switch. Changes nothing. */
-export async function quoteSwitch(env: Env, user: User, to: PlanName): Promise<{ billing: Billing; quote: SwitchQuote } | NoSwitch> {
+export async function quoteSwitch(env: Env, user: User, to: PlanName): Promise<{ billing: Billing } & Pick<Ready, "quote" | "card"> | NoSwitch> {
   const synced = await syncBefore(env, user);
   if (typeof synced === "string") return synced;
   const ready = await workOut(stripeFor(env, RETRIES), synced, to);
-  return typeof ready === "string" ? ready : { billing: synced.billing, quote: ready.quote };
+  return typeof ready === "string" ? ready : { billing: synced.billing, quote: ready.quote, card: ready.card };
 }
 
 /** Works out a switch from what Stripe has just said. */
@@ -86,16 +91,20 @@ async function workOut(stripe: Stripe, { billing, subscriptions }: Synced, to: P
       return { main, priceId: price.id, quote: { ...quote, when, dueNow: 0, credit: 0, accountCredit: 0, creditLeft: 0, startsAt: periodEnd } };
     }
 
-    const { amount_due: dueNow, lines, total, starting_balance: balance } = await stripe.invoices.createPreview({
-      subscription: main.id, subscription_details: paidSwitch(main.itemId, price.id),
-    });
+    const [{ amount_due: dueNow, lines, total, starting_balance: balance }, card] = await Promise.all([
+      stripe.invoices.createPreview({ subscription: main.id, subscription_details: paidSwitch(main.itemId, price.id) }),
+      cardInUse(stripe, billing, main.id),
+    ]);
     const credit = lines.data.reduce((sum, { amount }) => sum - Math.min(amount, 0), 0);
     // Stripe counts credit as a balance below zero.
     const accountCredit = Math.max(-balance, 0), creditLeft = Math.max(-(balance + total), 0);
     const shown = price.amount - credit - accountCredit + creditLeft;
     // Such as money they owe from before, or a few cents that Stripe leaves for the next bill. The page couldn't explain it.
     if (dueNow !== shown) return refuse(`Stripe would charge ${dueNow} ${currency}, but what the page shows would add up to ${shown}`);
-    return { main, priceId: price.id, quote: { ...quote, when: "now", dueNow, credit, accountCredit, creditLeft, startsAt: at } };
+    return {
+      main, priceId: price.id, card: dueNow > 0 ? card : undefined,
+      quote: { ...quote, when: "now", dueNow, credit, accountCredit, creditLeft, startsAt: at },
+    };
   } catch (error) {
     logFor(customer, `A switch to ${to} couldn't be worked out`, error);
     return "failed";
@@ -114,10 +123,11 @@ const paidSwitch = (itemId: string, priceId: string) => ({
 /**
  * - changed: what they were shown is out of date, so they must be asked again.
  * - declined: their card couldn't be charged, so nothing has changed.
+ * - no-card: there was no card to charge, so nothing has changed.
  * - approve: their bank wants them to approve the payment. Stripe refuses instead of leaving it half done.
  * - ending: they have just cancelled, and that stands.
  */
-export type Switched = Changed | Exclude<NoSwitch, Changed> | "changed" | "declined" | "approve" | "ending";
+export type Switched = Changed | Exclude<NoSwitch, Changed> | "changed" | "declined" | "no-card" | "approve" | "ending";
 
 /** How far ahead the clock that made the page may have been. */
 const CLOCK_DIFFERENCE = 10_000;
@@ -179,6 +189,7 @@ export async function switchPlan(
   if (switched ?? !failure) return "done";
   const refusal = failure && refusalOf(failure.error);
   if (!refusal) return "unknown";
+  if (quote.when === "now" && refusal === "declined" && isMissingCard(failure!.error)) return "no-card";
   if (quote.when === "now" && refusal !== "refused") return refusal;
   return after && isEnding(after.billing) ? "ending" : "failed";
 }
@@ -188,12 +199,17 @@ export async function switchPlan(
  * already has: see isUnclear.
  */
 export function refusalOf(error: unknown): "declined" | "approve" | "refused" | null {
-  const { statusCode, code, decline_code: reason, param } = error as Partial<Stripe.errors.StripeError>;
+  const { statusCode, code, decline_code: reason } = error as Partial<Stripe.errors.StripeError>;
   if (isUnclear(error)) return null;
   // Such as subscription_payment_intent_requires_action. Nothing has been billed.
   if (/requires_action|action_required|authentication_required/.test(`${code} ${reason}`)) return "approve";
-  // Stripe names what it couldn't find, except when there is no card.
-  return statusCode === 402 || (statusCode === 400 && code === "resource_missing" && !param) ? "declined" : "refused";
+  return statusCode === 402 || isMissingCard(error) ? "declined" : "refused";
+}
+
+/** Whether Stripe refused because there's no card. It names whatever else it couldn't find. */
+function isMissingCard(error: unknown): boolean {
+  const { statusCode, code, param } = error as Partial<Stripe.errors.StripeError>;
+  return statusCode === 400 && code === "resource_missing" && !param;
 }
 
 /** Tells the owner if someone was charged more than they were shown. It isn't undone. */

@@ -17,7 +17,7 @@ import { LEGAL, type LegalName } from "./legal";
 import { LegalTextPage } from "./legal-pages";
 import {
   cancelMembership, type ChangeResult, chargesAreOver, isChangeResult, keepMembership, latestBilling, membershipDetails,
-  previewCancel, refreshBilling, sayChange, startLimit,
+  previewCancel, refreshBilling, sayChange, switchPayment, startLimit,
 } from "./membership";
 import {
   CodePage, ComingSoonPage, EditDayPage, LandingPage, LoginPage, MessagePage, NewTripPage, PlaceholderPage, PricingPage,
@@ -369,7 +369,11 @@ app.get("/account", whenMembers, signedIn, async (c) => {
   // receipts have their own limit then. Otherwise the whole page has one, and shows what was saved once that's over.
   const limit = changed ? undefined : startLimit();
   const latest = refresh ? await refreshBilling(c.env, user, limit) : { billing: stored, live: null };
-  const { billing } = latest, details = billing ? await membershipDetails(c.env, billing, limit) : undefined;
+  const { billing } = latest, reading = billing ? membershipDetails(c.env, billing, limit) : undefined;
+  // Asked for at the same time. Any result about yearly can turn out to be a switch that worked.
+  const [details, payment] = await Promise.all([
+    reading, reading && change?.endsWith("-yearly") ? switchPayment(c.env, latest, reading, limit) : null,
+  ]);
   const { say, showRow } = isChangeResult(change) ? sayChange(change, latest, details, card) : { say: null, showRow: true };
   const removed = titleFromTag(card);
   // Not from an old address, such as a page opened again. It's compared this way so that no time at all counts as old.
@@ -379,7 +383,7 @@ app.get("/account", whenMembers, signedIn, async (c) => {
   return page(c, (
     <AccountPage
       site={site(c)} user={user} billing={billing} change={say === "card-removed" && !removed ? null : say} showRow={showRow} selling={salesOn(c.env)} popupKey={popupKey}
-      removed={removed} details={details} chargesOver={chargesAreOver(latest, details, justCancelled)}
+      removed={removed} payment={payment} details={details} chargesOver={chargesAreOver(latest, details, justCancelled)}
     />
   ));
 });
@@ -437,7 +441,7 @@ app.post("/account/switch", whenMembers, signedIn, async (c) => {
   if (result === "due" || result === "several") return c.redirect(`/account/switch?to=${to}`, 303);
   return afterChange(c, ({
     done: `switched-${to}`, nothing: "unchanged", failed: `not-switched-${to}`, unknown: `switch-unknown-${to}`,
-    declined: "declined", approve: "approve", ending: "set-to-end",
+    declined: "declined", "no-card": "no-card", approve: "approve", ending: "set-to-end",
   } as const)[result]);
 });
 

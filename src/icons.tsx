@@ -56,3 +56,10 @@ export const CardLogo = ({ brand }: { brand: string }) => (
 export const CardLogos = () => (
   <>{["", ...LOGOS.keys()].map((brand) => <template data-pay-logo={brand}><CardLogo brand={brand} /></template>)}</>
 );
+
+/** Beside something that has just worked. The words say so too, so it's only for looks. */
+export const Tick = () => (
+  <svg class="tick" viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="12" /><path d="m6.8 12.4 3.5 3.5 7-7.4" />
+  </svg>
+);

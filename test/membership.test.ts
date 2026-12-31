@@ -908,7 +908,7 @@ describe("the card and receipts", () => {
   beforeEach(() => void stripe.paymentMethods.push(VISA, AMEX, LINK));
 
   /** The part of the page about the card. */
-  const cardPart = (main: string) => main.match(/<section class="account-card">(.*?)<\/section>/s)![1];
+  const cardPart = (main: string) => main.match(/<section class="account-card"[^>]*>(.*?)<\/section>/s)![1];
   const VISA_CARD = { brand: "visa", name: "Visa", last4: "4242", expires: "12/30", expired: false };
   const AMEX_CARD = { brand: "amex", name: "American Express", last4: "0005", expires: "03/28", expired: false };
   const LINK_CARD = { brand: "link", name: "Link", last4: null, expires: null, expired: false };
