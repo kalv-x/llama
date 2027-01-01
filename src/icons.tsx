@@ -57,6 +57,11 @@ export const CardLogos = () => (
   <>{["", ...LOGOS.keys()].map((brand) => <template data-pay-logo={brand}><CardLogo brand={brand} /></template>)}</>
 );
 
+/** Beside each thing that a plan includes. */
+export const Included = () => (
+  <svg class="included" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10.5 4 4 8-9" /></svg>
+);
+
 /** Beside something that has just worked. The words say so too, so it's only for looks. */
 export const Tick = () => (
   <svg class="tick" viewBox="0 0 24 24" aria-hidden="true">

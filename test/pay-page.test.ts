@@ -7,7 +7,7 @@ import { catchLogs, ensureCustomer, from, get, NOW, readPage, resetDb, signIn, s
 
 // The page that the pop-up opens on, as the server sends it. What public/pay.js does with it is in pay-script.test.ts.
 
-const POPUP = "data-pay-popup", FORM = '<form class="stack edit" method="post" action="/premium/checkout" data-pay="true">';
+const POPUP = "data-pay-popup", FORM = '<form class="buy-form" method="post" action="/premium/checkout" data-pay="true">';
 
 let stripe: FakeStripe;
 let user: User;
@@ -160,7 +160,7 @@ describe("where there's nothing to pay here", () => {
     for (const key of [undefined, ""]) {
       logs.warn.mockClear();
       const html = await expectNoPopup("/premium", { cookie, env: { STRIPE_PUBLISHABLE_KEY: key } });
-      expect(html).toContain('<form class="stack edit" method="post" action="/premium/checkout">');
+      expect(html).toContain('<form class="buy-form" method="post" action="/premium/checkout">');
       expect(html).toContain("Start 7-day free trial</button>");
       expect(logs.warn).toHaveBeenCalledTimes(1);
       expect(logs.text()).toContain("STRIPE_PUBLISHABLE_KEY");

@@ -68,10 +68,11 @@ export function Band({ id, class: className = "" }: { id: string; class?: string
   );
 }
 
-export function Llama({ class: className = "" }: { class?: string }) {
+/** In dark blue, or in white to go on dark blue. */
+export function Llama({ class: className = "", white: isWhite }: { class?: string; white?: boolean }) {
   return (
     <svg class={className} viewBox="0 0 17 19" aria-hidden="true" shape-rendering="crispEdges">
-      {stitches(LLAMA, { ...herd[0], w: ink, e: white })}
+      {stitches(LLAMA, isWhite ? herd[0] : { ...herd[0], w: ink, e: white })}
     </svg>
   );
 }

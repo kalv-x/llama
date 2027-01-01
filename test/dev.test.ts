@@ -201,7 +201,7 @@ describe("becoming a past member", () => {
     const past = await become("/dev/past-member"), premium = await see("/premium", past);
     expect(premium.text).toContain("Subscribe");
     expect(premium.text).not.toContain("free trial");
-    await post("/premium/checkout", { ...premium.hidden("<form class=\"stack edit\""), plan: "monthly" }, { cookie: past, env: DEV });
+    await post("/premium/checkout", { ...premium.hidden("<form class=\"buy-form\""), plan: "monthly" }, { cookie: past, env: DEV });
     expect(stripe.sessions).toMatchObject([{ mode: "subscription", customer: stripe.customers[0].id }]);
     const { params } = stripe.calls.find((c) => c.method === "POST" && c.path === "/v1/checkout/sessions")!;
     expect(params.has("subscription_data[trial_period_days]")).toBe(false);

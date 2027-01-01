@@ -70,7 +70,7 @@ describe.each(CLOSURES)("while %s", (_, closed, reason) => {
           const html = (await response.text()).replaceAll("&#39;", "'");
           const main = html.match(/<main.*<\/main>/s)![0];
           expect(main).toContain(CLOSED_TEXT);
-          expect(main).toContain("<li>Directions in Google Maps</li>");
+          expect(main).toContain("Directions in Google Maps</li>");
           expect(main).not.toMatch(/<form|<input|<select|<button|\$\d/);
           expect(main.includes('role="alert"')).toBe(path.endsWith("problem=checking"));
           expect(main.includes(CHECKING_TEXT)).toBe(path.endsWith("problem=checking"));
@@ -107,7 +107,7 @@ describe.each(CLOSURES)("while %s", (_, closed, reason) => {
     it("is led from the front page to read about Premium", async () => {
       for (const who of [undefined, cookie]) {
         const { main, header } = await readPage("/", o(who));
-        expect(main).toContain('<a href="/premium">About Premium</a>');
+        expect(main).toContain('<a class="button" href="/premium">About Premium</a>');
         expect(main).not.toMatch(/coming soon|Get Llama Premium|See pricing/);
         expect(header).toContain('<a href="/premium">Premium</a>');
       }
@@ -238,7 +238,7 @@ describe("the PREMIUM_SALES setting", () => {
   });
 
   it("leaves the front page and Account offering Premium while open", async () => {
-    expect((await readPage("/")).main).toContain('<a href="/premium">Get Llama Premium</a>');
+    expect((await readPage("/")).main).toContain('<a class="button" href="/premium">Get Llama Premium</a>');
     expect((await readPage("/account", { cookie })).main).toContain('<a class="button ink" href="/premium">Get Premium</a>');
   });
 

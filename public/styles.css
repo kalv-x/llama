@@ -90,11 +90,6 @@ select:hover { border-color: var(--ink); background-color: var(--sky); }
 .edit label + label { margin-top: 0.75rem; }
 fieldset { width: 100%; margin: 0; padding: 0; border: 0; }
 legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
-/* The price goes to the far side, or under the name where there isn't room. */
-.option { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.75rem; width: 100%; padding: 0.9rem 1rem; border: 2px solid var(--ink); border-radius: 3px; font-weight: 400; }
-.option input { margin: 0; }
-.option strong { font: 750 1.2rem/1.3 var(--display); }
-.option-price { margin-left: auto; }
 .placeholder, .notice { padding: 0.8rem 1rem; background: var(--sky); }
 
 .icon { flex: none; width: 2.2rem; height: 2.2rem; }
@@ -213,27 +208,65 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 .part dt { color: #4d5785; }
 .part strong { display: block; font-weight: 700; }
 
-.closing { background: var(--sky); }
-.closing .wrap { padding-block: clamp(2.5rem, 6vw, 4rem); }
-.closing p { margin-top: 0.75rem; }
+.closing { background: var(--ink); color: #fff; border-bottom: 14px solid var(--green); }
+.closing .wrap { display: grid; grid-template-columns: 1fr 17rem; align-items: end; gap: 3rem; }
+.closing .wrap > div { padding-block: 4.5rem; }
+.closing h2 { font-size: clamp(2.5rem, 5.4vw, 4rem); font-weight: 850; line-height: 1; letter-spacing: -0.035em; }
+.closing h2 span { display: block; }
+.closing .lead { margin-top: 1rem; }
+.closing .button { margin-top: 1.75rem; padding: 1rem 1.75rem; border-radius: 8px; background: var(--marigold); color: var(--ink); font-size: 1.2rem; }
+.closing .button:hover { background: #ffd04f; }
+.closing :focus-visible { outline-color: #fff; }
+.closing-llama { display: block; width: 100%; margin-top: 3rem; }
 
-.plans { display: grid; grid-template-columns: 2fr 3fr; border: 2px solid var(--ink); border-radius: 3px; }
-.page > .plans { margin-top: 2rem; }
-.plans section { padding: clamp(1.5rem, 4vw, 2.75rem); display: flex; flex-direction: column; align-items: flex-start; }
-.plan-premium { background: var(--marigold); border-left: 2px solid var(--ink); }
-.price { margin-top: 1rem; font: 850 clamp(2.6rem, 6vw, 4rem)/1 var(--display); letter-spacing: -0.03em; }
-.price span { font-size: 1.25rem; font-weight: 600; letter-spacing: 0; }
-.or { margin-top: 0.5rem; }
-.plans ul { margin: 1.5rem 0 2rem; display: grid; gap: 0.5rem; padding-left: 1.1rem; list-style: square; }
-.plans .button, .plans .soon { margin-top: auto; }
-.soon { font-weight: 700; }
-.plan-premium .lead, .plan-premium .stack { margin-top: 1.25rem; }
-.plan-premium ul.actions { margin: 1rem 0 0; padding: 0; list-style: none; }
-.plan-premium .option { background: #fff; }
-.plan-premium .stack { width: 100%; }
-.plan-premium .stack ul { margin: 0; }
-.plan-premium .stack .button { width: 100%; }
-.premium-first .button { white-space: normal; }
+/* The Premium page: what it is and what it costs, beside a picture of it on a phone. The space between things grows with the window. */
+main:has(> .pitch) { display: grid; grid-template-columns: minmax(0, 1fr); }
+.pitch { --side: max(var(--gutter), calc((100vw - 72rem) / 2 + var(--gutter))); --space: clamp(1.5rem, 3.6vh, 2.75rem); display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+.pitch-words { padding: calc(var(--space) * 1.6) clamp(2rem, 5vw, 5rem) calc(var(--space) * 1.6) var(--side); }
+.pitch-words > * + * { margin-top: var(--space); }
+.pitch h1 { font-size: clamp(2.3rem, 4.6vw, 3.75rem); font-weight: 850; line-height: 1; letter-spacing: -0.035em; }
+.pitch h1 span { display: block; }
+.pitch-picture { display: grid; grid-template-columns: minmax(0, 1fr); place-items: start center; padding: calc(var(--space) * 1.6) var(--side) calc(var(--space) * 1.6) 2rem; background: var(--marigold); }
+.pitch .lead { text-wrap: balance; }
+.adds h2 { font-size: 1.5rem; }
+.adds p { margin-top: 1.1rem; color: #4d5785; font-size: 1rem; text-wrap: balance; }
+.adds ul { display: grid; gap: 0.8rem; margin-top: 1.1rem; font-size: 1.1875rem; line-height: 1.35; }
+.adds li { display: flex; align-items: center; gap: 0.8rem; }
+.included { flex: none; width: 1.35rem; height: 1.35rem; fill: none; stroke: currentColor; stroke-width: 2.75; stroke-linecap: round; stroke-linejoin: round; }
+/* The country is beside the price, because it decides which one is shown. It looks like words, so that there's one clear button. */
+.buy { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 1.5rem 1rem; }
+.buy > *, .buy-form > * { grid-column: 1 / -1; }
+.buy-form { display: contents; }
+.buy .switch { grid-row: 1; }
+.buy-form .cost { grid-area: 2 / 1; }
+.buy .country { grid-area: 2 / 2; }
+.buy .button:not(.quiet) { padding: 1.1rem 1.25rem; border-radius: 8px; font-size: 1.25rem; text-align: center; white-space: normal; }
+.buy-form > p { margin-top: -0.5rem; color: #4d5785; font-size: 1rem; }
+/* Kept together, so that a line never ends in the middle of it. */
+.buy-form > p span { display: inline-block; }
+.cost p:nth-child(odd) { font: 650 1.35rem/1 var(--display); }
+.cost strong { margin-right: 0.3rem; font-size: 3.75rem; font-weight: 850; letter-spacing: -0.035em; }
+.cost p:nth-child(even) { margin-top: 0.5rem; color: #4d5785; }
+/* Shows what goes with the choice of yearly or monthly. A browser too old for :has shows both. */
+.buy:has([value="monthly"]:checked) .if-yearly, .buy:not(:has([value="monthly"]:checked)) .if-monthly { display: none; }
+.switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 8px; background: #e8ecf5; }
+.switch label { position: relative; display: flex; align-items: center; justify-content: center; min-height: 2.75rem; padding: 0 0.8rem; border-radius: 6px; cursor: pointer; }
+.switch label:has(:checked) { background: #fff; }
+.switch label:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: 1px; }
+.switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.phone { width: 23rem; max-width: 100%; padding: 0.7rem; border-radius: 2.75rem; background: var(--ink); }
+.phone-screen { overflow: hidden; padding-bottom: 1.5rem; border-radius: 2.1rem; background: #fff; }
+.phone-day { padding: 2rem 1.25rem 1rem; color: #4d5785; font-size: 0.95rem; }
+.phone-day strong { display: block; color: var(--ink); font: 800 1.45rem/1.15 var(--display); }
+.phone .map { --thread: var(--red); max-width: none; }
+.phone .map svg { border-radius: 0; }
+.phone figcaption { display: none; }
+.phone ol { display: grid; gap: 1.25rem; padding: 1.6rem 1.25rem; }
+.phone li { display: grid; grid-template-columns: 1.9rem 1fr; gap: 0.75rem; align-items: center; color: #4d5785; font-size: 0.95rem; line-height: 1.3; }
+.phone li strong { display: block; color: var(--ink); font-size: 1.0625rem; }
+.phone i { display: grid; place-items: center; height: 1.9rem; border-radius: 3px; background: var(--red); color: #fff; font: 700 1rem/1 var(--display); }
+.phone-button { margin-inline: 1.25rem; padding: 0.85rem; border-radius: 8px; background: var(--ink); color: #fff; text-align: center; font: 700 1.05rem/1.2 var(--display); }
+.phone-saved { margin-top: 0.8rem; color: #4d5785; text-align: center; font-size: 0.95rem; }
 
 /* The page behind the pop-up stays where it is. */
 .paying { overflow: hidden; }
@@ -278,9 +311,10 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 
 .heading-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 1rem 2rem; }
 .heading-row > div:first-child { min-width: 0; }
-.country, .country label { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
-.country { align-self: center; }
-.country label { color: #4d5785; font-weight: 400; }
+.country label { color: #4d5785; font-weight: 400; text-align: right; }
+/* As wide as the country chosen, where the browser can do that. */
+.country select { display: block; field-sizing: content; height: 1.65rem; margin-left: auto; padding: 0 1.4rem 0 0; border: 0; border-radius: 3px; background-position: right center; font-weight: 650; }
+.country select:hover { background-color: transparent; text-decoration: underline; text-underline-offset: 0.2em; }
 .dates { margin-top: 0.4rem; font-size: 1.15rem; }
 .trip-list li { display: grid; grid-template-columns: 1fr auto auto; gap: 0.25rem 2rem; align-items: center; padding: 0.9rem 0; border-top: 1px solid var(--line); }
 .trip-list li:last-child { border-bottom: 1px solid var(--line); }
@@ -308,15 +342,18 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
 .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem 2rem; padding: 1.5rem var(--edge); border-top: 1px solid var(--line); font-size: 0.95rem; }
 .foot nav { display: flex; flex-wrap: wrap; gap: 0.25rem 1.4rem; }
 
+@media (max-width: 60rem) {
+  .pitch { grid-template-columns: minmax(0, 1fr); }
+  .pitch-words, .pitch-picture { padding: 2.5rem var(--gutter); }
+}
 @media (max-width: 54rem) {
   .trip-form { grid-template-columns: 1fr 1fr; }
   .trip-form .where, .trip-form > .button { grid-column: 1 / -1; }
   .day { grid-template-columns: 1fr; padding-left: 1.75rem; }
   .map { max-width: 20rem; }
-  .plans { grid-template-columns: 1fr; }
-  .plan-premium { border-left: 0; border-top: 2px solid var(--ink); }
-  .premium-first .plan-premium { border-top: 0; }
-  .premium-first .plan-free { border-top: 2px solid var(--ink); }
+  .closing .wrap { grid-template-columns: 1fr; gap: 0; }
+  .closing .wrap > div { padding-block: 3.5rem 0; }
+  .closing-llama { width: 12rem; justify-self: center; }
 }
 @media (max-width: 44rem) {
   .unlocked-list, .welcome .wrap { grid-template-columns: 1fr; }
@@ -335,6 +372,11 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
   .account-receipts td:last-child { order: 2; }
 }
 @media (max-width: 32rem) {
+  .cost strong { font-size: 3.25rem; }
+  /* On a line of its own, because a long price and country don't fit beside each other. */
+  .buy .country { grid-area: 3 / 1 / auto / -1; }
+  .country label { display: flex; align-items: center; gap: 0.4rem; }
+  .country select { margin-left: 0; }
   .part { grid-template-columns: 1fr; }
   .trip-list li { grid-template-columns: 1fr auto; }
   .trip-list a { grid-column: 1 / -1; }
@@ -349,11 +391,10 @@ legend { padding: 0 0 0.4rem; font: 750 1.35rem/1.2 var(--display); }
   .walk svg, .pay-outline :is(i, b), .welcome-llama { animation: none; }
 }
 @media print {
-  .top, .foot, .test-site, .heading-row form, .tools, .day-actions { display: none; }
+  .top, .foot, .test-site, .heading-row form, .country, .tools, .day-actions { display: none; }
   .day { break-inside: avoid; }
 }
 
 @media (min-width: 54.01rem) {
-  .premium-first .plan-free { order: -1; }
   .trip-form:has(.choices) { grid-template-columns: 1.6fr 1fr 1fr; }
 }

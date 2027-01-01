@@ -144,11 +144,14 @@ exports[`pages while Premium isn't sold > / is as it was, signed in or not > sig
 </section>
 <section class="closing">
 <div class="wrap">
-<h2>Plan as many trips as you like, free</h2>
-<p>Premium is for when you&#39;re on the road: better routes, Google Maps and your trip offline. It&#39;s coming soon.</p>
-<p>
-<a href="/pricing">See pricing</a>
-</p>
+<div>
+<h2>Plan more. <span>Take it all with you.</span>
+</h2>
+<p class="lead">Premium gives you 10 AI plans a day, better routes, directions in Google Maps and your trip offline. It&#39;s coming soon.</p>
+<a class="button" href="/pricing">See pricing</a>
+</div>
+<svg class="closing-llama" viewBox="0 0 17 19" aria-hidden="true" shape-rendering="crispEdges">
+</svg>
 </div>
 </section>
 </main>
@@ -305,11 +308,14 @@ exports[`pages while Premium isn't sold > / is as it was, signed in or not > sig
 </section>
 <section class="closing">
 <div class="wrap">
-<h2>Plan as many trips as you like, free</h2>
-<p>Premium is for when you&#39;re on the road: better routes, Google Maps and your trip offline. It&#39;s coming soon.</p>
-<p>
-<a href="/pricing">See pricing</a>
-</p>
+<div>
+<h2>Plan more. <span>Take it all with you.</span>
+</h2>
+<p class="lead">Premium gives you 10 AI plans a day, better routes, directions in Google Maps and your trip offline. It&#39;s coming soon.</p>
+<a class="button" href="/pricing">See pricing</a>
+</div>
+<svg class="closing-llama" viewBox="0 0 17 19" aria-hidden="true" shape-rendering="crispEdges">
+</svg>
 </div>
 </section>
 </main>
@@ -564,35 +570,73 @@ exports[`pages while Premium isn't sold > /pricing is as it was, signed in or no
 </form>
 </nav>
 </header>
-<main id="main" class="page">
-<h1>Pricing</h1>
-<div class="plans">
-<section class="plan-free">
-<h2>Free</h2>
-<p class="price">A$0</p>
+<main id="main" class="">
+<div class="pitch">
+<div class="pitch-words">
+<h1>Plan more. <span>Take it all with you.</span>
+</h1>
+<div class="adds">
+<h2>Premium gives you everything in Free, plus</h2>
 <ul>
-<li>Unlimited trips</li>
-<li>5 AI plans a month</li>
-<li>Edit every day, or plan it all yourself</li>
-<li>See each day on a map</li>
-<li>Invite friends</li>
+<li>
+<svg class="included" viewBox="0 0 20 20" aria-hidden="true">
+</svg>10 AI plans a day</li>
+<li>
+<svg class="included" viewBox="0 0 20 20" aria-hidden="true">
+</svg>Directions in Google Maps</li>
+<li>
+<svg class="included" viewBox="0 0 20 20" aria-hidden="true">
+</svg>Optimised routes</li>
+<li>
+<svg class="included" viewBox="0 0 20 20" aria-hidden="true">
+</svg>Offline trips</li>
 </ul>
-<a class="button" href="/new">Plan a trip</a>
-</section>
-<section class="plan-premium">
-<h2>Premium</h2>
-<p class="price">A$12 <span>a month</span>
+<p>Free includes unlimited trips with friends and 5 AI plans a month.</p>
+</div>
+<div class="buy">
+<div class="cost">
+<p>
+<strong>A$59</strong> a year</p>
+<p>Or A$12 a month</p>
+</div>
+<p>Premium is coming soon, with a 7-day free trial.</p>
+</div>
+<p>
+<a href="/new">Plan a trip on Free</a>
 </p>
-<p class="or">or A$59 a year</p>
-<ul>
-<li>Everything in Free</li>
-<li>10 AI plans a day</li>
-<li>Directions in Google Maps</li>
-<li>Optimised routes</li>
-<li>Offline trips</li>
-</ul>
-<p class="soon">Coming soon, with a 7-day free trial.</p>
-</section>
+</div>
+<div class="pitch-picture">
+<div class="phone" aria-hidden="true">
+<div class="phone-screen">
+<p class="phone-day">Friday 2 April<strong>Gates, then the market</strong>
+</p>
+<figure class="map">
+<svg viewBox="0 0 240 150" aria-hidden="true">
+</svg>
+<figcaption>Placeholder map</figcaption>
+</figure>
+<ol>
+<li>
+<i>1</i>
+<span>
+<strong>Fushimi Inari</strong>Morning</span>
+</li>
+<li>
+<i>2</i>
+<span>
+<strong>Nishiki Market</strong>Afternoon</span>
+</li>
+<li>
+<i>3</i>
+<span>
+<strong>Gion</strong>Evening</span>
+</li>
+</ol>
+<p class="phone-button">Directions in Google Maps</p>
+<p class="phone-saved">Saved on this phone</p>
+</div>
+</div>
+</div>
 </div>
 </main>
 <footer class="foot">
@@ -633,35 +677,73 @@ exports[`pages while Premium isn't sold > /pricing is as it was, signed in or no
 <a href="/login">Sign in</a>
 </nav>
 </header>
-<main id="main" class="page">
-<h1>Pricing</h1>
-<div class="plans">
-<section class="plan-free">
-<h2>Free</h2>
-<p class="price">A$0</p>
+<main id="main" class="">
+<div class="pitch">
+<div class="pitch-words">
+<h1>Plan more. <span>Take it all with you.</span>
+</h1>
+<div class="adds">
+<h2>Premium gives you everything in Free, plus</h2>
 <ul>
-<li>Unlimited trips</li>
-<li>5 AI plans a month</li>
-<li>Edit every day, or plan it all yourself</li>
-<li>See each day on a map</li>
-<li>Invite friends</li>
+<li>
+<svg class="included" viewBox="0 0 20 20" aria-hidden="true">
+</svg>10 AI plans a day</li>
+<li>
+<svg class="included" viewBox="0 0 20 20" aria-hidden="true">
+</svg>Directions in Google Maps</li>
+<li>
+<svg class="included" viewBox="0 0 20 20" aria-hidden="true">
+</svg>Optimised routes</li>
+<li>
+<svg class="included" viewBox="0 0 20 20" aria-hidden="true">
+</svg>Offline trips</li>
 </ul>
-<a class="button" href="/new">Plan a trip</a>
-</section>
-<section class="plan-premium">
-<h2>Premium</h2>
-<p class="price">A$12 <span>a month</span>
+<p>Free includes unlimited trips with friends and 5 AI plans a month.</p>
+</div>
+<div class="buy">
+<div class="cost">
+<p>
+<strong>A$59</strong> a year</p>
+<p>Or A$12 a month</p>
+</div>
+<p>Premium is coming soon, with a 7-day free trial.</p>
+</div>
+<p>
+<a href="/new">Plan a trip on Free</a>
 </p>
-<p class="or">or A$59 a year</p>
-<ul>
-<li>Everything in Free</li>
-<li>10 AI plans a day</li>
-<li>Directions in Google Maps</li>
-<li>Optimised routes</li>
-<li>Offline trips</li>
-</ul>
-<p class="soon">Coming soon, with a 7-day free trial.</p>
-</section>
+</div>
+<div class="pitch-picture">
+<div class="phone" aria-hidden="true">
+<div class="phone-screen">
+<p class="phone-day">Friday 2 April<strong>Gates, then the market</strong>
+</p>
+<figure class="map">
+<svg viewBox="0 0 240 150" aria-hidden="true">
+</svg>
+<figcaption>Placeholder map</figcaption>
+</figure>
+<ol>
+<li>
+<i>1</i>
+<span>
+<strong>Fushimi Inari</strong>Morning</span>
+</li>
+<li>
+<i>2</i>
+<span>
+<strong>Nishiki Market</strong>Afternoon</span>
+</li>
+<li>
+<i>3</i>
+<span>
+<strong>Gion</strong>Evening</span>
+</li>
+</ol>
+<p class="phone-button">Directions in Google Maps</p>
+<p class="phone-saved">Saved on this phone</p>
+</div>
+</div>
+</div>
 </div>
 </main>
 <footer class="foot">

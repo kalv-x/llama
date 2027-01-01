@@ -1,15 +1,15 @@
 import type { Child } from "hono/jsx";
-import { Band, Mark } from "./art";
+import { Mark } from "./art";
 import type { User } from "./auth";
 import type { Billing } from "./billing";
 import { offerTerms } from "./checkout";
 import {
   COUNTRIES, type CountryCode, DAY, FREE_PLANS_PER_MONTH, type PlanName, PLANS_PER_USER_PER_DAY, TRIAL_DAYS,
 } from "./config";
-import { money, PLAN_NAMES, priceOf, saving } from "./countries";
+import { money, PLAN_NAMES, priceOf, saving, yearlyByMonth } from "./countries";
 import { localDate } from "./dates";
 import { CardLogos, MapPin, NewPlan, Phone, Route } from "./icons";
-import { FeaturePitch, FreePlan, Layout, PremiumList, Problem, SignOut, type Site, TEST_CARD } from "./pages";
+import { FeaturePitch, Layout, Pitch, Problem, SignOut, type Site, TEST_CARD } from "./pages";
 import { type Feature, PREMIUM_FEATURES, premiumPath, premiumState } from "./premium";
 import type { Trip } from "./trips";
 
@@ -35,7 +35,7 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
   const selling = offering && country;
   const title = offering ? "Get Llama Premium" : "Llama Premium";
   return (
-    <Layout site={site} title={`${title} | Llama`} popup={popupKey && state.kind === "offer" && country && (
+    <Layout site={site} title={`${title} | Llama`} wide popup={popupKey && state.kind === "offer" && country && (
       <PayPopup
         stripeKey={popupKey} title={state.trial ? "Start your free trial" : "Subscribe"}
         button={state.trial ? "Start free trial" : payNow(choices.plan ?? "yearly", country)} busy={state.trial ? "Saving…" : "Paying…"}
@@ -46,36 +46,38 @@ export const PremiumPage = ({ site, billing, trip, problem, country, choices, po
         <p>You're paying from {COUNTRIES[country].name}. To change country, close this and choose another on the page.</p>
       </PayPopup>
     )}>
-      <div class="heading-row">
-        <h1>{title}</h1>
-        {selling && <ChangeCountry country={selling} choices={choices} />}
-      </div>
-      {/* Only with the offer: someone who has a subscription now has nothing to try again. */}
-      {offering && (
-        <>
-          {problem === "checkout" && <Problem>We couldn't open the payment page. Try again in a minute.</Problem>}
-          {problem === "changed" && <Problem>The price or free trial has changed since you opened this page. Check it below, then try again.</Problem>}
-          {problem === "checking" && <Problem>We're still checking an earlier payment. Wait a minute, then try again.</Problem>}
-        </>
-      )}
-      {/* They may have paid just before sales closed. */}
-      {closed && problem === "checking" && state.kind === "offer" && (
-        <Problem>We're still checking an earlier payment. If it went through, Premium will appear shortly.</Problem>
-      )}
-      {choices.feature && <FeaturePitch feature={choices.feature} />}
-      {/* Premium comes first because it's what the page is for. Beside each other, the free plan is on the left. */}
-      <div class="plans premium-first">
-        <section class="plan-premium">
-          <h2>Premium</h2>
-          {state.kind !== "offer" ? <Member failed={state.kind === "failed"} paused={billing?.status === "paused"} />
-            : closed ? <Closed />
-            : country ? <Offer signedIn={site.user !== null} trial={state.trial} country={country} choices={choices} popup={Boolean(popupKey)} />
-            : <NotSoldHere choices={choices} />}
-        </section>
-        <FreePlan currency={selling ? COUNTRIES[selling].currency : undefined} />
-      </div>
-      {trip && <p><a href={`/trips/${trip.id}`}>Back to {trip.place}</a></p>}
-      <Band id="premium-band" />
+      <Pitch
+        title={offering ? undefined : title}
+        intro={<>
+          {/* Only with the offer: someone who has a subscription now has nothing to try again. */}
+          {offering && (
+            <>
+              {problem === "checkout" && <Problem>We couldn't open the payment page. Try again in a minute.</Problem>}
+              {problem === "changed" && <Problem>The price or free trial has changed since you opened this page. Check it below, then try again.</Problem>}
+              {problem === "checking" && <Problem>We're still checking an earlier payment. Wait a minute, then try again.</Problem>}
+            </>
+          )}
+          {/* They may have paid just before sales closed. */}
+          {closed && problem === "checking" && state.kind === "offer" && (
+            <Problem>We're still checking an earlier payment. If it went through, Premium will appear shortly.</Problem>
+          )}
+          {choices.feature && <FeaturePitch feature={choices.feature} />}
+        </>}
+        after={<>
+          {/* With nothing to buy, this is all there is to do here. */}
+          {state.kind === "offer" && !selling && <p><a href="/new">Plan a trip on Free</a></p>}
+          {trip && <p><a href={`/trips/${trip.id}`}>Back to {trip.place}</a></p>}
+        </>}
+      >
+        {state.kind !== "offer" ? <Member failed={state.kind === "failed"} paused={billing?.status === "paused"} />
+          : closed ? <p class="lead">Premium isn't open to new members right now.</p>
+          : country ? (
+            <>
+              <ChangeCountry country={country} choices={choices} />
+              <Offer signedIn={site.user !== null} trial={state.trial} country={country} choices={choices} popup={Boolean(popupKey)} />
+            </>
+          ) : <NotSoldHere choices={choices} />}
+      </Pitch>
     </Layout>
   );
 };
@@ -96,15 +98,7 @@ const ChangeCountry = ({ country, choices }: { country: CountryCode; choices: Ch
 const Member = ({ failed, paused }: { failed: boolean; paused: boolean }) => (
   <>
     <p class="lead">{paused ? "Premium is paused." : failed ? "There's a problem with your payment." : "You're on Premium."}</p>
-    <PremiumList />
     <a class="button" href="/account">{failed && !paused ? "Fix it in your account" : "Go to your account"}</a>
-  </>
-);
-
-const Closed = () => (
-  <>
-    <p class="lead">Premium isn't open to new members right now.</p>
-    <PremiumList />
   </>
 );
 
@@ -112,13 +106,12 @@ const NotSoldHere = ({ choices }: { choices: Choices }) => {
   const names = new Intl.ListFormat("en-AU").format(Object.values(COUNTRIES).map((c) => c.name));
   return (
     <>
-      <p class="lead">Premium is available in {names} for now. If you live in one of them, choose it to see the price.</p>
+      <p>Premium is available in {names} for now. If you live in one of them, choose it to see the price.</p>
       <ul class="actions">
         {(Object.keys(COUNTRIES) as CountryCode[]).map((code) => (
           <li><a href={premiumPath({ country: code, ...choices })}>{COUNTRIES[code].name}</a></li>
         ))}
       </ul>
-      <PremiumList />
     </>
   );
 };
@@ -149,7 +142,7 @@ const TermsLinks = ({ newTab }: { newTab?: boolean }) => {
   const link = (path: string, words: string) => (newTab
     ? <a href={path} target="_blank" rel="noopener">{words}<span class="unseen"> (opens in a new tab)</span></a>
     : <a href={path}>{words}</a>);
-  return <p>Read our {link("/terms", "terms")} and {link("/refunds", "refund policy")}.</p>;
+  return <>Read our {link("/terms", "terms")} and {link("/refunds", "refund policy")}.</>;
 };
 
 /** The shape of the card fields and the button, while they load. Only the form for adding a card asks for a country. */
@@ -231,7 +224,7 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, b
           </div>
           <p class="problem" role="alert" data-pay-problem hidden>{problem}</p>
           <button type="button" class="button" data-pay-confirm data-pay-busy={busy}>{button}</button>
-          {buying && <TermsLinks newTab />}
+          {buying && <p><TermsLinks newTab /></p>}
           <div class="pay-others pay-waiting" data-pay-others>
             <p class="pay-or">{or}</p>
             <div data-pay-express></div>
@@ -242,43 +235,43 @@ export const PayPopup = ({ stripeKey, title, button, busy, or = "or", problem, b
   </div>
 );
 
-/** Both plans at the prices new subscribers pay, with a way to start. */
+/**
+ * Yearly or monthly, and a way to start. Only what goes with the chosen one is shown, by the "if-" rules in
+ * public/styles.css, so it works without JavaScript. The day a trial ends is left to the next step, where they agree to it.
+ */
 const Offer = ({ signedIn, trial, country, choices, popup }: {
   signedIn: boolean; trial: boolean; country: CountryCode; choices: Choices; /** Whether the pop-up is on the page. */ popup: boolean;
 }) => {
-  const selected = choices.plan ?? "yearly";
+  const selected = choices.plan ?? "yearly", { currency, yearly, monthly } = COUNTRIES[country];
   const choose = (
     <>
-      <fieldset>
-        <legend class="unseen">Choose a plan</legend>
+      <fieldset class="switch">
+        <legend class="unseen">How often to pay</legend>
         {PLANS.map((plan) => (
-          <label class="option">
-            <input type="radio" name="plan" value={plan} checked={plan === selected} />
-            <strong>{PLAN_NAMES[plan]}</strong>{" "}
-            {plan === "yearly" && <><span class="tag">Save {saving(country)}%</span>{" "}</>}
-            <span class="option-price">{newPrice(plan, country)}</span>
-          </label>
+          <label><input type="radio" name="plan" value={plan} checked={plan === selected} />{PLAN_NAMES[plan]}</label>
         ))}
       </fieldset>
+      <div class="cost" aria-live="polite">
+        <p class="if-yearly"><strong>{money(yearly, currency)}</strong> a year</p>
+        <p class="if-yearly">That's {yearlyByMonth(country)} a month</p>
+        <p class="if-monthly"><strong>{money(monthly, currency)}</strong> a month</p>
+        <p class="if-monthly">Or save {saving(country)}% by paying yearly</p>
+      </div>
       <button class="button">{trial ? `Start ${TRIAL_DAYS}-day free trial` : "Subscribe"}</button>
     </>
   );
   return signedIn ? (
-    <form class="stack edit" method="post" action="/premium/checkout" data-pay={popup || undefined}>
+    <form class="buy-form" method="post" action="/premium/checkout" data-pay={popup || undefined}>
       <Hidden fields={{ country, trip: choices.trip, terms: offerTerms(country, trial) }} />
       {choose}
-      <p>{trial && `${freeUntil(country)}. `}Cancel any time.</p>
-      <TermsLinks />
-      <PremiumList />
+      <p>Cancel any time. <span><TermsLinks /></span></p>
     </form>
   ) : (
-    <form class="stack edit" method="get" action="/premium/start">
+    <form class="buy-form" method="get" action="/premium/start">
       <Hidden fields={{ country, feature: choices.feature, trip: choices.trip }} />
       {choose}
       {/* Whether they have had one isn't known until then. */}
-      <p>Sign in to start. The free trial is for new members. Cancel any time.</p>
-      <TermsLinks />
-      <PremiumList />
+      <p>Free trial for new members. Cancel any time. <span><TermsLinks /></span></p>
     </form>
   );
 };

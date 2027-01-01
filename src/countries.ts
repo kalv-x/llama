@@ -22,6 +22,9 @@ export const PERIOD: Record<PlanName, string> = { monthly: "month", yearly: "yea
 export const priceOf = (plan: PlanName | null, amount: number | null, currency: string | null): string | null =>
   (plan && amount !== null && currency ? `${money(amount, currency)} a ${PERIOD[plan]}` : null);
 
+/** What the yearly plan comes to for each month, such as A$4.92. Rounded up, so it never sounds cheaper than it is. */
+export const yearlyByMonth = (c: CountryCode) => money(Math.ceil(COUNTRIES[c].yearly / 12), COUNTRIES[c].currency);
+
 /** The percentage saved by paying yearly instead of twelve months. */
 export const saving = (c: CountryCode) => Math.round((1 - COUNTRIES[c].yearly / (COUNTRIES[c].monthly * 12)) * 100);
 

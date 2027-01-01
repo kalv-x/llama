@@ -1,10 +1,11 @@
 import type { Child } from "hono/jsx";
 import type { User } from "./auth";
 import { Band, Llama, Mark } from "./art";
-import { COUNTRIES, type Currency, FREE_PLANS_PER_MONTH, MAX_TRIP_DAYS, PLANS_PER_USER_PER_DAY, type PlanName, TRIAL_DAYS } from "./config";
+import { COUNTRIES, FREE_PLANS_PER_MONTH, MAX_TRIP_DAYS, PLANS_PER_USER_PER_DAY, type PlanName, TRIAL_DAYS } from "./config";
 import { money } from "./countries";
 import { dateRange, dayMonth, daysLabel, eachDay, weekday } from "./dates";
 import { EXAMPLE_PLACE, examplePlan } from "./example";
+import { Included } from "./icons";
 import { DayMap, googleMapsLink, stopsOf } from "./map";
 import type { Plan, Stop } from "./planner";
 import { type Feature, PREMIUM_FEATURES } from "./premium";
@@ -209,40 +210,68 @@ export const LandingPage = ({ site, today, selling }: {
     </section>
     <section class="closing">
       <div class="wrap">
-        <h2>Plan as many trips as you like, free</h2>
-        <p>Premium is for when you're on the road: better routes, Google Maps and your trip offline.{!site.members && " It's coming soon."}</p>
-        <p>{site.members
-          ? <a href="/premium">{selling ? "Get Llama Premium" : "About Premium"}</a>
-          : <a href="/pricing">See pricing</a>}</p>
+        <div>
+          <h2>Plan more. <span>Take it all with you.</span></h2>
+          <p class="lead">Premium gives you {PLANS_PER_USER_PER_DAY} AI plans a day, better routes, directions in Google Maps and your trip offline.{!site.members && " It's coming soon."}</p>
+          {site.members
+            ? <a class="button" href="/premium">{selling ? "Get Llama Premium" : "About Premium"}</a>
+            : <a class="button" href="/pricing">See pricing</a>}
+        </div>
+        <Llama class="closing-llama" white />
       </div>
     </section>
   </Layout>
 );
 
-/** Everything in the free plan. The price is left out where it isn't known which currency to show. */
-export const FreePlan = ({ currency }: { currency?: Currency }) => (
-  <section class="plan-free">
-    <h2>Free</h2>
-    {currency && <p class="price">{money(0, currency)}</p>}
+/** The one list on the page: what Premium adds to Free. What Free has is a note under it, so that the page starts with Premium. */
+const WhatYouGet = () => (
+  <div class="adds">
+    <h2>Premium gives you everything in Free, plus</h2>
     <ul>
-      <li>Unlimited trips</li>
-      <li>{FREE_PLANS_PER_MONTH} AI plans a month</li>
-      <li>Edit every day, or plan it all yourself</li>
-      <li>See each day on a map</li>
-      <li>Invite friends</li>
+      {[`${PLANS_PER_USER_PER_DAY} AI plans a day`, PREMIUM_FEATURES.maps.name, PREMIUM_FEATURES.route.name, PREMIUM_FEATURES.offline.name]
+        .map((name) => <li><Included />{name}</li>)}
     </ul>
-    <a class="button" href="/new">Plan a trip</a>
-  </section>
+    <p>Free includes unlimited trips with friends and {FREE_PLANS_PER_MONTH} AI plans a month.</p>
+  </div>
 );
 
-export const PremiumList = () => (
-  <ul>
-    <li>Everything in Free</li>
-    <li>{PLANS_PER_USER_PER_DAY} AI plans a day</li>
-    <li>{PREMIUM_FEATURES.maps.name}</li>
-    <li>{PREMIUM_FEATURES.route.name}</li>
-    <li>{PREMIUM_FEATURES.offline.name}</li>
-  </ul>
+/** A day of the sample trip on a phone, to show what Premium is like to use. Only for looks, so screen readers skip it. */
+const PhonePicture = () => {
+  const day = examplePlan.days[0];
+  return (
+    <div class="phone" aria-hidden="true">
+      <div class="phone-screen">
+        <p class="phone-day">Friday 2 April<strong>{day.title}</strong></p>
+        <DayMap day={day} />
+        <ol>
+          {([["Morning", day.morning], ["Afternoon", day.afternoon], ["Evening", day.evening]] as const).map(([when, stop], i) => (
+            <li><i>{i + 1}</i><span><strong>{stop.title}</strong>{when}</span></li>
+          ))}
+        </ol>
+        <p class="phone-button">{PREMIUM_FEATURES.maps.name}</p>
+        <p class="phone-saved">Saved on this phone</p>
+      </div>
+    </div>
+  );
+};
+
+/** What Premium is, its price or whatever takes the place of that, and a picture of it in use. */
+export const Pitch = ({ title, intro, after, children }: {
+  /** Only where it isn't to sell Premium. */
+  title?: string;
+  /** What goes under the heading, and at the end. */
+  intro?: Child; after?: Child; children: Child;
+}) => (
+  <div class="pitch">
+    <div class="pitch-words">
+      <h1>{title ?? <>Plan more. <span>Take it all with you.</span></>}</h1>
+      {intro}
+      <WhatYouGet />
+      <div class="buy">{children}</div>
+      {after}
+    </div>
+    <div class="pitch-picture"><PhonePicture /></div>
+  </div>
 );
 
 /** The price of a plan in Australia, such as A$59, for the pages that say Premium is coming soon. */
@@ -250,18 +279,11 @@ const price = (plan: PlanName) => money(COUNTRIES.AU[plan], COUNTRIES.AU.currenc
 
 /** What /pricing shows while Premium isn't sold. Once it is, /premium has the prices. */
 export const PricingPage = ({ site }: { site: Site }) => (
-  <Layout site={site} title="Pricing | Llama">
-    <h1>Pricing</h1>
-    <div class="plans">
-      <FreePlan currency="aud" />
-      <section class="plan-premium">
-        <h2>Premium</h2>
-        <p class="price">{price("monthly")} <span>a month</span></p>
-        <p class="or">or {price("yearly")} a year</p>
-        <PremiumList />
-        <p class="soon">Coming soon, with a {TRIAL_DAYS}-day free trial.</p>
-      </section>
-    </div>
+  <Layout site={site} title="Pricing | Llama" wide>
+    <Pitch after={<p><a href="/new">Plan a trip on Free</a></p>}>
+      <div class="cost"><p><strong>{price("yearly")}</strong> a year</p><p>Or {price("monthly")} a month</p></div>
+      <p>Premium is coming soon, with a {TRIAL_DAYS}-day free trial.</p>
+    </Pitch>
   </Layout>
 );
 

@@ -13,7 +13,7 @@ import {
   subscribe,
 } from "./helpers";
 
-const OFFER = 'action="/premium/checkout"', START = '<form class="stack edit" method="get" action="/premium/start">';
+const OFFER = 'action="/premium/checkout"', START = '<form class="buy-form" method="get" action="/premium/start">';
 const NOT_SOLD = "Premium is available in Australia, New Zealand and Singapore for now";
 
 let stripe: FakeStripe;
@@ -36,10 +36,12 @@ const row = async () => (await getBilling(env, user.id))!;
 /** Someone with a subscription that the database has heard about. */
 const subscriber = (o?: Record<string, unknown>, country?: CountryCode) => subscribe(stripe, user, o, country);
 
-const FREE = "Unlimited trips 5 AI plans a month Edit every day, or plan it all yourself See each day on a map Invite friends";
-const PREMIUM = "Everything in Free 10 AI plans a day Directions in Google Maps Optimised routes Offline trips";
+const FREE = "Free includes unlimited trips with friends and 5 AI plans a month.";
+const PREMIUM = "Premium gives you everything in Free, plus 10 AI plans a day Directions in Google Maps Optimised routes Offline trips";
+/** What is said between choosing a country and the button, for Australia. The styles hide what goes with the other choice. */
+const CHOICE = "How often to pay Yearly Monthly A$59 a year That's A$4.92 a month A$12 a month Or save 59% by paying yearly";
 
-/** Both lists of features, which everyone sees, and one way to pay. */
+/** What each plan has, which everyone sees, and one way to pay. */
 function expectOffer({ main, text }: Page) {
   expect(main).toContain(OFFER);
   expect(main).not.toContain("/account");
@@ -92,9 +94,11 @@ describe("the offer", () => {
     for (const who of [cookie, undefined]) {
       const page = await visit("/premium", { cookie: who });
       expect(page.html).toContain("<title>Get Llama Premium | Llama</title>");
-      expect(page.main).toContain("<h1>Get Llama Premium</h1>");
-      expect(page.text).toContain(`Free A$0 ${FREE}`);
-      expect(page.text).toContain(PREMIUM);
+      expect(page.main).toContain("<h1>Plan more. <span>Take it all with you.</span></h1>");
+      // A large zero makes the free plan look like the better deal.
+      expect(page.text).not.toMatch(/\$0/);
+      // It starts with Premium, because that's what the page is for.
+      expect(page.text).toContain(`Take it all with you. ${PREMIUM} ${FREE}`);
       expect(page.main).toMatch(/<label>Paying from <select name="country" autocomplete="off">/);
       expect(page.main.match(/Start 7-day free trial<\/button>/g)).toHaveLength(1);
       expect(page.text).not.toMatch(/fair use|unlimited AI/i);
@@ -104,7 +108,7 @@ describe("the offer", () => {
   it("shows both plans, each with its price once, and starts with yearly", async () => {
     const page = await visit("/premium");
     expectOffer(page);
-    expect(page.text).toContain("Yearly Save 59% A$59 a year Monthly A$12 a month Start 7-day free trial Free until 5 January. Cancel any time. Read our terms and refund policy. Everything");
+    expect(page.text).toContain(`${CHOICE} Start 7-day free trial Cancel any time. Read our terms and refund policy.`);
     for (const price of ["A$59", "A$12"]) expect(page.text.split(price)).toHaveLength(2);
     expect(page.selected).toEqual(["yearly"]);
     expect(page.main).toMatch(/<legend class="unseen">[^<]+<\/legend>/);
@@ -114,16 +118,15 @@ describe("the offer", () => {
     expect(stripe.calls).toEqual([]);
   });
 
-  it("has its button straight after the plans, before the list of what's in Premium", async () => {
+  it("says what Premium adds before the price, with the country, the price and the button together", async () => {
     for (const who of [cookie, undefined]) {
       const { text } = await visit("/premium", { cookie: who });
-      expect(text).toContain("Monthly A$12 a month Start 7-day free trial");
-      expect(text.indexOf("Start 7-day free trial")).toBeLessThan(text.indexOf(PREMIUM));
+      expect(text).toContain(`${PREMIUM} ${FREE} Paying from Australia New Zealand Singapore Change ${CHOICE} Start 7-day free trial`);
     }
   });
 
-  it("links to the terms and refund policy beside the button, and only where it's sold", async () => {
-    const LINKS = '<p>Read our <a href="/terms">terms</a> and <a href="/refunds">refund policy</a>.</p>';
+  it("links to the terms and refund policy, and only where it's sold", async () => {
+    const LINKS = 'Cancel any time. <span>Read our <a href="/terms">terms</a> and <a href="/refunds">refund policy</a>.</span></p>';
     for (const who of [cookie, undefined]) expect((await visit("/premium", { cookie: who })).main.split(LINKS)).toHaveLength(2);
     await subscriber();
     expect((await visit("/premium")).main).not.toMatch(/\/terms|\/refunds/);
@@ -151,7 +154,7 @@ describe("the offer", () => {
     expect(stripe.sessions).toEqual([]);
     const page = await visit(response.headers.get("location")!, from("SG"));
     expect(page.text).toContain("The price or free trial has changed since you opened this page. Check it below, then try again.");
-    expect(page.text).toContain("Monthly NZ$15 a month Subscribe Cancel any time.");
+    expect(page.text).toContain("NZ$15 a month Or save 58% by paying yearly Subscribe Cancel any time.");
     expect(page.text).not.toContain("Free until");
     expect(page.selected).toEqual(["monthly"]);
     // Trying again works.
@@ -174,16 +177,16 @@ describe("the offer", () => {
     await subscriber({ status: "canceled", trial_start: 1_790_000_000, cancel_at: 1_795_000_000 });
     const page = await visit("/premium");
     expectOffer(page);
-    expect(page.text).toContain("Yearly Save 59% A$59 a year Monthly A$12 a month Subscribe Cancel any time. Read our terms and refund policy. Everything");
+    expect(page.text).toContain(`${CHOICE} Subscribe Cancel any time. Read our terms and refund policy.`);
     expect(page.text).not.toMatch(/Free until|trial/);
     expect(page.main).toContain("Subscribe</button>");
   });
 
-  it.each<[string, string]>([["AU", "6 January"], ["NZ", "6 January"], ["SG", "5 January"]])(
-    "uses the date in %s", async (country, date) => {
-      stopClock(Date.UTC(2026, 11, 29, 14));
-      expect((await visit(`/premium?country=${country}`)).text).toContain(`Free until ${date}. Cancel any time.`);
-    });
+  it("leaves the day the trial ends to the payment form, so the page has fewer numbers on it", async () => {
+    const page = await visit("/premium");
+    expect(page.text).not.toContain("Free until");
+    expect(page.html).toContain("Free until 5 January, then A$59 a year.");
+  });
 
   it.each([["monthly", "monthly"], ["yearly", "yearly"], ["weekly", "yearly"], ["", "yearly"]])(
     "with ?plan=%s selects %s", async (asked, selected) => {
@@ -203,7 +206,7 @@ describe("the offer", () => {
 
   it("explains AI plans with the limits that the site keeps to", async () => {
     expect((await visit("/premium?feature=plans")).text)
-      .toContain(`Get Llama Premium Paying from Australia New Zealand Singapore Change Premium includes ${PLANS_PER_USER_PER_DAY} AI plans a day, instead of ${FREE_PLANS_PER_MONTH} a month. Premium`);
+      .toContain(`Plan more. Take it all with you. Premium includes ${PLANS_PER_USER_PER_DAY} AI plans a day, instead of ${FREE_PLANS_PER_MONTH} a month. ${PREMIUM}`);
   });
 
   it("carries nobody else's trip", async () => {
@@ -217,10 +220,12 @@ describe("the offer", () => {
 describe("countries", () => {
   it("sets the prices shown, unless the visitor chooses another", async () => {
     const here = (await visit("/premium", from("NZ"))).text;
-    expect(here).toContain("NZ$0");
     expect(here).toContain("NZ$75 a year");
+    expect(here).toContain("That's NZ$6.25 a month");
     const chosen = (await visit("/premium?country=SG", from("NZ"))).text;
     expect(chosen).toContain("S$50 a year");
+    // Rounded up from S$4.166.
+    expect(chosen).toContain("That's S$4.17 a month");
     expect(chosen).toContain("S$10 a month");
     expect(chosen).not.toMatch(/NZ\$|A\$/);
   });
@@ -265,13 +270,13 @@ describe("signed out", () => {
 
   it("shows the same offer, and says they'll sign in first", async () => {
     const page = await visit("/premium", { cookie: undefined });
-    expect(page.text).toContain("Yearly Save 59% A$59 a year Monthly A$12 a month Start 7-day free trial");
+    expect(page.text).toContain(`${CHOICE} Start 7-day free trial`);
     expect(page.main).toContain(START);
     expect(page.main).not.toContain(OFFER);
     expect(page.selected).toEqual(["yearly"]);
     expect(page.main.match(/<input type="radio"/g)).toHaveLength(2);
     // Whether they have had a trial isn't known yet, so no date is promised.
-    expect(page.text).toContain("Sign in to start. The free trial is for new members. Cancel any time. Read our terms and refund policy. Everything");
+    expect(page.text).toContain("Free trial for new members. Cancel any time. Read our terms and refund policy.");
     expect(page.text).not.toContain("Free until");
     expect(await start(page, "yearly")).toBe(next("/premium?country=AU&plan=yearly&pay=1"));
   });
@@ -535,8 +540,8 @@ describe("the rest of the site", () => {
       expect(page.html).not.toContain("/pricing");
     }
     const home = await visit("/");
-    expect(home.text).toContain("Premium is for when you're on the road: better routes, Google Maps and your trip offline.");
-    expect(home.main).toContain('<a href="/premium">Get Llama Premium</a>');
+    expect(home.text).toContain("Premium gives you 10 AI plans a day, better routes, directions in Google Maps and your trip offline.");
+    expect(home.main).toContain('<a class="button" href="/premium">Get Llama Premium</a>');
   });
 
   it.each(["", "?country=NZ", "?country=SG&plan=monthly&x=1"])("leads from /pricing%s to the same on /premium", async (query) => {
